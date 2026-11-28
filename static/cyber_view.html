@@ -743,6 +743,26 @@
     while (text.length > 1 && ctx.measureText(text + '…').width > maxW) text = text.slice(0, -1);
     return text + '…';
   }
+  // データ元の札(どこから読んだ値か)。白い太字で、取得元ごとに枠の色を変える
+  const SRC_COL = { prometheus: '#33d6ff', mixed: '#33d6ff', gnmic: '#33d6ff', snmp: '#33d6ff', zabbix: '#ff6b6b',
+                    loki: '#3dff9a', syslog: '#3dff9a', mrtg: '#ffab2e', cacti: '#ffab2e', internal: '#9fc6dd' };
+  function drawSourceTags(x, y, maxW, items) {
+    let cx = x;
+    for (const [label, name, raw] of items) {
+      const col = SRC_COL[String(raw || 'internal').split('+')[0].toLowerCase()] || '#bfe9ff';
+      ctx.font = '600 11px sans-serif';
+      const lw = ctx.measureText(label).width;
+      ctx.font = '700 14px monospace';
+      const nm = fit(name, maxW / items.length - lw - 26);
+      const bw = lw + ctx.measureText(nm).width + 22;
+      ctx.fillStyle = 'rgba(4,14,30,0.85)'; ctx.fillRect(cx, y, bw, 20);
+      ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.strokeRect(cx + 0.5, y + 0.5, bw - 1, 19);
+      ctx.fillStyle = col; ctx.fillRect(cx, y, 3, 20);
+      ctx.fillStyle = '#9fc6dd'; ctx.font = '600 11px sans-serif'; ctx.fillText(label, cx + 8, y + 14);
+      ctx.fillStyle = '#ffffff'; ctx.font = '700 14px monospace'; ctx.fillText(nm, cx + 14 + lw, y + 15);
+      cx += bw + 8;
+    }
+  }
   function drawBoard(t) {
     if (!health || mode === 'atk') return;      // ATT&CK は下の表と重なるので出さない
     const compact = W < 640;
@@ -761,7 +781,7 @@
     const x0 = 16, y0 = 150, w = 318, rowH = 70;
     // 奥へ少し傾けたホログラム板
     ctx.setTransform(DPR, -0.035 * DPR, 0, DPR, 0, 0);
-    const hgt = 48 + rowH * health.categories.length;
+    const hgt = 76 + rowH * health.categories.length;     // 下にデータ元の札(28px)
     const g = ctx.createLinearGradient(x0, y0, x0 + w, y0);
     g.addColorStop(0, 'rgba(6,24,48,0.86)'); g.addColorStop(1, 'rgba(6,24,48,0.35)');
     ctx.fillStyle = g; ctx.fillRect(x0, y0, w, hgt);
@@ -772,10 +792,11 @@
     ctx.fillStyle = '#e8f7ff'; ctx.font = '600 12px monospace';
     ctx.fillText(`SYSTEM STATUS  ・ 直近${Math.round(health.window / 60)}分`, x0 + 10, y0 + 20);
     const srcs = health.sources || {};
-    ctx.fillStyle = '#7fb2d0'; ctx.font = '10px monospace';
     // ラボ版は internal(エミュレータの IF カウンタ/内部ログ)、スタンドアロン版は prometheus/zabbix/loki 等
     const srcName = (v, internal) => !v || v === 'internal' ? internal : dispSrc(v);
-    ctx.fillText(`METRICS: ${srcName(srcs.metrics, 'IF COUNTER')}  LOGS: ${srcName(srcs.logs, 'INTERNAL')}`, x0 + 10, y0 + hgt - 6);
+    drawSourceTags(x0 + 10, y0 + hgt - 26, w - 20, [
+      ['数値', srcName(srcs.metrics, 'IF COUNTER'), srcs.metrics],
+      ['ログ', srcName(srcs.logs, 'INTERNAL'), srcs.logs]]);
     ctx.fillStyle = H_COL[health.overall]; ctx.font = '700 13px sans-serif';
     ctx.fillText('総合 ' + H_JA[health.overall], x0 + w - 74, y0 + 20);
     health.categories.forEach((c, i) => {
@@ -1355,7 +1376,7 @@
       if (r.width > 0 && r.height > 0) plateBlock.push({ x: r.left - 6, y: r.top - 6, w: r.width + 12, h: r.height + 12 });
     }
     if (health && mode !== 'atk' && W >= 640 && !document.body.classList.contains('board')) {
-      plateBlock.push({ x: 10, y: 140, w: 340, h: 70 + 70 * health.categories.length });   // SYSTEM STATUS の板
+      plateBlock.push({ x: 10, y: 140, w: 340, h: 98 + 70 * health.categories.length });   // SYSTEM STATUS の板
     }
   }
   function placePlate(cx, cy, w, h) {
