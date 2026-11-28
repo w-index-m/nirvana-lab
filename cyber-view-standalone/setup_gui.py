@@ -348,8 +348,71 @@ SERVICES = [
 ]
 
 
+def _decode_wsl(b):
+    """wsl.exe の出力は UTF-16LE のことが多い(NUL が混ざる)"""
+    if not b:
+        return ''
+    if b.count(b'\x00') > len(b) // 4:
+        return b.decode('utf-16-le', 'replace').replace('\ufeff', '')
+    return b.decode('utf-8', 'replace')
+
+
+def wsl_info(run=subprocess.run):
+    """WSL の状態。wsl -l -v は WSL を起こさずに読める。
+    {'installed', 'distro'(既定のディストリ), 'running', 'version', 'distros': [...] }"""
+    info = {'installed': False, 'distro': None, 'running': False, 'version': None, 'distros': []}
+    try:
+        p = run(['wsl', '-l', '-v'], capture_output=True, timeout=15)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return info
+    text = _decode_wsl(p.stdout)
+    for line in text.splitlines():
+        m = re.match(r'^\s*(\*)?\s*(\S.*?)\s+(Running|Stopped|Installing|Converting|Uninstalling)\s+(\d)\s*$', line)
+        if not m:
+            continue
+        d = {'name': m.group(2), 'state': m.group(3), 'version': int(m.group(4)), 'default': bool(m.group(1))}
+        info['distros'].append(d)
+    if info['distros']:
+        info['installed'] = True
+        d = next((x for x in info['distros'] if x['default']), info['distros'][0])
+        info.update(distro=d['name'], running=d['state'] == 'Running', version=d['version'])
+    return info
+
+
+def wsl_action(action, run=subprocess.run):
+    """WSL そのものの起動・停止(wsl --shutdown は WSL の中のものを全部止める)"""
+    if not on_windows():
+        return False, 'WSL は Windows のときだけ扱えます'
+    try:
+        if action in ('stop', 'restart'):
+            run(['wsl', '--shutdown'], capture_output=True, timeout=60)
+            if action == 'stop':
+                return True, 'WSL を止めました(Zabbix・gnmic・Prometheus なども止まります。ニルヴァーナは Windows 側なので動いたまま)'
+        if action in ('start', 'restart'):
+            p = run(['wsl', '-e', 'true'], capture_output=True, timeout=120)
+            info = wsl_info(run)
+            if info['running']:
+                return True, (f"WSL({info['distro']})を起動しました。中の Zabbix・gnmic などは「前回の設定で起動」か"
+                              '各行の「起動」で動かします')
+            return False, 'WSL を起動できませんでした\n' + _decode_wsl(p.stdout) + _decode_wsl(p.stderr)
+        if action == 'log':
+            p = run(['wsl', '-l', '-v'], capture_output=True, timeout=15)
+            q = run(['wsl', '--status'], capture_output=True, timeout=15)
+            return True, (_decode_wsl(p.stdout) + '\n' + _decode_wsl(q.stdout)).strip()
+    except FileNotFoundError:
+        return False, 'WSL が見つかりません。PowerShell で「wsl --install」を実行して Ubuntu を入れてください'
+    except subprocess.TimeoutExpired:
+        return False, 'wsl が時間内に終わりませんでした'
+    return False, '知らない操作です'
+
+
 def services():
     rows = []
+    if on_windows():
+        w = wsl_info()
+        label = f"WSL({w['distro']}、WSL{w['version']})" if w['installed'] else 'WSL(入っていません)'
+        rows.append({'name': 'wsl', 'label': label, 'port': None, 'kind': 'wsl', 'up': w['running'], 'url': None,
+                     'installed': w['installed']})
     for name, label, port, kind in SERVICES:
         up = port_open(port)
         url = {'zabbix': f'http://localhost:{port}/', 'prometheus': f'http://localhost:{port}/targets',
@@ -362,6 +425,8 @@ def services():
 
 def service_action(name, action):
     """(ok, ログ)。tools(gnmic・Prometheus 等)はまとめて扱う(gnmi-quickstart.sh restart / down)"""
+    if name == 'wsl' and action in ('start', 'stop', 'restart', 'log'):
+        return wsl_action(action)
     kind = next((k for n, _, _, k in SERVICES if n == name), None)
     if kind is None or action not in ('start', 'stop', 'restart', 'log'):
         return False, '知らない項目・操作です'
@@ -690,7 +755,7 @@ async function refresh(){
   $('grafana').href=s.grafana_url;$('grafana').style.display=s.grafana?'inline':'none';
   $('open').href=s.nirvana_url;$('open').style.display=s.nirvana?'inline':'none';
   $('openz').href=s.nirvana_zbx_url;$('openz').style.display=s.nirvana_zbx?'inline':'none';
-  $('svc').innerHTML='<tr><th>項目</th><th>状態</th><th>操作</th></tr>'+s.services.map(v=>`<tr><td>${v.url?`<a href="${esc(v.url)}" target="_blank">${esc(v.label)}</a>`:esc(v.label)} <small style="color:var(--mute)">:${v.port}</small></td>
+  $('svc').innerHTML='<tr><th>項目</th><th>状態</th><th>操作</th></tr>'+s.services.map(v=>`<tr><td>${v.url?`<a href="${esc(v.url)}" target="_blank">${esc(v.label)}</a>`:esc(v.label)} ${v.port?`<small style="color:var(--mute)">:${v.port}</small>`:''}</td>
     <td><span class="badge ${v.up?'on':'off'}">${v.up?'動作中':'停止'}</span></td>
     <td>${v.kind==='tools'&&v.name!=='gnmic'?'':`<button data-n="${v.name}" data-a="start">起動</button><button data-n="${v.name}" data-a="stop">停止</button><button data-n="${v.name}" data-a="restart">再起動</button>`}<button data-n="${v.name}" data-a="log">ログ</button></td></tr>`).join('')+
     '<tr><td colspan="3"><small style="color:var(--mute)">gnmic・Prometheus・snmp_exporter・Loki・Grafana はまとめて動きます(gnmic の行の操作で全部)</small></td></tr>';
@@ -727,6 +792,7 @@ $('stop').onclick=async()=>{busy(true);const r=await post('/api/down');say(r.log
 $('free').onclick=async()=>{busy(true);const r=await post('/api/free');say(r.log);busy(false);refresh()};
 $('relaunch').onclick=async()=>{busy(true);say('前回の設定で起動しています(Zabbix・gnmic・Prometheus・ニルヴァーナ)…');const r=await post('/api/relaunch');say((r.ok?'起動しました\\n\\n':'うまくいきませんでした\\n\\n')+r.log);busy(false);refresh()};
 $('svc').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const n=b.dataset.n,a=b.dataset.a;
+  if(n==='wsl'&&(a==='stop'||a==='restart')&&!confirm('WSL を止めると、中の Zabbix・gnmic・Prometheus なども止まります。よろしいですか?'))return;
   const lg=$('svclog');lg.style.display='block';lg.textContent=(a==='log'?'ログを読んでいます…':'実行しています…');
   b.disabled=true;const r=await post('/api/service',{name:n,action:a});b.disabled=false;lg.textContent=(r.ok?'':'うまくいきませんでした\\n')+(r.log||'');refresh()};
 $('ssave').onclick=async()=>{const set={};for(const i of document.querySelectorAll('#sk input')){if(i.value.trim())set[i.id.slice(3)]=i.value.trim()}

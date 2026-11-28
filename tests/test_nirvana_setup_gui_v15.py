@@ -138,3 +138,54 @@ def test_page_script_is_valid_javascript(tmp_path):
     f.write_text(js, encoding='utf-8')
     r = subprocess.run(['node', '--check', str(f)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+class _Run:
+    """wsl.exe の代わり。出力は本物と同じ UTF-16LE"""
+    def __init__(self, state='Running'):
+        self.state, self.calls = state, []
+
+    def __call__(self, argv, **kw):
+        self.calls.append(argv)
+        if argv[:3] == ['wsl', '-l', '-v']:
+            out = (f'  NAME            STATE           VERSION\r\n* Ubuntu-26.04    {self.state}         2\r\n'
+                   '  docker-desktop  Stopped         2\r\n').encode('utf-16-le')
+        else:
+            if argv == ['wsl', '--shutdown']:
+                self.state = 'Stopped'
+            if argv == ['wsl', '-e', 'true']:
+                self.state = 'Running'
+            out = b''
+        return subprocess.CompletedProcess(argv, 0, out, b'')
+
+
+def test_wsl_info_reads_utf16_without_starting_wsl():
+    r = _Run('Stopped')
+    w = G.wsl_info(r)
+    assert w['installed'] and w['distro'] == 'Ubuntu-26.04' and w['running'] is False and w['version'] == 2
+    assert [d['name'] for d in w['distros']] == ['Ubuntu-26.04', 'docker-desktop']
+    assert r.calls == [['wsl', '-l', '-v']]          # 状態を見るだけでは WSL を起こさない
+
+    def missing(*a, **k):
+        raise FileNotFoundError
+    assert G.wsl_info(missing)['installed'] is False
+
+
+def test_wsl_row_and_actions(monkeypatch):
+    r = _Run('Running')
+    monkeypatch.setattr(G, 'on_windows', lambda: True)
+    monkeypatch.setattr(G, 'wsl_info', lambda run=r: G.__dict__['_wsl_info_real'](r))
+    rows = G.services()
+    assert rows[0]['name'] == 'wsl' and rows[0]['up'] and 'Ubuntu-26.04' in rows[0]['label'] and rows[0]['port'] is None
+    ok, msg = G.wsl_action('stop', r)
+    assert ok and ['wsl', '--shutdown'] in r.calls and r.state == 'Stopped'
+    ok, msg = G.wsl_action('start', r)
+    assert ok and r.state == 'Running' and 'Ubuntu-26.04' in msg
+    ok, msg = G.wsl_action('log', r)
+    assert ok and 'Ubuntu-26.04' in msg
+    monkeypatch.setattr(G, 'on_windows', lambda: False)
+    assert G.wsl_action('start', r)[0] is False
+    assert all(x['name'] != 'wsl' for x in G.services())        # Linux では WSL の行は出さない
+
+
+G._wsl_info_real = G.wsl_info

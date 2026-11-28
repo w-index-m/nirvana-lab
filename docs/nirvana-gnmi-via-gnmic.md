@@ -198,6 +198,13 @@ SYSLOG 経路・AI ログ解析がそのまま使える。RFC 3164 / 5424 の見
 - **稼働状況**: Zabbix・gnmic・Prometheus・snmp_exporter・Loki・Grafana・ニルヴァーナ(ネイティブ / Zabbix アドオン)の
   動作中・停止を一覧にし、項目ごとに「起動 / 停止 / 再起動 / ログ」。gnmic・Prometheus 等はまとめて動く(gnmic の行で全部)。
   ログは Zabbix が `docker compose logs`、道具は `~/nirvana-gnmi/*.log`、ニルヴァーナは `~/.nirvana-gnmi/nirvana*.log` の末尾。
+- **WSL の行(Windows)**: 一覧の先頭に WSL そのもの(既定のディストリ名と WSL の版、動作中 / 停止)を出す。状態は
+  `wsl -l -v`(UTF-16 の出力を読む)で見るので、見るだけでは WSL を起こさない。「起動」は `wsl -e true`、「停止」は
+  `wsl --shutdown`(中の Zabbix・gnmic・Prometheus も止まるので確認を出す。ニルヴァーナは Windows 側なので動いたまま)、
+  「ログ」は `wsl -l -v` と `wsl --status`。WSL が止まっていても、設定画面やバッチが WSL のコマンドを呼べば自動で起きる。
+
+  ![稼働状況の一覧(WSL の行)](images/nirvana-setup-gui-v15-wsl-row.png)
+
 - **鍵・トークン**: ZABBIX_TOKEN・ZABBIX_URL・NIRVANA_SNMP_COMMUNITY・ANTHROPIC_API_KEY・GROQ_API_KEY・NIRVANA_AI_PROVIDER・
   CLOUDFLARE_API_TOKEN を入れて保存すると `nirvana.env` に書く(他の行・コメントは残す)。画面には「設定済み / 未設定」しか
   返さない。空の欄は変えない、「消す」で行を消す。メモ帳で `nirvana.env` を直接書かなくてよい。
