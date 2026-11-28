@@ -110,8 +110,9 @@ Zabbix アドオンモードを選んだのに `nirvana.env` に `ZABBIX_TOKEN` 
 (見るポート等)を変えるときは、今まで通り設定画面で「開始」してから、このバッチで起動し直す。オプション:
 `--no-zabbix-server` / `--no-tools` / `--no-browser`。
 
-設定画面の「開始」で起動する 8091 は、`nirvana.env` に `ZABBIX_TOKEN` があれば Zabbix も一緒に読む(画面の表示は
-`MODE NATIVE + ZABBIX`)。モードを分けて比べたいときは `start-nirvana.bat` を使う。
+設定画面(版 15)でも同じことができる: 「モード」を選んで「開始」、2 回目からは「前回の設定で起動」(パスワード不要)。
+ZABBIX_TOKEN は設定画面の「鍵・トークン」から保存できる。稼働状況の一覧で Zabbix・ニルヴァーナを項目ごとに起動・停止でき、
+「Windows にサインインしたら自動で起動」を入れると、PC の再起動後も何もしなくてよい(`docs/nirvana-gnmi-via-gnmic.md` の版 15)。
 
 ![Zabbix アドオンモードの表示(SYSTEM STATUS の板の上の MODE)](images/nirvana-mode-badge-zabbix.png)
 

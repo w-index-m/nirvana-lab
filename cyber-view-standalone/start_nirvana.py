@@ -36,13 +36,24 @@ PORT_ZBX = int(os.environ.get('NIRVANA_ZABBIX_PORT', '8093'))
 WSL = gui.WSL
 
 
+_capture = None      # 設定画面から呼ぶときは、ここに出力を集めて画面に出す
+
+
 def say(msg):
-    print(msg, flush=True)
+    if _capture is not None:
+        _capture.append(msg)
+    try:
+        print(msg, flush=True)
+    except (OSError, ValueError, AttributeError):
+        pass          # pythonw(窓なし)で動かしているときは出す先が無い
 
 
-def wsl_run(cmd, timeout=180, stdin=None, env=None):
-    """WSL(Linux ならそのまま bash)でコマンドを動かす。(終了コード, 出力)"""
-    argv = WSL + ['bash', '-lc', cmd] if gui.on_windows() else ['bash', '-lc', cmd]
+def wsl_run(cmd, timeout=180, stdin=None, env=None, root=False):
+    """WSL(Linux ならそのまま bash)でコマンドを動かす。(終了コード, 出力)。root=True は WSL の root で(パスワード不要)"""
+    if gui.on_windows():
+        argv = (['wsl', '-u', 'root', '-e', 'sh', '-c', cmd] if root else WSL + ['bash', '-lc', cmd])
+    else:
+        argv = ['bash', '-lc', cmd]
     try:
         p = subprocess.run(argv, input=stdin, capture_output=True, timeout=timeout, env=env)
     except FileNotFoundError:
@@ -53,10 +64,26 @@ def wsl_run(cmd, timeout=180, stdin=None, env=None):
     return p.returncode, gui.ANSI.sub('', out).strip()
 
 
+def ensure_docker():
+    """WSL の docker が止まっていれば起こす(Windows は WSL の root で動かすのでパスワードは聞かれない)"""
+    code, _ = wsl_run('docker info >/dev/null 2>&1', timeout=30)
+    if code == 0:
+        return True
+    if gui.on_windows():
+        wsl_run('service docker start >/dev/null 2>&1 || true', timeout=60, root=True)
+    else:
+        wsl_run('sudo -n service docker start >/dev/null 2>&1 || true', timeout=60)
+    for _ in range(10):
+        if wsl_run('docker info >/dev/null 2>&1', timeout=30)[0] == 0:
+            return True
+        time.sleep(1)
+    return False
+
+
 def start_zabbix():
-    code, out = wsl_run('[ -f ~/zabbix/compose.yaml ] || exit 9; cd ~/zabbix && '
-                        '(docker info >/dev/null 2>&1 || sudo -n service docker start >/dev/null 2>&1 || true) && '
-                        'docker compose up -d 2>&1 | tail -n 5')
+    if wsl_run('[ -f ~/zabbix/compose.yaml ]', timeout=30)[0] == 0:
+        ensure_docker()
+    code, out = wsl_run('[ -f ~/zabbix/compose.yaml ] || exit 9; cd ~/zabbix && docker compose up -d 2>&1 | tail -n 5')
     if code == 9:
         say('  Zabbix: ~/zabbix/compose.yaml が無いので飛ばします')
     elif code == 0:
@@ -184,43 +211,40 @@ def wait_until_stopped(procs):
     say('ニルヴァーナが止まりました(ログを見てください)')
 
 
-def main(argv=None, inp=input):
-    ap = argparse.ArgumentParser(description='ニルヴァーナをモードを選んで起動する(native / zabbix / both)')
-    ap.add_argument('--mode', choices=list(MODES), help='省略すると番号で聞く')
-    ap.add_argument('--no-zabbix-server', action='store_true', help='WSL の Zabbix(docker)を起動しない')
-    ap.add_argument('--no-tools', action='store_true', help='gnmic・Prometheus を起動し直さない')
-    ap.add_argument('--no-browser', action='store_true', help='ブラウザを開かない')
-    a = ap.parse_args(argv)
-
-    main_cfg = gui.STATE_DIR / 'nirvana.yaml'
-    if not main_cfg.exists():
-        say(f'{main_cfg} がありません。先に start-nirvana-gnmi.bat(設定画面)で 1 回「開始」を押してください')
-        return 1
-    mode = a.mode or ask_mode(inp)
-    cfg = yaml.safe_load(main_cfg.read_text(encoding='utf-8')) or {}
-    secrets = gui.load_secrets()
+def mode_configs(mode, cfg):
+    """(ネイティブの設定 or None, Zabbix アドオンの設定 or None, 足りないものの説明)"""
     want_native, want_zbx = mode in ('native', 'both'), mode in ('zabbix', 'both')
     ncfg = native_config(cfg) if want_native else None
     zcfg = zabbix_config(cfg) if want_zbx else None
+    why = []
     if want_zbx and not zcfg:
-        say('Zabbix アドオンモードには Zabbix の設定が要ります: nirvana.env に ZABBIX_TOKEN=... を書き、'
-            '設定画面(start-nirvana-gnmi.bat)で「開始」を押し直してください')
-        if not ncfg:
-            return 1
+        why.append('Zabbix アドオンモードには Zabbix の設定が要ります: nirvana.env に ZABBIX_TOKEN=... を書き'
+                   '(設定画面の「鍵・トークン」でも可)、設定画面で「開始」を押し直してください')
     if want_native and not ncfg:
-        say('ネイティブモードのデータ元がありません(設定画面で「開始」を押し直してください)')
-        if not zcfg:
-            return 1
+        why.append('ネイティブモードのデータ元がありません(設定画面で「開始」を押し直してください)')
+    return ncfg, zcfg, why
+
+
+def prepare_and_launch(mode, env, zabbix_server=True, tools=True):
+    """nirvana.yaml からモードの設定を作り、要るものを起動する。[(設定ファイル, ポート, 名前, Popen or None)]"""
+    main_cfg = gui.STATE_DIR / 'nirvana.yaml'
+    if not main_cfg.exists():
+        say(f'{main_cfg} がありません。先に設定画面(start-nirvana-gnmi.bat)で 1 回「開始」を押してください')
+        return []
+    cfg = yaml.safe_load(main_cfg.read_text(encoding='utf-8')) or {}
+    ncfg, zcfg, why = mode_configs(mode, cfg)
+    for w in why:
+        say(w)
+    if not ncfg and not zcfg:
+        return []
     say(f'モード: {MODES[mode]}')
-
     say('[1/3] WSL の道具を起動します')
-    if zcfg and not a.no_zabbix_server:
+    if zcfg and zabbix_server:
         start_zabbix()
-    if ncfg and not a.no_tools:
+    if ncfg and tools:
         restart_tools()
-
     say('[2/3] 設定を用意します')
-    env = dict(os.environ, **secrets)
+    env = dict(env)
     targets = []
     if ncfg:
         p = gui.STATE_DIR / 'nirvana-native.yaml'
@@ -236,14 +260,31 @@ def main(argv=None, inp=input):
         p.write_text(yaml.safe_dump(zcfg, allow_unicode=True, sort_keys=False), encoding='utf-8')
         say(f'  {p} を作りました')
         targets.append((p, PORT_ZBX, 'nirvana-zabbix'))
-
     say('[3/3] ニルヴァーナを起動します')
-    procs = [p for p in (launch(c, port, name, env) for c, port, name in targets) if p]
+    return [(c, port, name, launch(c, port, name, env)) for c, port, name in targets]
+
+
+def main(argv=None, inp=input):
+    ap = argparse.ArgumentParser(description='ニルヴァーナをモードを選んで起動する(native / zabbix / both)')
+    ap.add_argument('--mode', choices=list(MODES), help='省略すると番号で聞く')
+    ap.add_argument('--no-zabbix-server', action='store_true', help='WSL の Zabbix(docker)を起動しない')
+    ap.add_argument('--no-tools', action='store_true', help='gnmic・Prometheus を起動し直さない')
+    ap.add_argument('--no-browser', action='store_true', help='ブラウザを開かない')
+    a = ap.parse_args(argv)
+
+    if not (gui.STATE_DIR / 'nirvana.yaml').exists():
+        say(f'{gui.STATE_DIR / "nirvana.yaml"} がありません。先に start-nirvana-gnmi.bat(設定画面)で 1 回「開始」を押してください')
+        return 1
+    mode = a.mode or ask_mode(inp)
+    started = prepare_and_launch(mode, dict(os.environ, **gui.load_secrets()),
+                                 zabbix_server=not a.no_zabbix_server, tools=not a.no_tools)
+    procs = [p for *_, p in started if p]
     if not procs:
         return 1
     if not a.no_browser:
-        for _, port, _ in targets:
-            webbrowser.open(f'http://localhost:{port}/?view=links')
+        for _, port, _, p in started:
+            if p:
+                webbrowser.open(f'http://localhost:{port}/?view=links')
     say('\n動いています。止めるときはこの画面で Ctrl+C(WSL の gnmic・Prometheus・Zabbix は動いたまま)')
     try:
         wait_until_stopped(procs)
@@ -253,7 +294,7 @@ def main(argv=None, inp=input):
         for p in procs:
             if p.poll() is None:
                 p.terminate()
-        for _, _, name in targets:
+        for _, _, name, _ in started:
             (gui.STATE_DIR / f'{name}.pid').unlink(missing_ok=True)
     return 0
 

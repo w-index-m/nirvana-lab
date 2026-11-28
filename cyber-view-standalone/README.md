@@ -106,6 +106,10 @@ ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbi
 モードは設定ファイルの `mode: native | zabbix | both` で決まる(書かなければデータ元から決める: Zabbix だけなら
 zabbix、Zabbix と他の元があれば both、Zabbix が無ければ native)。SYSTEM STATUS の板の上に `MODE …` と出る。
 
+設定画面(`start-nirvana-gnmi.bat`、版 15)でもモードを選んで「開始」でき、2 回目からは「前回の設定で起動」(パスワード不要)。
+同じ画面で鍵・トークン(`nirvana.env`)の保存、稼働状況の一覧と項目ごとの起動・停止・ログ、Windows のサインイン時の自動起動
+(スタートアップに `nirvana-autostart.cmd`、窓なし)と WSL の docker の自動起動(`/etc/wsl.conf` の `[boot]`)ができる。
+
 起動するときに選ぶ: `start-nirvana.bat` をダブルクリックして `1` ネイティブ / `2` Zabbix アドオン / `3` 両方
 (`python start_nirvana.py --mode native|zabbix|both` でも可)。設定画面が書いた `~/.nirvana-gnmi/nirvana.yaml` から
 `nirvana-native.yaml`(Zabbix を外す)/ `nirvana-zabbix.yaml`(Zabbix だけ、syslog・フローの受け口も外す)を作り、

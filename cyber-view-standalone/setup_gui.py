@@ -35,18 +35,22 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 QUICKSTART = HERE / 'gnmi-quickstart.sh'
 STATE_DIR = Path(os.environ.get('NIRVANA_SETUP_DIR', Path.home() / '.nirvana-gnmi'))
-GUI_VERSION = '14'
+GUI_VERSION = '15'
 NETFLOW_PORT = 2055
 SFLOW_PORT = 6343
 SYSLOG_PORT = int(os.environ.get('NIRVANA_SYSLOG_PORT', '514'))
 LOKI_PORT = 3100
 GRAFANA_PORT = 3000
 NIRVANA_PORT = int(os.environ.get('NIRVANA_PORT', '8091'))
+NIRVANA_ZBX_PORT = int(os.environ.get('NIRVANA_ZABBIX_PORT', '8093'))
+ZABBIX_WEB_PORT = 8080
+MODES = ('native', 'zabbix', 'both')
 ANSI = re.compile(r'\x1b\[[0-9;]*m')
 PORT_RE = re.compile(r'^[A-Za-z][A-Za-z\-]*\d+(?:/\d+)*(?:\.\d+)?$')
 
 _lock = threading.Lock()
-_nirvana = {'proc': None}
+_procs = {}          # 名前(nirvana / nirvana-zabbix)→ この画面から起動した Popen
+_lock_launch = threading.Lock()
 
 
 # ── 入力の確かめ ───────────────────────────────────────
@@ -70,15 +74,18 @@ def parse_form(d):
     user = str(d.get('user') or 'admin').strip()
     if not re.match(r'^[\w.@-]{1,64}$', user):
         raise ValueError('ユーザー名に使えない文字があります')
+    mode = str(d.get('mode') or 'native').lower()
+    if mode not in MODES:
+        raise ValueError(f'モードがおかしいです: {mode}')
     password = str(d.get('password') or '')
-    if not password:
+    if not password and mode != 'zabbix':      # Zabbix アドオンモードは装置に gNMI でつながないので要らない
         raise ValueError('パスワードを入れてください')
     community = str(d.get('community', 'public') or '').strip()
     if community and not re.match(r'^[!-~]{1,64}$', community):
         raise ValueError('SNMP community に使えない文字があります(空白・日本語は不可)')
     loki = d.get('loki', False) not in (False, None, '', 0, '0', 'false', 'off')
     return {'targets': targets, 'ports': ports, 'user': user, 'password': password, 'community': community,
-            'loki': loki}
+            'loki': loki, 'mode': mode}
 
 
 # ── gnmi-quickstart.sh を動かす(Windows は WSL の中で) ──
@@ -259,68 +266,315 @@ def load_secrets(path=None):
     return out
 
 
-def start_nirvana(form):
+# 画面の「鍵・トークン」で扱うもの(値は画面に返さない。入っているかどうかだけ)
+KNOWN_SECRETS = [
+    ('ZABBIX_TOKEN', 'Zabbix の API トークン(Zabbix アドオンモード)'),
+    ('ZABBIX_URL', 'Zabbix の API の URL(既定 ' + ZABBIX_URL + ')'),
+    ('NIRVANA_SNMP_COMMUNITY', 'SNMP community(自動起動のとき使う。空なら WSL の設定から読む)'),
+    ('ANTHROPIC_API_KEY', 'Claude の API キー(AI ログ解析)'),
+    ('GROQ_API_KEY', 'Groq の API キー(AI ログ解析)'),
+    ('NIRVANA_AI_PROVIDER', 'AI ログ解析で使うもの(ollama など)'),
+    ('CLOUDFLARE_API_TOKEN', 'Cloudflare Radar のトークン(WORLD)'),
+]
+_KEY_RE = re.compile(r'^[A-Z][A-Z0-9_]*$')
+
+
+def secrets_status():
+    have = load_secrets()
+    known = [k for k, _ in KNOWN_SECRETS]
+    return {'known': [{'key': k, 'label': lb, 'set': bool(have.get(k))} for k, lb in KNOWN_SECRETS],
+            'others': sorted(k for k in have if k not in known), 'path': str(STATE_DIR / SECRETS_FILE)}
+
+
+def save_secrets(updates=None, remove=()):
+    """nirvana.env を書き換える(他の行・コメントは残す)。updates の空の値は「変えない」"""
+    updates = {k: str(v) for k, v in (updates or {}).items() if str(v or '').strip()}
+    for k, v in updates.items():
+        if not _KEY_RE.match(k):
+            raise ValueError(f'名前に使えない文字があります: {k}')
+        if '\n' in v or '\r' in v:
+            raise ValueError(f'{k} の値に改行は入れられません')
+    for k in remove:
+        if not _KEY_RE.match(k):
+            raise ValueError(f'名前に使えない文字があります: {k}')
+    path = STATE_DIR / SECRETS_FILE
+    try:
+        lines = path.read_text(encoding='utf-8-sig').splitlines()
+    except OSError:
+        lines = ['# ニルヴァーナの鍵・トークン(設定画面から書き換え。git に載らない場所)']
+    out, done = [], set()
+    for line in lines:
+        k = line.split('=', 1)[0].strip() if '=' in line and not line.lstrip().startswith('#') else None
+        if k in remove:
+            continue
+        if k in updates:
+            out.append(f'{k}={updates[k].strip()}')
+            done.add(k)
+            continue
+        out.append(line)
+    out += [f'{k}={v.strip()}' for k, v in updates.items() if k not in done]
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    cfg = STATE_DIR / 'nirvana.yaml'
-    cfg.write_text(nirvana_config(form, load_secrets()), encoding='utf-8')
-    old = _nirvana['proc']
-    if old and old.poll() is None:
-        old.terminate()
+    path.write_text('\n'.join(out) + '\n', encoding='utf-8')
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return secrets_status()
+
+
+# ── 稼働状況と、項目ごとの起動・停止・再起動・ログ ──────────────
+def _tail(path, n=40):
+    try:
+        return '\n'.join(Path(path).read_text(encoding='utf-8', errors='replace').splitlines()[-n:])
+    except OSError:
+        return '(ログはまだありません)'
+
+
+def _wsl(cmd, timeout=120, root=False):
+    import start_nirvana as SN
+    return SN.wsl_run(cmd, timeout=timeout, root=root)
+
+
+SERVICES = [
+    # 名前, 表示名, ポート(動いているかの目安), 種類
+    ('zabbix', 'Zabbix(WSL の docker)', ZABBIX_WEB_PORT, 'zabbix'),
+    ('gnmic', 'gnmic', 9804, 'tools'),
+    ('prometheus', 'Prometheus(ヴァルハラ)', 9090, 'tools'),
+    ('snmp_exporter', 'snmp_exporter', 9116, 'tools'),
+    ('loki', 'Loki', LOKI_PORT, 'tools'),
+    ('grafana', 'Grafana', GRAFANA_PORT, 'tools'),
+    ('nirvana', 'ニルヴァーナ ネイティブ', NIRVANA_PORT, 'nirvana'),
+    ('nirvana-zabbix', 'ニルヴァーナ Zabbix アドオン', NIRVANA_ZBX_PORT, 'nirvana'),
+]
+
+
+def services():
+    rows = []
+    for name, label, port, kind in SERVICES:
+        up = port_open(port)
+        url = {'zabbix': f'http://localhost:{port}/', 'prometheus': f'http://localhost:{port}/targets',
+               'grafana': f'http://localhost:{port}/d/nirvana-gnmi',
+               'nirvana': f'http://localhost:{port}/?view=links',
+               'nirvana-zabbix': f'http://localhost:{port}/?view=links'}.get(name)
+        rows.append({'name': name, 'label': label, 'port': port, 'kind': kind, 'up': up, 'url': url if up else None})
+    return rows
+
+
+def service_action(name, action):
+    """(ok, ログ)。tools(gnmic・Prometheus 等)はまとめて扱う(gnmi-quickstart.sh restart / down)"""
+    kind = next((k for n, _, _, k in SERVICES if n == name), None)
+    if kind is None or action not in ('start', 'stop', 'restart', 'log'):
+        return False, '知らない項目・操作です'
+    if kind == 'zabbix':
+        if action == 'log':
+            code, out = _wsl('cd ~/zabbix 2>/dev/null && docker compose logs --tail 40 2>&1 || echo "~/zabbix が無いか docker が止まっています"')
+            return True, out
+        if action == 'stop':
+            code, out = _wsl('cd ~/zabbix && docker compose stop 2>&1 | tail -n 5')
+            return code == 0, out or 'Zabbix を止めました'
+        import start_nirvana as SN
+        SN._capture = out = []
         try:
-            old.wait(10)
+            if action == 'restart':
+                _wsl('cd ~/zabbix && docker compose stop >/dev/null 2>&1')
+            SN.start_zabbix()
+        finally:
+            SN._capture = None
+        return True, '\n'.join(out)
+    if kind == 'tools':
+        if action == 'log':
+            code, out = _wsl(f'for f in {name} gnmic prometheus; do [ -f ~/nirvana-gnmi/$f.log ] || continue; '
+                             'echo "== $f.log"; tail -n 20 ~/nirvana-gnmi/$f.log; done | head -n 80')
+            return True, out or '(ログはまだありません)'
+        if action == 'stop':
+            return run_quickstart('down')
+        ok, out = run_quickstart('restart')
+        if ok == NO_VALUES_YET or ok == 'no_values':
+            return True, out + '\n(道具は起動しました。装置からはまだ値が来ていません)'
+        return bool(ok), out
+    # ニルヴァーナ
+    port = NIRVANA_PORT if name == 'nirvana' else NIRVANA_ZBX_PORT
+    if action == 'log':
+        return True, _tail(STATE_DIR / f'{name}.log')
+    if action in ('stop', 'restart'):
+        _stop_one(name, port)
+        if action == 'stop':
+            return True, f'{name} を止めました'
+    import start_nirvana as SN
+    cfg = STATE_DIR / f"{'nirvana-native' if name == 'nirvana' else 'nirvana-zabbix'}.yaml"
+    if not cfg.exists():
+        return launch_mode('native' if name == 'nirvana' else 'zabbix', tools=False, zabbix_server=False)
+    env = dict(os.environ, **load_secrets())
+    if name == 'nirvana' and not env.get('NIRVANA_SNMP_COMMUNITY'):
+        env['NIRVANA_SNMP_COMMUNITY'] = SN.snmp_community_from_wsl()
+    SN._capture = out = []
+    try:
+        p = SN.launch(cfg, port, name, env)
+    finally:
+        SN._capture = None
+    if p:
+        _procs[name] = p
+    return bool(p), '\n'.join(out)
+
+
+# ── 自動起動(Windows のログオン時・WSL の docker) ──────────────
+AUTOSTART_NAME = 'nirvana-autostart.cmd'
+
+
+def _startup_dir():
+    return Path(os.environ.get('APPDATA', str(Path.home()))) / 'Microsoft' / 'Windows' / 'Start Menu' / 'Programs' / 'Startup'
+
+
+def _desktop_dir():
+    for d in (Path(os.environ.get('USERPROFILE', str(Path.home()))) / 'OneDrive' / 'Desktop',
+              Path(os.environ.get('USERPROFILE', str(Path.home()))) / 'Desktop', Path.home() / 'Desktop'):
+        if d.is_dir():
+            return d
+    return None
+
+
+def _pythonw():
+    w = Path(sys.executable).with_name('pythonw.exe')
+    return str(w if w.exists() else sys.executable)
+
+
+def autostart_cmd_text():
+    """ログオン時に、窓を出さずに設定画面を裏で起動し、前回の設定で全部を起動する"""
+    return ('@echo off\r\n'
+            'rem Nirvana autostart: starts the setup screen hidden and launches the last mode (created by setup_gui.py)\r\n'
+            f'cd /d "{HERE}"\r\n'
+            f'start "" "{_pythonw()}" "{HERE / "setup_gui.py"}" --no-open --autostart\r\n')
+
+
+def autostart_status():
+    st = {'windows': on_windows(), 'logon': False, 'shortcut': False, 'wsl_docker': None}
+    if on_windows():
+        st['logon'] = (_startup_dir() / AUTOSTART_NAME).exists()
+        d = _desktop_dir()
+        st['shortcut'] = bool(d and (d / 'ニルヴァーナ設定.url').exists())
+    return st
+
+
+def set_logon_autostart(on):
+    if not on_windows():
+        return False, 'Windows のときだけ使えます(Linux は systemd や cron の @reboot で python3 setup_gui.py --no-open --autostart)'
+    f = _startup_dir() / AUTOSTART_NAME
+    if on:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        text = autostart_cmd_text()
+        try:        # cmd は ANSI のコードページで読むので、日本語のフォルダ名は mbcs(Shift_JIS)で書く
+            data = text.encode('ascii') if text.isascii() else text.encode('mbcs')
+        except LookupError:
+            data = text.encode('utf-8')
+        f.write_bytes(data)
+        d = _desktop_dir()
+        if d:
+            (d / 'ニルヴァーナ設定.url').write_text(f'[InternetShortcut]\r\nURL=http://localhost:{_gui_port}/\r\n',
+                                                  encoding='utf-8')
+        return True, (f'ログオン時に自動で起動します({f})。デスクトップに「ニルヴァーナ設定」のショートカットを置きました'
+                      if d else f'ログオン時に自動で起動します({f})')
+    f.unlink(missing_ok=True)
+    return True, '自動起動をやめました'
+
+
+WSL_DOCKER_BOOT = (
+    "f=/etc/wsl.conf; touch $f; "
+    "if grep -q 'service docker start' $f; then echo already; exit 0; fi; "
+    "if grep -q '^\\[boot\\]' $f; then "
+    "  if awk '/^\\[/{s=($0==\"[boot]\")} s && /^[[:space:]]*command[[:space:]]*=/{f=1} END{exit !f}' $f; then echo other; exit 4; fi; "
+    "  sed -i '/^\\[boot\\]/a command = service docker start' $f; "
+    "else printf '\\n[boot]\\ncommand = service docker start\\n' >> $f; fi; echo added")
+
+
+def set_wsl_docker_boot():
+    """WSL が起きたときに docker も起こす(/etc/wsl.conf の [boot] command)。WSL の root で書くのでパスワード不要"""
+    if not on_windows():
+        return False, 'Windows の WSL のときだけ使えます'
+    code, out = _wsl(WSL_DOCKER_BOOT, timeout=60, root=True)
+    if 'already' in out:
+        return True, 'すでに設定されています(/etc/wsl.conf の [boot] command)'
+    if code == 4 or 'other' in out:
+        return False, '/etc/wsl.conf の [boot] に別の command があるので書き換えませんでした。手で「; service docker start」を足してください'
+    if code == 0:
+        return True, '/etc/wsl.conf に [boot] command = service docker start を足しました(次に WSL が起きたときから有効)'
+    return False, out or '書けませんでした'
+
+
+_gui_port = 8092
+
+
+def start_nirvana(form):
+    """nirvana.yaml(全部入り)を書き、選んだモードのニルヴァーナを起動する。
+    native → 8091(Zabbix を外す)、zabbix → 8093(Zabbix だけ、WSL の Zabbix も起こす)、both → 両方"""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    secrets = load_secrets()
+    (STATE_DIR / 'nirvana.yaml').write_text(nirvana_config(form, secrets), encoding='utf-8')
+    env = dict(os.environ, **secrets, NIRVANA_SNMP_COMMUNITY=form.get('community', ''))
+    return launch_mode(form.get('mode', 'native'), env, tools=False)
+
+
+def launch_mode(mode, env=None, tools=True, zabbix_server=True):
+    """start_nirvana.py と同じ手順で起動する(自動起動・「前回の設定で起動」・稼働状況の「起動」から使う)。(ok, ログ)"""
+    import start_nirvana as SN
+    if env is None:
+        env = dict(os.environ, **load_secrets())
+    with _lock_launch:
+        SN._capture = out = []
+        try:
+            started = SN.prepare_and_launch(mode, env, zabbix_server=zabbix_server, tools=tools)
+        finally:
+            SN._capture = None
+        ok = False
+        for _, _, name, p in started:
+            if p:
+                _procs[name] = p
+                ok = True
+    if not ok and not out:
+        out.append('ニルヴァーナが起動できませんでした')
+    return ok, '\n'.join(out)
+
+
+def saved_mode():
+    mode = load_defaults().get('mode') or ('both' if load_secrets().get('ZABBIX_TOKEN') else 'native')
+    return mode if mode in MODES else 'native'
+
+
+def launch_saved():
+    """前回「開始」した設定・モードのまま起動し直す(パスワード不要。PC の再起動後・自動起動用)"""
+    return launch_mode(saved_mode())
+
+
+def _stop_one(name, port):
+    p = _procs.pop(name, None)
+    if p and p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(10)
         except subprocess.TimeoutExpired:
-            old.kill()
-    elif port_open(NIRVANA_PORT) and _kill_recorded_nirvana():
-        pass     # 前回この画面から起動したもの(画面を閉じても残っていた)を止めた
-    if port_open(NIRVANA_PORT):
-        return False, (f'{NIRVANA_PORT} 番はほかのプログラムが使っています。前に手で起動したニルヴァーナを止めてから、'
-                       'もう一度「開始」を押してください')
-    log = open(STATE_DIR / 'nirvana.log', 'w', encoding='utf-8')  # noqa: SIM115
-    _nirvana['proc'] = subprocess.Popen([sys.executable, str(HERE / 'server.py'), '-c', str(cfg),
-                                         '--port', str(NIRVANA_PORT)], cwd=str(HERE), stdout=log, stderr=log,
-                                        env=dict(os.environ, **load_secrets(),
-                                                 NIRVANA_SNMP_COMMUNITY=form.get('community', '')))
-    (STATE_DIR / 'nirvana.pid').write_text(str(_nirvana['proc'].pid), encoding='utf-8')
-    for _ in range(40):
-        if _nirvana['proc'].poll() is not None:
-            tail = (STATE_DIR / 'nirvana.log').read_text(encoding='utf-8', errors='replace')[-800:]
-            hint = ('\n部品が足りません。この画面を閉じて「python -m pip install -r requirements.txt」を一度実行してください'
-                    if 'ModuleNotFoundError' in tail else '')
-            return False, f'ニルヴァーナが起動できませんでした:\n{tail}{hint}'
-        if port_open(NIRVANA_PORT):
-            return True, f'ニルヴァーナを起動しました(設定 {cfg})'
-        time.sleep(0.5)
-    return False, 'ニルヴァーナの起動を待ちきれませんでした(nirvana.log を見てください)'
+            p.kill()
+    f = STATE_DIR / f'{name}.pid'
+    try:
+        os.kill(int(f.read_text(encoding='utf-8').strip()), 15)
+    except (OSError, ValueError):
+        pass
+    for _ in range(20):
+        if not port_open(port):
+            break
+        time.sleep(0.25)
+    f.unlink(missing_ok=True)
+    return not port_open(port)
 
 
 def _kill_recorded_nirvana():
     """前回この画面から起動したニルヴァーナ(pid を記録してある)を止める。止めたら True"""
-    f = STATE_DIR / 'nirvana.pid'
-    try:
-        pid = int(f.read_text(encoding='utf-8').strip())
-    except (OSError, ValueError):
-        return False
-    try:
-        os.kill(pid, 15)
-    except OSError:
-        f.unlink(missing_ok=True)
-        return False
-    for _ in range(20):
-        if not port_open(NIRVANA_PORT):
-            break
-        time.sleep(0.25)
-    f.unlink(missing_ok=True)
-    return True
+    return _stop_one('nirvana', NIRVANA_PORT)
 
 
 def stop_nirvana():
-    p = _nirvana['proc']
-    if p and p.poll() is None:
-        p.terminate()
-        (STATE_DIR / 'nirvana.pid').unlink(missing_ok=True)
-        return 'ニルヴァーナを止めました'
-    if _kill_recorded_nirvana():
-        return 'ニルヴァーナを止めました'
+    stopped = [n for n, port in (('nirvana', NIRVANA_PORT), ('nirvana-zabbix', NIRVANA_ZBX_PORT))
+               if (n in _procs or (STATE_DIR / f'{n}.pid').exists()) and _stop_one(n, port)]
+    if stopped:
+        return 'ニルヴァーナを止めました(' + ' / '.join(stopped) + ')'
     return 'ニルヴァーナは動いていません(この画面から起動したもの以外は止めません)'
 
 
@@ -334,6 +588,10 @@ def prom_query(q):
 def status():
     s = {'gnmic': port_open(9804), 'prometheus': port_open(9090), 'nirvana': port_open(NIRVANA_PORT),
          'loki': port_open(LOKI_PORT), 'grafana': port_open(GRAFANA_PORT),
+         'nirvana_zbx': port_open(NIRVANA_ZBX_PORT),
+         'nirvana_zbx_url': f'http://localhost:{NIRVANA_ZBX_PORT}/?view=links',
+         'services': services(), 'autostart': autostart_status(), 'secrets': secrets_status(),
+         'mode': saved_mode(), 'launching': _lock_launch.locked(),
          'ports': [], 'nirvana_url': f'http://localhost:{NIRVANA_PORT}/?view=links',
          'grafana_url': f'http://localhost:{GRAFANA_PORT}/d/nirvana-gnmi'}
     if s['prometheus']:
@@ -370,9 +628,15 @@ button:disabled{opacity:.5;cursor:wait}
 .on{background:var(--ok);color:#04121f}.off{background:var(--ng);color:#fff}
 table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}td,th{padding:4px 6px;text-align:left;border-bottom:1px solid #2a3d5c}
 a{color:var(--acc)}#open{display:none;font-size:17px}
+.modes{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}.modes label{display:flex;gap:6px;align-items:center;margin:0;
+padding:8px 12px;border:1px solid #2a3d5c;border-radius:8px;color:var(--fg);font-size:14px;cursor:pointer}
+.modes input{width:auto}.modes label:has(input:checked){border-color:var(--acc);background:#0f2a40}
+h2{font-size:16px;margin:0 0 6px}td button{padding:4px 10px;font-size:13px;margin-right:4px}
+.sk{display:grid;grid-template-columns:1fr auto;gap:4px 8px;align-items:center}.sk small{color:var(--mute)}
+.set{color:var(--ok)}.unset{color:var(--mute)}
 </style></head><body><main>
 <h1>gNMI で装置を見る <small style="font-size:12px;opacity:.5">版 __VER__</small></h1>
-<p class="sub">装置の IP を入れて「開始」を押すだけです。gnmic・Prometheus・ニルヴァーナを用意して起動します。</p>
+<p class="sub">装置の IP を入れて、モードを選んで「開始」を押すだけです。2 回目からは「前回の設定で起動」でパスワードも要りません。</p>
 <div class="card">
 <label for="target">装置の IP(複数はカンマ区切り)</label>
 <input id="target" class="big" placeholder="192.168.1.1" value="__TARGET__" autofocus>
@@ -382,6 +646,12 @@ a{color:var(--acc)}#open{display:none;font-size:17px}
 <input id="community" value="public" autocomplete="off">
 <label style="display:flex;gap:8px;align-items:center;color:var(--fg);font-size:15px"><input id="loki" type="checkbox" style="width:auto" __LOKI__>
 Grafana と Loki も動かす(syslog を Grafana でも見る。初回は約 150 MB を取ってきます)</label>
+<label>モード</label>
+<div class="modes">
+<label><input type="radio" name="mode" value="native" __M_NATIVE__>ネイティブ(8091: gNMI・SNMP → ヴァルハラ、syslog を直接受ける)</label>
+<label><input type="radio" name="mode" value="zabbix" __M_ZABBIX__>Zabbix アドオン(8093: 既存の Zabbix を読むだけ。パスワード不要)</label>
+<label><input type="radio" name="mode" value="both" __M_BOTH__>両方を並べる(8091 と 8093)</label>
+</div>
 <details><summary>詳しい設定(ふつうは変えなくてよい)</summary>
 <label for="ports">見るポート(カンマ区切り)</label><input id="ports" value="__PORTS__">
 <label for="user">ユーザー</label><input id="user" value="__USER__">
@@ -389,29 +659,56 @@ Grafana と Loki も動かす(syslog を Grafana でも見る。初回は約 150
 <div class="row">
 <button class="main" id="start">開始</button>
 <button id="stop">停止</button>
+<button id="relaunch" title="前回「開始」した設定・モードのまま、パスワードを入れずに全部を起動します(PC の再起動の後に)">前回の設定で起動</button>
 <button id="free" title="前に手で起動した gnmic・Prometheus を止めます">手で起動したものを止める</button>
 </div></div>
-<div class="card"><div id="badges"></div><p><a id="open" target="_blank">ニルヴァーナの画面を開く ›</a> <a id="flows" target="_blank" style="display:none;margin-left:16px">フロー集計 ›</a> <a id="grafana" target="_blank" style="display:none;margin-left:16px">Grafana ›</a></p>
+<div class="card"><h2>稼働状況</h2>
+<table id="svc"></table><pre id="svclog" style="display:none;white-space:pre-wrap;font-family:Consolas,monospace;font-size:12px;max-height:260px;overflow:auto;background:#0b1526;padding:8px;border-radius:6px"></pre></div>
+<div class="card"><h2>鍵・トークン</h2>
+<p class="sub" style="margin:0 0 8px">入れた値はこの PC の <code id="spath"></code> に保存し、画面には「設定済み」としか出しません。空のまま保存した欄は変えません。</p>
+<div class="sk" id="sk"></div>
+<div class="row"><button id="ssave">保存</button></div></div>
+<div class="card"><h2>自動起動</h2>
+<label style="display:flex;gap:8px;align-items:center;color:var(--fg);font-size:15px"><input id="as_logon" type="checkbox" style="width:auto">
+Windows にサインインしたら、前回の設定で全部を自動で起動する(窓は出さない。デスクトップに「ニルヴァーナ設定」のショートカットを置く)</label>
+<div class="row"><button id="as_docker">WSL を起こしたら docker も起動するようにする</button></div>
+<p class="sub" id="as_note" style="margin:8px 0 0"></p></div>
+<div class="card"><div id="badges"></div><p><a id="open" target="_blank">ニルヴァーナの画面を開く ›</a> <a id="openz" target="_blank" style="display:none;margin-left:16px">Zabbix アドオンの画面 ›</a> <a id="flows" target="_blank" style="display:none;margin-left:16px">フロー集計 ›</a> <a id="grafana" target="_blank" style="display:none;margin-left:16px">Grafana ›</a></p>
 <table id="ports_t"></table><pre id="msg"></pre></div>
 </main><script>
 const $=id=>document.getElementById(id);
 function say(t){const m=$('msg');m.style.display='block';m.textContent=t;m.scrollTop=m.scrollHeight}
-function busy(b){for(const id of ['start','stop','free'])$(id).disabled=b}
+function busy(b){for(const id of ['start','stop','free','relaunch'])$(id).disabled=b}
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const modeVal=()=>(document.querySelector('input[name=mode]:checked')||{}).value||'native';
+let skDrawn=false;
 async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return r.json()}
 async function refresh(){
   const s=await (await fetch('/api/status')).json();
   const b=(n,v)=>`<span class="badge ${v?'on':'off'}">${n} ${v?'動作中':'停止'}</span>`;
-  $('badges').innerHTML=b('gnmic',s.gnmic)+b('Prometheus',s.prometheus)+b('ニルヴァーナ',s.nirvana)+
-    (s.loki||s.grafana||$('loki').checked?b('Loki',s.loki)+b('Grafana',s.grafana):'');
+  $('badges').innerHTML='';
   $('grafana').href=s.grafana_url;$('grafana').style.display=s.grafana?'inline':'none';
   $('open').href=s.nirvana_url;$('open').style.display=s.nirvana?'inline':'none';
+  $('openz').href=s.nirvana_zbx_url;$('openz').style.display=s.nirvana_zbx?'inline':'none';
+  $('svc').innerHTML='<tr><th>項目</th><th>状態</th><th>操作</th></tr>'+s.services.map(v=>`<tr><td>${v.url?`<a href="${esc(v.url)}" target="_blank">${esc(v.label)}</a>`:esc(v.label)} <small style="color:var(--mute)">:${v.port}</small></td>
+    <td><span class="badge ${v.up?'on':'off'}">${v.up?'動作中':'停止'}</span></td>
+    <td>${v.kind==='tools'&&v.name!=='gnmic'?'':`<button data-n="${v.name}" data-a="start">起動</button><button data-n="${v.name}" data-a="stop">停止</button><button data-n="${v.name}" data-a="restart">再起動</button>`}<button data-n="${v.name}" data-a="log">ログ</button></td></tr>`).join('')+
+    '<tr><td colspan="3"><small style="color:var(--mute)">gnmic・Prometheus・snmp_exporter・Loki・Grafana はまとめて動きます(gnmic の行の操作で全部)</small></td></tr>';
+  $('spath').textContent=s.secrets.path;
+  if(!skDrawn){skDrawn=true;$('sk').innerHTML=s.secrets.known.map(k=>`<label for="sk_${k.key}" style="grid-column:1/-1;margin-top:8px">${esc(k.label)} <b>${k.key}</b> <span id="st_${k.key}"></span></label>
+    <input id="sk_${k.key}" type="password" autocomplete="off" placeholder="変えないなら空のまま"><button data-rm="${k.key}" title="nirvana.env から消す">消す</button>`).join('')+
+    (s.secrets.others.length?`<small style="grid-column:1/-1">ほかに入っているもの: ${s.secrets.others.map(esc).join(', ')}</small>`:'');}
+  for(const k of s.secrets.known){const e=$('st_'+k.key);if(e)e.innerHTML=k.set?'<span class="set">設定済み</span>':'<span class="unset">未設定</span>'}
+  $('as_logon').checked=s.autostart.logon;$('as_logon').disabled=!s.autostart.windows;$('as_docker').disabled=!s.autostart.windows;
+  $('as_note').textContent=s.autostart.windows?(s.autostart.logon?'自動起動: 有効(前回のモード: '+s.mode+')':'自動起動: 無効'):'自動起動の設定は Windows のときだけ使えます';
+  if(s.launching)say('起動しています…(前回の設定)');
   $('flows').href=s.nirvana_url.split('?')[0].replace(/[/]$/,'')+'/flows';$('flows').style.display=s.nirvana?'inline':'none';
   $('ports_t').innerHTML=s.ports.length?'<tr><th>装置</th><th>ポート</th><th>状態</th><th>受信バイト</th></tr>'+
     s.ports.map(p=>`<tr><td>${p.device}</td><td>${p.port}</td><td>${p.oper}</td><td>${Number(p.in_octets).toLocaleString()}</td></tr>`).join(''):'';
 }
 $('start').onclick=async()=>{
   busy(true);say('準備しています(初回は gnmic・Prometheus の取得で数分かかることがあります)…');
-  try{await post('/api/up',{target:$('target').value,ports:$('ports').value,user:$('user').value,password:$('password').value,community:$('community').value,loki:$('loki').checked});
+  try{await post('/api/up',{target:$('target').value,ports:$('ports').value,user:$('user').value,password:$('password').value,community:$('community').value,loki:$('loki').checked,mode:modeVal()});
     await waitResult(true);}
   catch(e){say('エラー: '+e)}busy(false);refresh();
 };
@@ -428,6 +725,16 @@ async function waitResult(open){
 }
 $('stop').onclick=async()=>{busy(true);const r=await post('/api/down');say(r.log);busy(false);refresh()};
 $('free').onclick=async()=>{busy(true);const r=await post('/api/free');say(r.log);busy(false);refresh()};
+$('relaunch').onclick=async()=>{busy(true);say('前回の設定で起動しています(Zabbix・gnmic・Prometheus・ニルヴァーナ)…');const r=await post('/api/relaunch');say((r.ok?'起動しました\\n\\n':'うまくいきませんでした\\n\\n')+r.log);busy(false);refresh()};
+$('svc').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const n=b.dataset.n,a=b.dataset.a;
+  const lg=$('svclog');lg.style.display='block';lg.textContent=(a==='log'?'ログを読んでいます…':'実行しています…');
+  b.disabled=true;const r=await post('/api/service',{name:n,action:a});b.disabled=false;lg.textContent=(r.ok?'':'うまくいきませんでした\\n')+(r.log||'');refresh()};
+$('ssave').onclick=async()=>{const set={};for(const i of document.querySelectorAll('#sk input')){if(i.value.trim())set[i.id.slice(3)]=i.value.trim()}
+  const r=await post('/api/secrets',{set});say(r.log);if(r.ok)for(const i of document.querySelectorAll('#sk input'))i.value='';refresh()};
+$('sk').onclick=async e=>{const k=e.target.dataset&&e.target.dataset.rm;if(!k)return;if(!confirm(k+' を nirvana.env から消しますか?'))return;
+  const r=await post('/api/secrets',{remove:[k]});say(r.ok?k+' を消しました':r.log);refresh()};
+$('as_logon').onchange=async()=>{const r=await post('/api/autostart',{what:'logon',on:$('as_logon').checked});say(r.log);refresh()};
+$('as_docker').onclick=async()=>{const r=await post('/api/autostart',{what:'wsl_docker'});say(r.log)};
 refresh();setInterval(refresh,10000);
 fetch('/api/result').then(r=>r.json()).then(j=>{if(j.running){busy(true);waitResult(false).then(()=>{busy(false);refresh()})}});
 </script></body></html>"""
@@ -438,6 +745,9 @@ def page(defaults):
             .replace('__PORTS__', html.escape(defaults.get('ports', 'Gi1/0/1')))
             .replace('__USER__', html.escape(defaults.get('user', 'admin')))
             .replace('__LOKI__', 'checked' if defaults.get('loki', True) else '')
+            .replace('__M_NATIVE__', 'checked' if defaults.get('mode', 'native') == 'native' else '')
+            .replace('__M_ZABBIX__', 'checked' if defaults.get('mode') == 'zabbix' else '')
+            .replace('__M_BOTH__', 'checked' if defaults.get('mode') == 'both' else '')
             .replace('__VER__', GUI_VERSION))
 
 
@@ -457,8 +767,16 @@ def do_up(body):
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         (STATE_DIR / 'last.json').write_text(json.dumps(
             {'target': ','.join(form['targets']), 'ports': ','.join(form['ports']), 'user': form['user'],
-             'loki': form['loki']}),
+             'loki': form['loki'], 'mode': form['mode']}),
             encoding='utf-8')   # パスワードは保存しない
+        if form['mode'] == 'zabbix':
+            # Zabbix アドオンモード: 装置に gNMI でつながないので gnmic・Prometheus は使わない
+            if not load_secrets().get('ZABBIX_TOKEN'):
+                return {'ok': False, 'log': 'Zabbix アドオンモードには ZABBIX_TOKEN が要ります。'
+                                            '下の「鍵・トークン」に入れて保存してから、もう一度「開始」を押してください'}
+            ok2, log2 = start_nirvana(form)
+            return {'ok': ok2, 'log': log2,
+                    'nirvana_url': f'http://localhost:{NIRVANA_ZBX_PORT}/?view=links' if ok2 else None}
         ok, log = run_quickstart('up', form)
         no_values = ok == 'no_values'
         if not ok:
@@ -541,7 +859,39 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/free':
             ok, log = stop_manual()
             return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
+        if self.path == '/api/secrets':
+            try:
+                st = save_secrets(body.get('set') or {}, body.get('remove') or [])
+            except ValueError as e:
+                return self._send(200, json.dumps({'ok': False, 'log': str(e)}, ensure_ascii=False))
+            return self._send(200, json.dumps({'ok': True, 'log': '保存しました(次にニルヴァーナを起動したときから使われます)',
+                                               'secrets': st}, ensure_ascii=False))
+        if self.path == '/api/service':
+            ok, log = service_action(str(body.get('name', '')), str(body.get('action', '')))
+            return self._send(200, json.dumps({'ok': bool(ok), 'log': log}, ensure_ascii=False))
+        if self.path == '/api/relaunch':
+            ok, log = launch_saved()
+            return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
+        if self.path == '/api/autostart':
+            what, on = body.get('what'), bool(body.get('on'))
+            ok, log = set_wsl_docker_boot() if what == 'wsl_docker' else set_logon_autostart(on)
+            return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
         self._send(404, '{}')
+
+
+def _is_setup_gui(port):
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                f'http://127.0.0.1:{port}/api/status', timeout=3) as r:
+            return 'services' in json.loads(r.read().decode())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _autostart_run():
+    ok, log = launch_saved()
+    _job.update(running=False, result={'ok': ok, 'log': '自動起動(前回の設定)\n' + log,
+                                       'nirvana_url': None})
 
 
 class _Server(ThreadingHTTPServer):
@@ -552,12 +902,23 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description='gNMI 設定画面')
     ap.add_argument('--port', type=int, default=8092)
     ap.add_argument('--no-open', action='store_true', help='ブラウザを開かない')
+    ap.add_argument('--autostart', action='store_true',
+                    help='起動したら前回の設定・モードで全部を起動する(ログオン時の自動起動用。パスワード不要)')
     a = ap.parse_args(argv)
+    global _gui_port
+    _gui_port = a.port
     if not QUICKSTART.exists():
         sys.exit(f'{QUICKSTART} がありません')
     if not on_windows() and not shutil.which('bash'):
         sys.exit('bash がありません')
     if port_open(a.port):
+        url = f'http://localhost:{a.port}/'
+        if _is_setup_gui(a.port):
+            # 自動起動などで、もう裏で動いている。画面を開くだけにする
+            print(f'設定画面はもう動いています: {url}', flush=True)
+            if not a.no_open:
+                webbrowser.open(url)
+            return
         # Windows では同じポートに2つ目が bind できてしまい、古い設定画面が答え続けることがある
         sys.exit(f'{a.port} 番はもう使われています。前に開いた設定画面(黒いウィンドウ)をすべて閉じてから、'
                  'もう一度起動してください')
@@ -566,6 +927,8 @@ def main(argv=None):
     print(f'設定画面: {url}(閉じるときはこの画面で Ctrl + C)  版 {GUI_VERSION}', flush=True)
     if not a.no_open:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    if a.autostart:
+        threading.Thread(target=_autostart_run, daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

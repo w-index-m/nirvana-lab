@@ -133,7 +133,7 @@ def test_setup_gui_passes_loki_to_wsl_and_config(tmp_path, monkeypatch):
     assert 'loki' not in cfg['sources']           # 同じ Loki を読み直すと二重に数えるので書かない
     assert 'loki_push' not in G.nirvana_config(G.parse_form({'target': '192.168.1.1', 'password': 'x'}))
     page = G.page({'loki': True})
-    assert 'id="loki"' in page and 'checked' in page and "loki:$('loki').checked" in page and "'Grafana'" in page
+    assert 'id="loki"' in page and 'checked' in page and "loki:$('loki').checked" in page and "'grafana'" in page and 'id="grafana"' in page
 
 
 def test_quickstart_writes_loki_grafana_and_a_valid_dashboard():
