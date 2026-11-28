@@ -140,6 +140,23 @@ NICT の NIRVANA改 を参考に作った、ネットワークを 3D で見る�
 | ヴァルハラ連携 | Prometheus の履歴から過去を 3D で再生、使用率の予測、Prometheus の警報を花びらで表示。ニルヴァーナの判定も `/metrics` で Prometheus に渡す |
 | 見た目 | 背景は 標準 / 金魚鉢 / 富士山、BGM は ジャズ / レゲエ / アンビエント、DEMO(自動シナリオ+音楽)。**FX** ボタンでサイバー演出(六角グリッド・データの雨・警報中の火の粉・光の尾・走査線・グリッチ)。通信が多いときは同じ結果を「×N」にまとめ、プレートどうし・メニューと重ねない |
 
+#### 既存の Zabbix に足す(アドオン)
+
+すでに Zabbix で機器を監視している環境に、ニルヴァーナを「見る画面」として足せます。Zabbix には何も書き込まず、API で読むだけです(読み取り権限の API トークンで足ります)。
+
+| Zabbix から読むもの | ニルヴァーナでの見え方 |
+|---|---|
+| `Interface …: Bits received / Bits sent` | リンクの太さ・流れる粒・使用率(SOURCE: ZABBIX、札は「数値 ZABBIX」) |
+| `Interface …: Operational status`・ホストの到達性 | LINK DOWN(経路の札 POLL)・NO RESPONSE |
+| 未解決の問題(problem) | 「警」とネットワーク観点の「注意」。確認していない警報があるあいだは EMERGENCY の帯 |
+| ログ型アイテム・SNMP トラップのアイテム | syslog 観点・ログのプレート(札は「ログ ZABBIX」)、AI ログ解析の材料 |
+
+- **始め方(インストーラー)**: `ZABBIX_TOKEN=... ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php` で、Zabbix のホストから装置・IF・つながりの下書きを作ります(IF の IP は SNMP で補う)。
+- **始め方(設定画面)**: `start-nirvana-gnmi.bat` の設定画面を使っている場合は、`~/.nirvana-gnmi/nirvana.env` に `ZABBIX_TOKEN=...` を 1 行書いて「開始」するだけです。装置は管理 IP で Zabbix のホストと結び付きます(名前が違っても可)。
+- **まとめて起動**: `start-nirvana-pair.bat` で、WSL の Zabbix(docker)・gNMI の道具・ニルヴァーナ 2 つ(8091: ヴァルハラ + syslog + Zabbix、8093: Zabbix だけ)を一度に起動します(PC の再起動後向け)。
+- **実機での確認**: Catalyst 3650 を Zabbix 7.0 に `Cisco IOS by SNMP` で登録し、Zabbix だけを読む画面でリンクの流量と、Gi1/0/24 の shutdown を Zabbix の問題として検知できることを確かめました。
+- 詳しい手順・確認の記録: [docs/nirvana-zabbix-addon.md](docs/nirvana-zabbix-addon.md)
+
 保存されるもの: 設定ファイル(`config.yaml`)と BOARD で作ったもの(`nirvana_board.json`)だけです。
 SNMP で取った値・情・警報・ログはメモリだけに置き、長く残す履歴は Prometheus / Loki / Zabbix 側に任せます。
 
@@ -175,6 +192,24 @@ There are two ways to use it:
 | BOARD / EXPLORE / ALERTS | Grafana-like features: dashboards, PromQL / LogQL queries, alert rules with webhooks. Grafana dashboard JSON can be imported as is |
 | VALHALLA integration | Replay past states in 3D from Prometheus history, forecast utilization, and show Prometheus alerts as petals. Nirvana's own judgements are exported to Prometheus at `/metrics` |
 | Look and feel | Backgrounds: standard / goldfish bowl / Mt. Fuji. BGM: jazz / reggae / ambient. DEMO mode (scripted scenario with music). The **FX** button adds cyber effects (hex grid, data rain, embers during alerts, light trails, scanlines, glitches). Under heavy traffic, repeated results collapse into "×N" and plates never overlap each other or the menu |
+
+#### Add-on for an existing Zabbix
+
+If you already monitor your devices with Zabbix, Nirvana can be added as a viewer on top of it. It only reads the Zabbix
+API (a read-only API token is enough) and never writes to Zabbix.
+
+| Read from Zabbix | Shown in Nirvana as |
+|---|---|
+| `Interface …: Bits received / Bits sent` | link width, flowing particles, utilization (SOURCE: ZABBIX, tag "METRICS ZABBIX") |
+| `Interface …: Operational status`, host availability | LINK DOWN (evidence chip POLL), NO RESPONSE |
+| Open problems | "警" alerts and a network "warning"; EMERGENCY bands while alerts are unacknowledged |
+| Log items and SNMP trap items | the syslog area, log plates (tag "LOGS ZABBIX"), input for AI log analysis |
+
+- **Installer**: `ZABBIX_TOKEN=... ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php` drafts devices, interfaces and links from Zabbix hosts (interface IPs are filled in over SNMP).
+- **Setup screen**: if you use the `start-nirvana-gnmi.bat` setup screen, add one line `ZABBIX_TOKEN=...` to `~/.nirvana-gnmi/nirvana.env` and press Start. Devices are matched to Zabbix hosts by management IP, so the names may differ.
+- **Start everything at once**: `start-nirvana-pair.bat` starts Zabbix (docker in WSL), the gNMI tools and two Nirvana instances (8091: VALHALLA + syslog + Zabbix, 8093: Zabbix only), e.g. after a PC restart.
+- **Tested on real hardware**: a Catalyst 3650 registered in Zabbix 7.0 with `Cisco IOS by SNMP`; the Zabbix-only view showed link traffic and caught a Gi1/0/24 shutdown as a Zabbix problem.
+- Details (Japanese): [docs/nirvana-zabbix-addon.md](docs/nirvana-zabbix-addon.md)
 
 What is saved: only the config file (`config.yaml`) and what you build in BOARD (`nirvana_board.json`). SNMP values, info
 events, alerts and logs stay in memory; long-term history is left to Prometheus / Loki / Zabbix.
@@ -272,6 +307,7 @@ events, alerts and logs stay in memory; long-term history is left to Prometheus 
 | Zenn 向けまとめ(できること・できないこと・面白いこと)/ Article draft for Zenn | [docs/zenn/articles/mock-nirvana.md](docs/zenn/articles/mock-nirvana.md) |
 | SNMPv3(USM・DES/AES・SHA-2・view)/ SNMPv3 | [docs/snmpv3.md](docs/snmpv3.md) |
 | 既存の監視に足す(MRTG・Cacti・インストーラー・AI ログ解析)/ Add-on for existing monitoring | [docs/nirvana-addon-monitoring-ai.md](docs/nirvana-addon-monitoring-ai.md) |
+| 既存の Zabbix に足す(実機 3650 での確認)/ Add-on for an existing Zabbix | [docs/nirvana-zabbix-addon.md](docs/nirvana-zabbix-addon.md) |
 | このプロジェクトの立ち位置(NIRVANA改のリイマジン)/ What this is: a re-imagining of NIRVANA-Kai | [docs/reimagining-nirvana.md](docs/reimagining-nirvana.md) |
 | FX・通信が多いときの表示 / FX and heavy-traffic display | [docs/cyber-view-3d.md](docs/cyber-view-3d.md)(末尾 / at the end) |
 | 機種 × プロトコルの試験 / vendor × protocol tests | [docs/vendor-protocol-matrix-cyber-view.md](docs/vendor-protocol-matrix-cyber-view.md)、[docs/verification/README.md](docs/verification/README.md) |

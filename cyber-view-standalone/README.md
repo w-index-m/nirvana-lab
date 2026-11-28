@@ -91,6 +91,12 @@ ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbi
 - ログ型アイテムを持つ機器以外のホスト(syslog サーバー等)は `sources.zabbix.log_hosts` に入れる
 - API トークンは読み取りだけの権限で足りる(ニルヴァーナは Zabbix に何も書かない)
 
+設定画面(`start-nirvana-gnmi.bat`)を使っている場合は、インストーラーの代わりに `~/.nirvana-gnmi/nirvana.env` に
+`ZABBIX_TOKEN=...`(Zabbix が別の場所なら `ZABBIX_URL=...` も)を書いて「開始」する。装置は管理 IP で Zabbix の
+ホストと結び付く。PC の再起動後は `start-nirvana-pair.bat` で、WSL の Zabbix(`~/zabbix/compose.yaml`)・gnmic と
+Prometheus(`gnmi-quickstart.sh restart`)・ニルヴァーナ 8091(全部)と 8093(Zabbix だけ)をまとめて起動できる。
+実機の Catalyst 3650 + Zabbix 7.0 で、流量・Gi1/0/24 の shutdown(Zabbix の問題)まで確認済み。
+
 詳しい手順と本物の Zabbix 7.0 での確認記録: リポジトリの `docs/nirvana-zabbix-addon.md`
 
 ### Zabbix で気をつけること
@@ -218,7 +224,7 @@ On screen, Prometheus is labelled **VALHALLA** (display name only; config keys s
 |---|---|---|
 | Prometheus + snmp_exporter | `rate(ifHCIn/OutOctets)`, `ifOperStatus`, `up` | link traffic and flow animation, LINK DOWN evidence "POLL", "NO RESPONSE" |
 | Loki (syslog) | log lines | logs floating above devices, LINK DOWN evidence "SYSLOG", alerts for error and above, flap notices |
-| Zabbix (API) | `Interface …: Bits received / Bits sent / Operational status`, open problems, host reachability | traffic (when there is no Prometheus), "POLL", Zabbix problems as alerts |
+| Zabbix (API) | `Interface …: Bits received / Bits sent / Operational status`, open problems, host reachability, log items and SNMP trap items (device hosts and `log_hosts`) | traffic (when there is no Prometheus), "POLL", Zabbix problems as alerts, logs ("SYSLOG", alerts at error and above) |
 | SNMP (direct, optional) | route table (IP-FORWARD-MIB), CPU (CISCO-PROCESS-MIB) | route add/delete/change and CPU jump/recovery as "info", sustained high CPU as "notice" |
 | SNMP trap (optional) | linkDown / linkUp | LINK DOWN evidence "TRAP" |
 
@@ -275,6 +281,16 @@ Every key is explained in `config.example.yaml`. In short:
 
 Long-term history lives in Prometheus (VALHALLA), Loki or Zabbix; this view only reads it.
 The first SNMP poll after a restart only takes a baseline, so it produces no info events.
+
+### Adding to an existing Zabbix
+
+`ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbix-group Network]` drafts devices from
+hosts that have "Interface …: Bits received" items, fills in interface IPs over SNMP v1/v2c (ipAddrTable) to guess
+links, and puts non-device hosts with log items (e.g. a syslog server) into `sources.zabbix.log_hosts`. A read-only
+API token is enough. With the setup screen (`start-nirvana-gnmi.bat`), write `ZABBIX_TOKEN=...` into
+`~/.nirvana-gnmi/nirvana.env` and press Start instead; `start-nirvana-pair.bat` starts Zabbix (docker in WSL), the
+gNMI tools and Nirvana on 8091 (everything) and 8093 (Zabbix only) at once. Tested with a real Catalyst 3650 and
+Zabbix 7.0. Details (Japanese): `../docs/nirvana-zabbix-addon.md`
 
 ### More features
 
