@@ -172,5 +172,32 @@ SNMPv3/秘密のマクロ/トークン無し)。
   ラボ版にしか無い窓口を画面が問い合わせ続けていたため(動作には影響なし)。FastAPI の既定の 404(`Not Found`)を
   返した窓口は覚えて二度と問い合わせないようにした。15 秒開いて、各窓口の 404 は最初の 1 回だけになった。
 
-まだ試していないこと: Gi1/0/24 を shutdown して、8091(gNMI・syslog、数秒)と 8093(Zabbix、約 1 分)で
-LINK DOWN になるまでの時間を比べる。
+### Gi1/0/24 を shutdown したとき(2026-11-28 23:18 ごろ)
+
+同じ shutdown を、8091(ヴァルハラ + syslog を直接受信 + Zabbix)と 8093(Zabbix だけ)で見た。
+
+![8091: syslog が異常、Zabbix の問題で注意](images/nirvana-real-3650-shutdown-8091.jpg)
+
+![8093: Zabbix の問題で注意、syslog は 0 件](images/nirvana-real-3650-shutdown-8093.jpg)
+
+| | 8091 | 8093 |
+|---|---|---|
+| syslog 観点 | 異常(`SW1: %LINK-3-UPDOWN: Interface G…`、error 以上 1 件) | 正常・0 件(受け口が無く、Zabbix のホストにもログのアイテムが無い) |
+| ネットワーク観点 | 注意(Zabbix の問題 2 件「SW1 Cisco IOS: Interface Gi1/…」) | 注意(同じ Zabbix の問題 2 件) |
+| データ元の札 | 数値 VALHALLA / ログ SYSLOG+ZABBIX | 数値 ZABBIX / ログ ZABBIX |
+| 総合 | 異常 | 注意 |
+
+- どちらも気づけた。8091 は syslog と Zabbix の 2 経路、8093 は Zabbix の問題だけ。
+- 8091 では、異常のあいだに AI ログ解析(ollama・qwen2.5:7b)も動かせた。
+- 「見るポート」が Gi1/0/1 だけ(`Links:[1]`)だったため、リンクのプレートは NORMAL のままで、ネットワーク観点は
+  「異常(リンク断)」ではなく「注意(Zabbix の問題)」になった。プレートの LINK DOWN と経路の札(SYSLOG / POLL)まで
+  比べるには、見るポートに Gi1/0/23・Gi1/0/24 を足す。
+- 気づくまでの秒数はまだ測っていない。時刻は次で取れる(8093 の Zabbix の問題は Zabbix 側の発生時刻)。
+
+```powershell
+(Invoke-RestMethod http://localhost:8093/api/traffic/alerts).alerts | Select-Object @{n='時刻';e={[DateTimeOffset]::FromUnixTimeSeconds([long]$_.t).LocalDateTime}},name,detail
+$s=[DateTimeOffset]::Now.AddHours(-1).ToUnixTimeSeconds(); (Invoke-RestMethod "http://localhost:8091/api/traffic/logs?since=$s&limit=50").logs | Select-Object @{n='時刻';e={[DateTimeOffset]::FromUnixTimeSeconds([long]$_.t).LocalDateTime}},msg
+```
+
+確認中の注意: 8091 は設定画面のウィンドウから起動しているので、そのウィンドウを閉じると一緒に止まる
+(ログはエラー無しで途切れる)。試験中は閉じずに置いておく。
