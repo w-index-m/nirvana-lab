@@ -180,6 +180,11 @@ SNMPv3/秘密のマクロ/トークン無し)。
 
 ![8093: Zabbix の問題で注意、syslog は 0 件](images/nirvana-real-3650-shutdown-8093.jpg)
 
+![8093 の NETWORK(192.168.0.0/16): 未確認の警報 2 件で EMERGENCY の帯と火の粉](images/nirvana-real-3650-shutdown-8093-emergency.jpg)
+
+8093 の NETWORK 画面では、Zabbix の問題 2 件(未確認の「警」)で、右上と左下の角から斜めの EMERGENCY の帯と
+火の粉が出た(FX の演出。件数に応じて増え、下の「警 × 2 ・ ACK」を押すと消える)。
+
 | | 8091 | 8093 |
 |---|---|---|
 | syslog 観点 | 異常(`SW1: %LINK-3-UPDOWN: Interface G…`、error 以上 1 件) | 正常・0 件(受け口が無く、Zabbix のホストにもログのアイテムが無い) |
