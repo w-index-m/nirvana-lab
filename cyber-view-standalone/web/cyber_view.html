@@ -813,6 +813,18 @@
       ['ログ', srcName(srcs.logs, 'INTERNAL'), srcs.logs]]);
     ctx.fillStyle = H_COL[health.overall]; ctx.font = '700 13px sans-serif';
     ctx.fillText('総合 ' + H_JA[health.overall], x0 + w - 74, y0 + 20);
+    // 単体版のモード(ネイティブ / Zabbix アドオン / 両方)。板の上に小さく出す。ラボ版は mode を返さないので出さない
+    const MODE_TXT = { native: ['NATIVE', 'ネイティブモード', '#33d6ff'], zabbix: ['ZABBIX ADD-ON', 'Zabbix アドオンモード', '#ff6b6b'],
+                       both: ['NATIVE + ZABBIX', 'ネイティブ + Zabbix', '#ffab2e'] };
+    const md = MODE_TXT[health.mode];
+    if (md) {
+      ctx.font = '700 12px monospace'; const mw = ctx.measureText('MODE ' + md[0]).width;
+      ctx.font = '11px sans-serif'; const jw = ctx.measureText(md[1]).width;
+      ctx.fillStyle = 'rgba(4,14,30,0.85)'; ctx.fillRect(x0, y0 - 24, mw + jw + 26, 19);
+      ctx.strokeStyle = md[2]; ctx.lineWidth = 1.2; ctx.strokeRect(x0 + 0.5, y0 - 23.5, mw + jw + 25, 18);
+      ctx.fillStyle = '#ffffff'; ctx.font = '700 12px monospace'; ctx.fillText('MODE ' + md[0], x0 + 8, y0 - 10);
+      ctx.fillStyle = md[2]; ctx.font = '11px sans-serif'; ctx.fillText(md[1], x0 + 16 + mw, y0 - 10);
+    }
     health.categories.forEach((c, i) => {
       const y = y0 + 34 + i * rowH, col = H_COL[c.state];
       hexPrism(x0 + 30, y + 22, 17, col, t + i * 300);
@@ -1390,7 +1402,7 @@
       if (r.width > 0 && r.height > 0) plateBlock.push({ x: r.left - 6, y: r.top - 6, w: r.width + 12, h: r.height + 12 });
     }
     if (health && mode !== 'atk' && W >= 640 && !document.body.classList.contains('board')) {
-      plateBlock.push({ x: 10, y: 140, w: 340, h: 98 + 70 * health.categories.length });   // SYSTEM STATUS の板
+      plateBlock.push({ x: 10, y: 120, w: 340, h: 118 + 70 * health.categories.length });   // SYSTEM STATUS の板(上のモードの札を含む)
     }
   }
   function placePlate(cx, cy, w, h) {

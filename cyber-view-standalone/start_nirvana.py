@@ -1,16 +1,24 @@
-"""8091(設定画面の設定)と 8093(Zabbix だけ)のニルヴァーナを、1 回でまとめて起動する。
+"""ニルヴァーナを、モードを選んで起動する(PC の再起動の後にそのまま使える)。
 
-  start-nirvana-pair.bat をダブルクリック(Windows)、または  python start_nirvana_pair.py
+  start-nirvana.bat をダブルクリック(Windows)→ 番号でモードを選ぶ
+  python start_nirvana.py --mode native|zabbix|both
 
-やること(PC の再起動の後にそのまま使える):
-  1. WSL の Zabbix(~/zabbix/compose.yaml があれば docker compose up -d)を起動する
-  2. gnmic・Prometheus(・snmp_exporter・Loki・Grafana)を前回の設定のまま起動し直す(gnmi-quickstart.sh restart)
-  3. ~/.nirvana-gnmi/nirvana.yaml(設定画面が書いたもの)から、Zabbix だけを読む nirvana-zabbix.yaml を作る
-  4. nirvana.env の秘密(ZABBIX_TOKEN など)を環境変数にして、8091 と 8093 を起動する
-  5. Ctrl+C で 2 つとも止める(WSL の道具・Zabbix は動かしたまま)
+モード:
+  native  ネイティブモード        8091  自分で集める: gNMI(gnmic)・SNMP → ヴァルハラ(Prometheus)、syslog・フローを直接受ける
+  zabbix  Zabbix アドオンモード    8093  既存の Zabbix を API で読むだけ(機器側の設定は不要)
+  both    両方を並べる             8091 と 8093
 
-前提: 設定画面(start-nirvana-gnmi.bat)で 1 回「開始」して nirvana.yaml を作ってあること。
-SNMP の community は nirvana.env の NIRVANA_SNMP_COMMUNITY、無ければ WSL の ~/nirvana-gnmi/snmp-auth.yml から取る。
+やること:
+  1. モードに要るものだけ WSL で起動する(Zabbix は ~/zabbix/compose.yaml を docker compose up -d、
+     ネイティブは gnmic・Prometheus 等を前回の設定のまま gnmi-quickstart.sh restart)
+  2. ~/.nirvana-gnmi/nirvana.yaml(設定画面が書いたもの)から、モードごとの設定
+     nirvana-native.yaml(Zabbix を外したもの)/ nirvana-zabbix.yaml(Zabbix だけ)を作る
+  3. nirvana.env の秘密(ZABBIX_TOKEN など)を環境変数にして起動し、ブラウザで開く
+  4. Ctrl+C で止める(WSL の道具・Zabbix は動かしたまま)
+
+前提: 設定画面(start-nirvana-gnmi.bat)で 1 回「開始」して nirvana.yaml を作ってあること。Zabbix アドオンモードは
+nirvana.env に ZABBIX_TOKEN が要る。SNMP の community は nirvana.env の NIRVANA_SNMP_COMMUNITY、無ければ WSL の
+~/nirvana-gnmi/snmp-auth.yml から取る。
 """
 import argparse
 import os
@@ -77,15 +85,50 @@ def restart_tools():
         say('    ' + ln)
 
 
+MODES = {
+    'native': 'ネイティブモード(gNMI・SNMP → ヴァルハラ、syslog・フローを直接受ける)',
+    'zabbix': 'Zabbix アドオンモード(既存の Zabbix を読むだけ)',
+    'both': '両方を並べる(8091 ネイティブ / 8093 Zabbix アドオン)',
+}
+
+
 def zabbix_config(cfg):
-    """nirvana.yaml の中身から、Zabbix だけを読む設定を作る(無ければ None)。syslog・フローの受け口は 8091 と取り合うので外す"""
+    """Zabbix アドオンモードの設定: Zabbix だけを読む(無ければ None)。syslog・フローの受け口は外す"""
     src = (cfg or {}).get('sources') or {}
     if 'zabbix' not in src:
         return None
     out = dict(cfg)
     out['sources'] = {'zabbix': src['zabbix']}
-    out['title'] = 'Zabbix'
+    out['title'] = 'ZABBIX ADD-ON'
+    out['mode'] = 'zabbix'
     return out
+
+
+def native_config(cfg):
+    """ネイティブモードの設定: Zabbix を外す(Zabbix 以外のデータ元が無ければ None)"""
+    src = dict((cfg or {}).get('sources') or {})
+    src.pop('zabbix', None)
+    if not src:
+        return None
+    out = dict(cfg)
+    out['sources'] = src
+    out['title'] = 'NATIVE'
+    out['mode'] = 'native'
+    return out
+
+
+def ask_mode(inp=input):
+    keys = list(MODES)
+    say('起動するモードを選んでください:')
+    for i, k in enumerate(keys, 1):
+        say(f'  {i}. {MODES[k]}')
+    while True:
+        a = (inp('番号 [3]: ') or '3').strip().lower()
+        if a.isdigit() and 1 <= int(a) <= len(keys):
+            return keys[int(a) - 1]
+        if a in MODES:
+            return a
+        say('1〜3 の番号で選んでください')
 
 
 def snmp_community_from_wsl():
@@ -141,8 +184,9 @@ def wait_until_stopped(procs):
     say('ニルヴァーナが止まりました(ログを見てください)')
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description='8091 と 8093(Zabbix だけ)のニルヴァーナをまとめて起動する')
+def main(argv=None, inp=input):
+    ap = argparse.ArgumentParser(description='ニルヴァーナをモードを選んで起動する(native / zabbix / both)')
+    ap.add_argument('--mode', choices=list(MODES), help='省略すると番号で聞く')
     ap.add_argument('--no-zabbix-server', action='store_true', help='WSL の Zabbix(docker)を起動しない')
     ap.add_argument('--no-tools', action='store_true', help='gnmic・Prometheus を起動し直さない')
     ap.add_argument('--no-browser', action='store_true', help='ブラウザを開かない')
@@ -152,37 +196,54 @@ def main(argv=None):
     if not main_cfg.exists():
         say(f'{main_cfg} がありません。先に start-nirvana-gnmi.bat(設定画面)で 1 回「開始」を押してください')
         return 1
+    mode = a.mode or ask_mode(inp)
+    cfg = yaml.safe_load(main_cfg.read_text(encoding='utf-8')) or {}
+    secrets = gui.load_secrets()
+    want_native, want_zbx = mode in ('native', 'both'), mode in ('zabbix', 'both')
+    ncfg = native_config(cfg) if want_native else None
+    zcfg = zabbix_config(cfg) if want_zbx else None
+    if want_zbx and not zcfg:
+        say('Zabbix アドオンモードには Zabbix の設定が要ります: nirvana.env に ZABBIX_TOKEN=... を書き、'
+            '設定画面(start-nirvana-gnmi.bat)で「開始」を押し直してください')
+        if not ncfg:
+            return 1
+    if want_native and not ncfg:
+        say('ネイティブモードのデータ元がありません(設定画面で「開始」を押し直してください)')
+        if not zcfg:
+            return 1
+    say(f'モード: {MODES[mode]}')
+
     say('[1/3] WSL の道具を起動します')
-    if not a.no_zabbix_server:
+    if zcfg and not a.no_zabbix_server:
         start_zabbix()
-    if not a.no_tools:
+    if ncfg and not a.no_tools:
         restart_tools()
 
     say('[2/3] 設定を用意します')
-    cfg = yaml.safe_load(main_cfg.read_text(encoding='utf-8')) or {}
-    zcfg = zabbix_config(cfg)
-    zbx_path = gui.STATE_DIR / 'nirvana-zabbix.yaml'
-    if zcfg:
-        zbx_path.write_text(yaml.safe_dump(zcfg, allow_unicode=True, sort_keys=False), encoding='utf-8')
-        say(f'  {zbx_path} を作りました')
-    else:
-        say('  nirvana.yaml に Zabbix が入っていないので 8093 は起動しません(nirvana.env に ZABBIX_TOKEN を書いて設定画面で「開始」)')
-    secrets = gui.load_secrets()
     env = dict(os.environ, **secrets)
-    if 'snmp' in (cfg.get('sources') or {}) and not env.get('NIRVANA_SNMP_COMMUNITY'):
-        env['NIRVANA_SNMP_COMMUNITY'] = snmp_community_from_wsl()
-        if not env['NIRVANA_SNMP_COMMUNITY']:
-            say('  SNMP の community が分かりません(nirvana.env に NIRVANA_SNMP_COMMUNITY=... を書いてください)')
+    targets = []
+    if ncfg:
+        p = gui.STATE_DIR / 'nirvana-native.yaml'
+        p.write_text(yaml.safe_dump(ncfg, allow_unicode=True, sort_keys=False), encoding='utf-8')
+        say(f'  {p} を作りました')
+        targets.append((p, PORT_MAIN, 'nirvana'))
+        if 'snmp' in ncfg['sources'] and not env.get('NIRVANA_SNMP_COMMUNITY'):
+            env['NIRVANA_SNMP_COMMUNITY'] = snmp_community_from_wsl()
+            if not env['NIRVANA_SNMP_COMMUNITY']:
+                say('  SNMP の community が分かりません(nirvana.env に NIRVANA_SNMP_COMMUNITY=... を書いてください)')
+    if zcfg:
+        p = gui.STATE_DIR / 'nirvana-zabbix.yaml'
+        p.write_text(yaml.safe_dump(zcfg, allow_unicode=True, sort_keys=False), encoding='utf-8')
+        say(f'  {p} を作りました')
+        targets.append((p, PORT_ZBX, 'nirvana-zabbix'))
 
     say('[3/3] ニルヴァーナを起動します')
-    procs = [p for p in (launch(main_cfg, PORT_MAIN, 'nirvana', env),
-                         launch(zbx_path, PORT_ZBX, 'nirvana-zabbix', env) if zcfg else None) if p]
+    procs = [p for p in (launch(c, port, name, env) for c, port, name in targets) if p]
     if not procs:
         return 1
     if not a.no_browser:
-        webbrowser.open(f'http://localhost:{PORT_MAIN}/?view=links')
-        if zcfg:
-            webbrowser.open(f'http://localhost:{PORT_ZBX}/?view=links')
+        for _, port, _ in targets:
+            webbrowser.open(f'http://localhost:{port}/?view=links')
     say('\n動いています。止めるときはこの画面で Ctrl+C(WSL の gnmic・Prometheus・Zabbix は動いたまま)')
     try:
         wait_until_stopped(procs)
@@ -192,7 +253,7 @@ def main(argv=None):
         for p in procs:
             if p.poll() is None:
                 p.terminate()
-        for name in ('nirvana', 'nirvana-zabbix'):
+        for _, _, name in targets:
             (gui.STATE_DIR / f'{name}.pid').unlink(missing_ok=True)
     return 0
 

@@ -3,6 +3,17 @@
 Zabbix でトラフィックやログを見ている環境に、ニルヴァーナ単体版(`cyber-view-standalone/`)を足して、
 同じデータを `/cyber-view` の画面で見る。ニルヴァーナは Zabbix の API を読むだけで、Zabbix の設定は変えない。
 
+この使い方を **Zabbix アドオンモード** と呼ぶ。対して、gNMI・SNMP をヴァルハラ(Prometheus)に貯め、syslog・TRAP・
+フローを直接受ける使い方を **ネイティブモード** と呼ぶ。起動するとき(`start-nirvana.bat`)に選べ、画面の
+SYSTEM STATUS の板の上に `MODE ZABBIX ADD-ON` / `MODE NATIVE` と出る。
+
+| | ネイティブモード(既定 8091) | Zabbix アドオンモード(既定 8093) |
+|---|---|---|
+| 値の集め方 | gNMI・SNMP → ヴァルハラ、syslog・TRAP・フローを直接受ける | 既存の Zabbix を API で読むだけ |
+| リンク断に気づく経路 | SYSLOG・TRAP・POLL・STATE(数秒) | Zabbix の問題・POLL(Zabbix の取得間隔、約 1 分) |
+| 機器側の設定 | gNMI・SNMP・`logging host` など | 不要(Zabbix に登録してあればよい) |
+| 向いている場面 | 新しく監視を組む、すぐに気づきたい | すでに Zabbix で監視していて、画面だけ足したい |
+
 ![Zabbix だけで動かしたニルヴァーナ。CR2─CR3 を落とすと SYSLOG・POLL の 2 経路で LINK DOWN](images/nirvana-zabbix-addon-link-down.jpg)
 
 ## Zabbix から読むもの
@@ -69,23 +80,40 @@ ZABBIX_TOKEN=<Zabbix で作った API トークン>
 WSL に Zabbix を立てる例(docker compose、PostgreSQL)は、Ubuntu の版に左右されない。Ubuntu 26.04 では
 Zabbix 公式の Ubuntu 24.04 用パッケージが依存(libmysqlclient21 等)で入らなかった。
 
-### 8091 と 8093(Zabbix だけ)をまとめて起動する(`start-nirvana-pair.bat`)
+### 起動するときにモードを選ぶ(`start-nirvana.bat`)
 
-PC を再起動した後などに、`cyber-view-standalone\start-nirvana-pair.bat` をダブルクリックすると、次を順にやる
-(中身は `start_nirvana_pair.py`、Linux なら `python3 start_nirvana_pair.py`):
+`cyber-view-standalone\start-nirvana.bat` をダブルクリックすると、番号でモードを聞く(Enter だけなら 3)。
+中身は `start_nirvana.py`(`python3 start_nirvana.py --mode native|zabbix|both` でも可)。
 
-1. WSL の Zabbix を起動(`~/zabbix/compose.yaml` があれば `docker compose up -d`。docker が止まっていれば
-   `sudo -n service docker start` を試す)
-2. gnmic・Prometheus(・snmp_exporter・Loki・Grafana)を前回の設定のまま起動し直す
-   (`gnmi-quickstart.sh restart`。パスワードは聞かない。前回 up で書いた `~/nirvana-gnmi` の設定を使う)
-3. `~/.nirvana-gnmi/nirvana.yaml`(設定画面が書いたもの)から Zabbix だけを読む `nirvana-zabbix.yaml` を作る
-   (syslog・フローの受け口は 8091 と取り合うので外す)
-4. `nirvana.env` の秘密を環境変数にして 8091 と 8093 を起動し、ブラウザで両方を開く。SNMP の community は
-   `nirvana.env` の `NIRVANA_SNMP_COMMUNITY`、無ければ WSL の `~/nirvana-gnmi/snmp-auth.yml` から取る
-5. その画面で Ctrl+C を押すと 8091・8093 を止める(WSL の道具と Zabbix は動いたまま)
+```
+起動するモードを選んでください:
+  1. ネイティブモード(gNMI・SNMP → ヴァルハラ、syslog・フローを直接受ける)
+  2. Zabbix アドオンモード(既存の Zabbix を読むだけ)
+  3. 両方を並べる(8091 ネイティブ / 8093 Zabbix アドオン)
+番号 [3]:
+```
 
-ログは `~/.nirvana-gnmi/nirvana.log` と `nirvana-zabbix.log`。設定(見るポート等)を変えるときは、今まで通り
-設定画面で「開始」してから、このバッチで起動し直す。オプション: `--no-zabbix-server` / `--no-tools` / `--no-browser`。
+やること:
+
+1. 選んだモードに要るものだけを WSL で起動する。Zabbix アドオンは WSL の Zabbix(`~/zabbix/compose.yaml` があれば
+   `docker compose up -d`。docker が止まっていれば `sudo -n service docker start` を試す)。ネイティブは gnmic・
+   Prometheus(・snmp_exporter・Loki・Grafana)を前回の設定のまま起動し直す(`gnmi-quickstart.sh restart`。
+   パスワードは聞かない。前回 up で書いた `~/nirvana-gnmi` の設定を使う)
+2. `~/.nirvana-gnmi/nirvana.yaml`(設定画面が書いたもの)から、`nirvana-native.yaml`(Zabbix を外したもの、
+   `mode: native`)/ `nirvana-zabbix.yaml`(Zabbix だけ、syslog・フローの受け口も外す、`mode: zabbix`)を作る
+3. `nirvana.env` の秘密を環境変数にして起動し、ブラウザで開く。SNMP の community は `nirvana.env` の
+   `NIRVANA_SNMP_COMMUNITY`、無ければ WSL の `~/nirvana-gnmi/snmp-auth.yml` から取る
+4. その画面で Ctrl+C を押すと止める(WSL の道具と Zabbix は動いたまま)
+
+Zabbix アドオンモードを選んだのに `nirvana.env` に `ZABBIX_TOKEN` が無い(nirvana.yaml に Zabbix が無い)ときは、
+その旨を出して起動しない。ログは `~/.nirvana-gnmi/nirvana.log`(ネイティブ)と `nirvana-zabbix.log`。設定
+(見るポート等)を変えるときは、今まで通り設定画面で「開始」してから、このバッチで起動し直す。オプション:
+`--no-zabbix-server` / `--no-tools` / `--no-browser`。
+
+設定画面の「開始」で起動する 8091 は、`nirvana.env` に `ZABBIX_TOKEN` があれば Zabbix も一緒に読む(画面の表示は
+`MODE NATIVE + ZABBIX`)。モードを分けて比べたいときは `start-nirvana.bat` を使う。
+
+![Zabbix アドオンモードの表示(SYSTEM STATUS の板の上の MODE)](images/nirvana-mode-badge-zabbix.png)
 
 ## 本物の Zabbix 7.0 での確認(2026-11-26)
 
@@ -192,7 +220,7 @@ SNMPv3/秘密のマクロ/トークン無し)。
 
 ### Gi1/0/24 を shutdown したとき(2026-11-28 23:18 ごろ)
 
-同じ shutdown を、8091(ヴァルハラ + syslog を直接受信 + Zabbix)と 8093(Zabbix だけ)で見た。
+同じ shutdown を、8091(ネイティブ + Zabbix: ヴァルハラ + syslog を直接受信 + Zabbix)と 8093(Zabbix アドオンモード)で見た。
 
 ![8091: syslog が異常、Zabbix の問題で注意](images/nirvana-real-3650-shutdown-8091.jpg)
 

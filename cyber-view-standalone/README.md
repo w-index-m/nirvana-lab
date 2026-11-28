@@ -93,9 +93,24 @@ ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbi
 
 設定画面(`start-nirvana-gnmi.bat`)を使っている場合は、インストーラーの代わりに `~/.nirvana-gnmi/nirvana.env` に
 `ZABBIX_TOKEN=...`(Zabbix が別の場所なら `ZABBIX_URL=...` も)を書いて「開始」する。装置は管理 IP で Zabbix の
-ホストと結び付く。PC の再起動後は `start-nirvana-pair.bat` で、WSL の Zabbix(`~/zabbix/compose.yaml`)・gnmic と
-Prometheus(`gnmi-quickstart.sh restart`)・ニルヴァーナ 8091(全部)と 8093(Zabbix だけ)をまとめて起動できる。
-実機の Catalyst 3650 + Zabbix 7.0 で、流量・Gi1/0/24 の shutdown(Zabbix の問題)まで確認済み。
+ホストと結び付く。実機の Catalyst 3650 + Zabbix 7.0 で、流量・Gi1/0/24 の shutdown(Zabbix の問題)まで確認済み。
+
+### ネイティブモードと Zabbix アドオンモード
+
+| | ネイティブモード(既定 8091) | Zabbix アドオンモード(既定 8093) |
+|---|---|---|
+| 値の集め方 | gNMI・SNMP → ヴァルハラ(Prometheus)、syslog・TRAP・フローを直接受ける | 既存の Zabbix を API で読むだけ |
+| リンク断に気づく経路 | SYSLOG・TRAP・POLL・STATE(数秒) | Zabbix の問題・POLL(約 1 分) |
+| 画面の表示 | `MODE NATIVE` | `MODE ZABBIX ADD-ON` |
+
+モードは設定ファイルの `mode: native | zabbix | both` で決まる(書かなければデータ元から決める: Zabbix だけなら
+zabbix、Zabbix と他の元があれば both、Zabbix が無ければ native)。SYSTEM STATUS の板の上に `MODE …` と出る。
+
+起動するときに選ぶ: `start-nirvana.bat` をダブルクリックして `1` ネイティブ / `2` Zabbix アドオン / `3` 両方
+(`python start_nirvana.py --mode native|zabbix|both` でも可)。設定画面が書いた `~/.nirvana-gnmi/nirvana.yaml` から
+`nirvana-native.yaml`(Zabbix を外す)/ `nirvana-zabbix.yaml`(Zabbix だけ、syslog・フローの受け口も外す)を作り、
+選んだモードに要るものだけを起動する(Zabbix アドオンは WSL の `~/zabbix/compose.yaml` の docker、ネイティブは
+`gnmi-quickstart.sh restart` で gnmic・Prometheus 等を前回の設定のまま)。Ctrl+C で止める(WSL 側は動いたまま)。
 
 詳しい手順と本物の Zabbix 7.0 での確認記録: リポジトリの `docs/nirvana-zabbix-addon.md`
 
@@ -288,9 +303,18 @@ The first SNMP poll after a restart only takes a baseline, so it produces no inf
 hosts that have "Interface …: Bits received" items, fills in interface IPs over SNMP v1/v2c (ipAddrTable) to guess
 links, and puts non-device hosts with log items (e.g. a syslog server) into `sources.zabbix.log_hosts`. A read-only
 API token is enough. With the setup screen (`start-nirvana-gnmi.bat`), write `ZABBIX_TOKEN=...` into
-`~/.nirvana-gnmi/nirvana.env` and press Start instead; `start-nirvana-pair.bat` starts Zabbix (docker in WSL), the
-gNMI tools and Nirvana on 8091 (everything) and 8093 (Zabbix only) at once. Tested with a real Catalyst 3650 and
-Zabbix 7.0. Details (Japanese): `../docs/nirvana-zabbix-addon.md`
+`~/.nirvana-gnmi/nirvana.env` and press Start instead. Tested with a real Catalyst 3650 and Zabbix 7.0.
+Details (Japanese): `../docs/nirvana-zabbix-addon.md`
+
+### Native mode and Zabbix add-on mode
+
+Native mode (default port 8091) collects data itself (gNMI and SNMP into VALHALLA/Prometheus; syslog, traps and flows
+received directly) and notices a link outage within seconds. Zabbix add-on mode (default port 8093) only reads an
+existing Zabbix and notices outages through Zabbix problems and polling (about a minute). The mode comes from
+`mode: native | zabbix | both` in the config (otherwise it is derived from the sources) and is shown as `MODE …` above
+the status board. Choose it when starting: double-click `start-nirvana.bat` and enter `1` native / `2` Zabbix add-on /
+`3` both, or run `python start_nirvana.py --mode native|zabbix|both`. It writes `nirvana-native.yaml` (Zabbix removed)
+and `nirvana-zabbix.yaml` (Zabbix only) from the setup screen's `nirvana.yaml` and starts only what the mode needs.
 
 ### More features
 

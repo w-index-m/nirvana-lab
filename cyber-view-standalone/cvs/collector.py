@@ -490,6 +490,17 @@ class Collector:
                             'peers': sorted(peers[d['id']]), 'cpu': self.snmp.cpu_of(d['id'])})
         return out
 
+    def mode(self):
+        """native(自分で集める)/ zabbix(Zabbix アドオン)/ both。設定の mode が優先、無ければデータ元から決める"""
+        m = str(self.cfg.get('mode') or '').lower()
+        if m in ('native', 'zabbix', 'both'):
+            return m
+        src = self.cfg.get('sources') or {}
+        others = any(v for k, v in src.items() if k != 'zabbix')
+        if self.zbx:
+            return 'both' if others else 'zabbix'
+        return 'native'
+
     def health(self, window=300):
         now = time.time()
         snap = self.snapshot(60)
@@ -543,7 +554,7 @@ class Collector:
                      'flaps': len(flaps)})
         overall = max((c['state'] for c in cats), key=lambda v: rank[v])
         metrics = '+'.join(snap['sources_used']) or ('prometheus' if self.prom else 'zabbix' if self.zbx else 'none')
-        return {'overall': overall, 'categories': cats, 'window': window, 'now': now,
+        return {'overall': overall, 'categories': cats, 'window': window, 'now': now, 'mode': self.mode(),
                 'sources': {'metrics': metrics, 'logs': log_src}, 'errors': dict(self.errors)}
 
     def logs(self, since=0, limit=30):
