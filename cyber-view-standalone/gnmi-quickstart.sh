@@ -781,6 +781,25 @@ case "$cmd" in
     # 設定画面(setup_gui.py)から呼ぶときは、手で打つ続きの案内は出さない。
     # 道具は起動できたが装置から値が来ない(装置が止まっている等)ときは 3 で返す(設定画面はニルヴァーナを起動する)
     if check; then [ -n "${GNMI_FROM_GUI:-}" ] || next_steps; else exit 3; fi ;;
+  restart)
+    # PC の再起動の後など: 前回 up で書いた設定のまま起動し直す(パスワードは聞かない。設定・道具の取得はしない)
+    parse_args "$@"
+    [ -f "$DIR/gnmic.yaml" ] || { ng "前回の設定がありません($DIR/gnmic.yaml)。先に設定画面の「開始」か up を 1 回実行してください"; exit 1; }
+    PROM_BIN="$DIR/prometheus-$PROM_VERSION.linux-amd64/prometheus"
+    [ -x "$PROM_BIN" ] || { ng "Prometheus がありません($PROM_BIN)。up を 1 回実行してください"; exit 1; }
+    if [ -f "$DIR/snmp-auth.yml" ]; then
+      SNMP_COMMUNITY=saved
+      SNMPX_BIN="$DIR/snmp_exporter-$SNMPX_VERSION.linux-amd64/snmp_exporter"
+      [ -x "$SNMPX_BIN" ] || SNMP_COMMUNITY=''
+    fi
+    if [ -f "$DIR/loki.yml" ]; then
+      LOKI=1
+      LOKI_BIN="$DIR/loki-$LOKI_VERSION/loki-linux-amd64"
+      GRAFANA_HOME="$DIR/grafana-v$GRAFANA_VERSION"
+      { [ -x "$LOKI_BIN" ] && [ -x "$GRAFANA_HOME/bin/grafana" ]; } || LOKI=''
+    fi
+    stop_all; start_all
+    if check; then :; else exit 3; fi ;;
   config)
     parse_args "$@"; ask_missing; write_configs ;;
   status)

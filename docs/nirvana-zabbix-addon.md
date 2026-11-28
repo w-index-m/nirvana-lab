@@ -69,6 +69,24 @@ ZABBIX_TOKEN=<Zabbix で作った API トークン>
 WSL に Zabbix を立てる例(docker compose、PostgreSQL)は、Ubuntu の版に左右されない。Ubuntu 26.04 では
 Zabbix 公式の Ubuntu 24.04 用パッケージが依存(libmysqlclient21 等)で入らなかった。
 
+### 8091 と 8093(Zabbix だけ)をまとめて起動する(`start-nirvana-pair.bat`)
+
+PC を再起動した後などに、`cyber-view-standalone\start-nirvana-pair.bat` をダブルクリックすると、次を順にやる
+(中身は `start_nirvana_pair.py`、Linux なら `python3 start_nirvana_pair.py`):
+
+1. WSL の Zabbix を起動(`~/zabbix/compose.yaml` があれば `docker compose up -d`。docker が止まっていれば
+   `sudo -n service docker start` を試す)
+2. gnmic・Prometheus(・snmp_exporter・Loki・Grafana)を前回の設定のまま起動し直す
+   (`gnmi-quickstart.sh restart`。パスワードは聞かない。前回 up で書いた `~/nirvana-gnmi` の設定を使う)
+3. `~/.nirvana-gnmi/nirvana.yaml`(設定画面が書いたもの)から Zabbix だけを読む `nirvana-zabbix.yaml` を作る
+   (syslog・フローの受け口は 8091 と取り合うので外す)
+4. `nirvana.env` の秘密を環境変数にして 8091 と 8093 を起動し、ブラウザで両方を開く。SNMP の community は
+   `nirvana.env` の `NIRVANA_SNMP_COMMUNITY`、無ければ WSL の `~/nirvana-gnmi/snmp-auth.yml` から取る
+5. その画面で Ctrl+C を押すと 8091・8093 を止める(WSL の道具と Zabbix は動いたまま)
+
+ログは `~/.nirvana-gnmi/nirvana.log` と `nirvana-zabbix.log`。設定(見るポート等)を変えるときは、今まで通り
+設定画面で「開始」してから、このバッチで起動し直す。オプション: `--no-zabbix-server` / `--no-tools` / `--no-browser`。
+
 ## 本物の Zabbix 7.0 での確認(2026-11-26)
 
 構成(すべてこのサンドボックス内):
