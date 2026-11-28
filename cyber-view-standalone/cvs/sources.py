@@ -216,18 +216,34 @@ class Zabbix:
         if not self.token and self.user:
             self.token = self.call('user.login', {'username': self.user, 'password': self.password}, auth=False)
 
-    def hosts(self, names):
-        """{host名: {'hostid', 'available': True/False/None}}(SNMP/エージェントの到達性)"""
+    def hosts(self, names, ips=()):
+        """{host名 または IP: {'hostid', 'available': True/False/None}}(SNMP/エージェントの到達性)。
+        names(Zabbix のホスト名)で引き、見つからない装置は ips(管理 IP)をホストのインタフェースの IP で引く
+        (このときのキーは IP)"""
         self.ensure_auth()
-        rows = self.call('host.get', {'output': ['hostid', 'host', 'name'], 'filter': {'host': list(names)},
-                                      'selectInterfaces': ['available', 'type']})
+        sel = {'output': ['hostid', 'host', 'name'], 'selectInterfaces': ['available', 'type', 'ip']}
+        rows = self.call('host.get', {**sel, 'filter': {'host': list(names)}}) if names else []
         out = {}
         for h in rows:
-            av = [int(i.get('available', 0)) for i in h.get('interfaces', [])]
-            # 1=応答あり 2=応答なし 0=不明
-            out[h['host']] = {'hostid': h['hostid'],
-                              'available': True if 1 in av else False if av and all(a == 2 for a in av) else None}
+            out[h['host']] = self._avail(h)
+        got_ips = {i.get('ip') for h in rows for i in h.get('interfaces', [])}
+        want = [ip for ip in ips if ip and ip not in got_ips]
+        if want:
+            ids = {}
+            for i in self.call('hostinterface.get', {'output': ['hostid', 'ip'], 'filter': {'ip': want}}):
+                ids.setdefault(i['hostid'], i['ip'])
+            if ids:
+                for h in self.call('host.get', {**sel, 'hostids': list(ids)}):
+                    if h['hostid'] not in {v['hostid'] for v in out.values()}:
+                        out[ids[h['hostid']]] = self._avail(h)
         return out
+
+    @staticmethod
+    def _avail(h):
+        av = [int(i.get('available', 0)) for i in h.get('interfaces', [])]
+        # 1=応答あり 2=応答なし 0=不明
+        return {'hostid': h['hostid'],
+                'available': True if 1 in av else False if av and all(a == 2 for a in av) else None}
 
     def interface_items(self, hostids):
         """{hostid: {if: {'in_bps','out_bps','oper'}}}"""
@@ -262,6 +278,51 @@ class Zabbix:
                 ent['out_bps'] = v
             else:
                 ent['oper'] = 'up' if int(v) == 1 else 'down' if int(v) in (2, 7) else None
+        return out
+
+    # ── ログ(ログ型アイテム・SNMP トラップ) ──
+    # Zabbix の value_type / history の番号: 0=数値(float) 1=文字 2=ログ 3=整数 4=テキスト
+    def log_items(self, hostids):
+        """[{'itemid','hostid','name','key','value_type'}]
+        ログ型のアイテム(エージェントの log[]・logrt[]・eventlog[]、ログ型のトラッパー等)と、
+        SNMP トラップのアイテム(snmptrap[...] / snmptrap.fallback。文字・テキスト型でも拾う)"""
+        if not hostids:
+            return []
+        base = {'output': ['itemid', 'hostid', 'name', 'key_', 'value_type'], 'hostids': list(hostids),
+                'filter': {'status': 0}}
+        rows = self.call('item.get', {**base, 'filter': {'status': 0, 'value_type': [2]}})
+        rows += self.call('item.get', {**base, 'search': {'key_': 'snmptrap'}, 'startSearch': True})
+        out, seen = [], set()
+        for it in rows:
+            if it['itemid'] in seen:
+                continue
+            seen.add(it['itemid'])
+            out.append({'itemid': it['itemid'], 'hostid': it['hostid'], 'name': it.get('name', ''),
+                        'key': it.get('key_', ''), 'value_type': int(it.get('value_type', 2))})
+        return out
+
+    def log_history(self, items, time_from, time_till, limit=2000):
+        """[{'itemid','hostid','t','msg','key'}](古い順)。items は log_items() の戻り値"""
+        by_id = {it['itemid']: it for it in items}
+        by_vt = {}
+        for it in items:
+            by_vt.setdefault(it['value_type'], []).append(it['itemid'])
+        out = []
+        for vt, ids in by_vt.items():
+            rows = self.call('history.get', {'output': 'extend', 'history': vt, 'itemids': ids,
+                                             'time_from': int(time_from), 'time_till': int(time_till),
+                                             'sortfield': 'clock', 'sortorder': 'ASC', 'limit': limit})
+            for r in rows:
+                it = by_id.get(r['itemid'])
+                if not it:
+                    continue
+                t = int(r['clock']) + int(r.get('ns') or 0) / 1e9
+                # SNMP トラップは複数行のテキスト(snmptrapd の書式)。1 行にまとめる
+                msg = ' '.join(str(r.get('value') or '').split())
+                if msg:
+                    out.append({'itemid': it['itemid'], 'hostid': it['hostid'], 't': t, 'msg': msg[:1000],
+                                'key': it['key']})
+        out.sort(key=lambda x: x['t'])
         return out
 
     def problems(self, hostids):

@@ -35,7 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 QUICKSTART = HERE / 'gnmi-quickstart.sh'
 STATE_DIR = Path(os.environ.get('NIRVANA_SETUP_DIR', Path.home() / '.nirvana-gnmi'))
-GUI_VERSION = '13'
+GUI_VERSION = '14'
 NETFLOW_PORT = 2055
 SFLOW_PORT = 6343
 SYSLOG_PORT = int(os.environ.get('NIRVANA_SYSLOG_PORT', '514'))
@@ -114,12 +114,18 @@ def quickstart_cmd(action, form=None):
     return ['bash', str(QUICKSTART)] + args, None, env
 
 
+NO_VALUES_YET = 3      # gnmi-quickstart.sh up: 道具は起動したが、装置からまだ値が来ない
+
+
 def run_quickstart(action, form=None, timeout=300):
+    """(結果, 出力)。結果は True / False / 'no_values'(道具は動いているが装置から値が来ない)"""
     argv, stdin, extra = quickstart_cmd(action, form)
     env = dict(os.environ, **extra)
     try:
         p = subprocess.run(argv, input=stdin, capture_output=True, timeout=timeout, env=env)
         out = ANSI.sub('', (p.stdout or b'').decode('utf-8', 'replace') + (p.stderr or b'').decode('utf-8', 'replace'))
+        if p.returncode == NO_VALUES_YET:
+            return 'no_values', out
         return p.returncode == 0, out
     except FileNotFoundError:
         return False, ('WSL が見つかりません。PowerShell で「wsl --install」を実行して Ubuntu を入れてください'
@@ -169,8 +175,12 @@ def snmp_check(form, timeout=2.0):
     return ok > 0, '\n'.join(out)
 
 
-def nirvana_config(form):
-    """装置ごとに、選んだポートの先に「相手」を置いてリンクにする(相手は SNMP を持たない)"""
+ZABBIX_URL = 'http://127.0.0.1:8080/api_jsonrpc.php'     # WSL の docker の Zabbix(Windows から localhost で届く)
+
+
+def nirvana_config(form, secrets=None):
+    """装置ごとに、選んだポートの先に「相手」を置いてリンクにする(相手は SNMP を持たない)。
+    secrets(nirvana.env)に ZABBIX_TOKEN があれば Zabbix も読む(装置は管理 IP で Zabbix のホストと結び付く)"""
     lines = ['title: gNMI', 'poll_interval: 10', 'devices:']
     links = []
     for n, t in enumerate(form['targets'], 1):
@@ -203,6 +213,10 @@ def nirvana_config(form):
         # SNMP で直接: 経路表・CPU(60秒)と流量・IF 状態(10秒)。community は設定に書かず環境変数で渡す
         lines += ['  snmp:', '    community: ${NIRVANA_SNMP_COMMUNITY}', '    interval: 30',
                   '    traffic: {interval: 10}']
+    secrets = secrets or {}
+    if secrets.get('ZABBIX_TOKEN'):
+        # Zabbix の問題(警報)・IF の状態・ログ。流量はヴァルハラ(Prometheus)が優先。トークンは設定に書かない
+        lines += ['  zabbix:', f'    url: {secrets.get("ZABBIX_URL") or ZABBIX_URL}', '    token: ${ZABBIX_TOKEN}']
     return '\n'.join(lines) + '\n'
 
 
@@ -248,7 +262,7 @@ def load_secrets(path=None):
 def start_nirvana(form):
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     cfg = STATE_DIR / 'nirvana.yaml'
-    cfg.write_text(nirvana_config(form), encoding='utf-8')
+    cfg.write_text(nirvana_config(form, load_secrets()), encoding='utf-8')
     old = _nirvana['proc']
     if old and old.poll() is None:
         old.terminate()
@@ -446,16 +460,22 @@ def do_up(body):
              'loki': form['loki']}),
             encoding='utf-8')   # パスワードは保存しない
         ok, log = run_quickstart('up', form)
+        no_values = ok == 'no_values'
         if not ok:
             if 'すでに使われています' in log:
                 log += '\n\n→「手で起動したものを止める」を押してから、もう一度「開始」を押してください'
             return {'ok': False, 'log': log}
-        if form.get('community'):
+        if form.get('community') and not no_values:
             snmp_ok, text = snmp_check(form)
             log += '\n' + text
             if not snmp_ok:
                 form = dict(form, community='')
+        # 装置から値が来なくてもニルヴァーナは起動する(装置が動き出せば、そのまま値が入る。
+        # SNMP も装置が止まっているだけかもしれないので外さない)
         ok2, log2 = start_nirvana(form)
+        if ok2 and no_values:
+            log2 = ('注意: 装置からまだ値が届いていません(装置が止まっている・IP やパスワードの違い・装置の gNMI の設定)。\n'
+                    '      ニルヴァーナは起動しました。装置が動き出せば、そのまま値が入ります。\n' + log2)
         if ok2 and form.get('loki'):
             log2 += (f'\nGrafana: http://localhost:{GRAFANA_PORT}/d/nirvana-gnmi(見るだけならログイン不要。編集は admin / admin)'
                      f'\nsyslog はニルヴァーナが受け、その写しを Loki(:{LOKI_PORT})に送ります')
