@@ -137,3 +137,40 @@ no shutdown(13:36:21)→ 13:37:53 に up(SYSLOG は即時、POLL は Zabbix の�
 テスト: `tests/test_nirvana_zabbix_addon.py`(偽の Zabbix API。ログの 3 経路・log_hosts の行頭外し・不要な
 テキスト型を読まないこと・logs: false・インストーラーの装置/IF の IP/つながり/community の引き方/グループ/
 SNMPv3/秘密のマクロ/トークン無し)。
+
+## 実機 3650 での確認(2026-11-28)
+
+自宅の Catalyst 3650(16.12)を、WSL の docker で立てた Zabbix 7.0.32 に登録し、設定画面(版 14)から起動した
+ニルヴァーナと並べて確かめた。紹介資料 `docs/nirvana-introduction-v2.pptx` の 18 枚目。
+
+![Zabbix だけを読むニルヴァーナ(8093)](images/nirvana-real-3650-zabbix-8093.jpg)
+
+![Zabbix の Latest data(Gi1/0/23)](images/nirvana-real-3650-zabbix-latest-data.jpg)
+
+手順と結果:
+
+1. Zabbix: `~/zabbix/compose.yaml`(server・web・PostgreSQL 16)を `docker compose up -d`。WSL は Ubuntu 26.04 で、
+   Zabbix 公式の Ubuntu 24.04 用 deb は依存(`libmysqlclient21` 等)で入らなかった。
+2. 3650 を登録: テンプレート `Cisco IOS by SNMP`(テンプレートグループは `Templates/Network devices`)、SNMP v2、
+   community はホストのマクロ `{$SNMP_COMMUNITY}`(Macro 欄は灰色の見本 `{$MACRO}` のままだと
+   `cannot be empty` で保存できない)。
+3. 最初は SNMP が赤(`cannot retrieve OID ... timed out`)。3650 が止まっていたため。起動後は緑になり、
+   アイテムが 23 → 360 に増えた(IF の自動検出)。検出ルールは Dependent item なので、すぐ動かす
+   「Execute now」は元の「SNMP walk ...」のアイテムで押す。
+4. Latest data で Gi1/0/23 が `Bits received 216 bps / sent 224 bps / up (1) / 1 Gbps / fullDuplex`。
+5. ニルヴァーナ: `nirvana.env` に `ZABBIX_TOKEN=` を書いて設定画面で「開始」→ `nirvana.yaml` に `sources.zabbix` が入り、
+   `/api/health` の errors に zabbix は出ない。設定画面の装置名(SW1)と Zabbix のホスト名(C3650)は違うが、
+   管理 IP で結び付いた。
+6. Zabbix だけを読む 2 つ目のニルヴァーナを 8093 で起動(`nirvana.yaml` から sources を zabbix だけにした
+   `nirvana-zabbix.yaml`)。SYSTEM STATUS は「トラフィック 取得元 zabbix」、下の札は「数値 ZABBIX / ログ ZABBIX」。
+
+確認中に直したこと:
+
+- SYSTEM STATUS の下のデータ元の表示が小さく読みにくかった → 「数値 / ログ」の札にし、白い太字 14px、枠の色を
+  取得元ごとに(ヴァルハラ系 水色・Zabbix 赤・syslog/Loki 緑・MRTG/Cacti 橙)。
+- 単体版のログに `GET /api/traffic/loops`・`/api/traffic/redirects`・`/api/response` の 404 が 2〜3 秒ごとに出ていた。
+  ラボ版にしか無い窓口を画面が問い合わせ続けていたため(動作には影響なし)。FastAPI の既定の 404(`Not Found`)を
+  返した窓口は覚えて二度と問い合わせないようにした。15 秒開いて、各窓口の 404 は最初の 1 回だけになった。
+
+まだ試していないこと: Gi1/0/24 を shutdown して、8091(gNMI・syslog、数秒)と 8093(Zabbix、約 1 分)で
+LINK DOWN になるまでの時間を比べる。

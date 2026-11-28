@@ -379,8 +379,22 @@
   // (接続先・環境変数 PROMETHEUS_URL・API の項目名は Prometheus のまま)
   const SRC_DISPLAY = { prometheus: 'VALHALLA', mixed: 'VALHALLA+IF COUNTER' };
   const dispSrc = (v) => String(v).split('+').map(x => SRC_DISPLAY[x] || x.toUpperCase()).join('+');
-  const api = (path) => fetch(path, { headers: token ? { 'X-Session-Token': token } : {} })
-    .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+  // サーバーに無い窓口(FastAPI の既定の 404「Not Found」)は覚えておき、二度と問い合わせない。
+  // 単体版にはラボ専用の窓口(L2 ループ・ICMP Redirect・対処など)が無く、定期の問い合わせが 404 でログを埋めていた
+  const apiMissing = new Set();
+  const apiBase = (path) => path.split('?')[0];
+  const api = (path) => {
+    if (apiMissing.has(apiBase(path))) return Promise.reject(new Error('404'));
+    return fetch(path, { headers: token ? { 'X-Session-Token': token } : {} })
+      .then(async r => {
+        if (r.status === 404) {
+          const body = await r.json().catch(() => null);
+          if (body && body.detail === 'Not Found') apiMissing.add(apiBase(path));
+        }
+        if (!r.ok) throw new Error(r.status);
+        return r.json();
+      });
+  };
 
   const cv = document.getElementById('cv');
   const ctx = cv.getContext('2d');
