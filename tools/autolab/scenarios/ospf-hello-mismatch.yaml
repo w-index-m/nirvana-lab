@@ -1,0 +1,13 @@
+id: ospf-hello-mismatch
+title: R3 の Hello 間隔の食い違い
+difficulty: 3
+topology: three_router
+ticket: R3 の LAN-C(10.3.3.0/24)が R1 のルーティングテーブルに載っていない。
+inject:
+  R3:
+    after: {"ip address 10.23.0.2 255.255.255.252": ["ip ospf hello-interval 5"]}
+golden:
+  R3:
+    - interface GigabitEthernet0/0/0
+    - no ip ospf hello-interval
+    - exit

@@ -1,0 +1,17 @@
+# evidence 005  scenario=ospf-hello-mismatch  step=5  generation=1  phase=fix  action=config
+# Intent Given    : R3 Gi0/0/0 だけ hello-interval 5
+# Intent Target   : R3 Gi0/0/0
+# Intent Expected : Hello 10/Dead 40 に戻り R2 と隣接
+# Intent Purpose  : 既定値に戻す
+# Thought         : 
+# Hypothesis      : Hello 間隔の食い違い
+
+R3# interface GigabitEthernet0/0/0
+
+
+R3# no ip ospf hello-interval
+
+
+R3# exit
+
+

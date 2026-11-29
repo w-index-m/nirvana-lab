@@ -1131,6 +1131,9 @@ class OspfEngine:
                 'cost_manual': False,  # 装置全体に ip ospf cost を指定済みか
                 'if_costs': {},        # 正規化IF名 -> ip ospf cost
                 'if_bandwidth': {},    # 正規化IF名 -> bandwidth <kbps>
+                'if_hello': {},        # 正規化IF名 -> ip ospf hello-interval
+                'if_dead': {},         # 正規化IF名 -> ip ospf dead-interval
+                'if_auth': {},         # 正規化IF名 -> {'mode': 'md5'|'plain'|'', 'key': str}
                 'ref_bw': None,        # auto-cost reference-bandwidth (Mbps)。None=機種の既定
                 'redistributed': {},
                 'abr': False,     # ABR（マルチエリア）フラグ
@@ -1374,6 +1377,97 @@ class OspfEngine:
         if len(self.area_networks.get(device_id, {})) > 1:
             n['abr'] = True
 
+    def set_network_areas(self, device_id: str, net_areas: dict):
+        """network 文ごとのエリア {net: area} から area_networks / networks を作り直す。
+        以前は start() の度に全 network を「最後に打ったエリア」にも足し、`no network` も無視していたため、
+        `no network ... area 1` → `network ... area 0` と直してもエリア 1 に残り、隣接が戻らなかった"""
+        n = self._node(device_id)
+        am = {}
+        for net, area in net_areas.items():
+            am.setdefault(_normalize_area(area), []).append(net)
+        self.area_networks[device_id] = am
+        n['networks'] = list(net_areas)
+        n['net_managed'] = True        # network 文で管理している(全部外したら OSPF の IF は 0 本)
+        # n['abr'] はここでは変えない: 立てると Summary LSA(Type 3)を作るが、それは shutdown した stub を
+        # 取り下げないので、エリア間の経路が残ってしまう(エリア間の経路は今のフラッディングで出ている)
+        if am and n.get('area_id') not in am:
+            n['area_id'] = next(iter(am))
+
+    async def drop_peers_not_in_ospf(self, device_id: str):
+        """network 文を外して OSPF に入らなくなったリンクの隣接を Dead を待たずに落とし、LSA を流し直す"""
+        n = self.nodes.get(device_id)
+        if not n:
+            return
+        gone = set(n['neighbors']) & self._non_ospf_peers(device_id)
+        if gone:
+            await self.interface_down(device_id, gone)
+            for p in gone:
+                await self.interface_down(p, {device_id})
+        self._refresh_lsa(device_id)
+
+    def _ifaces_toward(self, device_id: str, peer: str):
+        return [vnet._norm_iface(x) for x in (vnet.ifaces_between(device_id, peer) or [])]
+
+    def set_if_hello(self, device_id: str, iface: str, hello=None, dead=None):
+        """ip ospf hello-interval / dead-interval(0 は既定に戻す、None は変えない)。
+        dead を明示しなければ hello×4(IOS と同じ)"""
+        n = self._node(device_id)
+        k = vnet._norm_iface(iface)
+        for key, v in (('if_hello', hello), ('if_dead', dead)):
+            if v is None:
+                continue
+            if v:
+                n[key][k] = int(v)
+            else:
+                n[key].pop(k, None)
+
+    def hello_for_iface(self, device_id: str, iface: str):
+        """(hello, dead)"""
+        n = self.nodes.get(device_id) or {}
+        k = vnet._norm_iface(iface or '')
+        ih = n.get('if_hello') or {}
+        hello = ih.get(k, n.get('hello_interval', OSPF_HELLO_INTERVAL))
+        dead = (n.get('if_dead') or {}).get(k)
+        if dead is None:
+            dead = hello * 4 if k in ih else n.get('dead_interval', hello * 4)
+        return hello, dead
+
+    def timers_toward(self, device_id: str, peer: str):
+        ifs = self._ifaces_toward(device_id, peer)
+        return self.hello_for_iface(device_id, ifs[0] if ifs else '')
+
+    def set_if_auth(self, device_id: str, iface: str, mode=None, key=None):
+        """ip ospf authentication [message-digest|null] / message-digest-key / authentication-key。
+        mode='' は認証なし、None は変えない"""
+        n = self._node(device_id)
+        a = n['if_auth'].setdefault(vnet._norm_iface(iface), {'mode': '', 'key': ''})
+        if mode is not None:
+            a['mode'] = mode
+        if key is not None:
+            a['key'] = key
+
+    def auth_toward(self, device_id: str, peer: str):
+        """そのピアへ向く IF の (mode, key)。IF の設定が無ければ装置全体の設定"""
+        n = self.nodes.get(device_id) or {}
+        for k in self._ifaces_toward(device_id, peer):
+            a = (n.get('if_auth') or {}).get(k)
+            if a and a.get('mode'):
+                return a['mode'], a.get('key', '')
+        if n.get('auth_key'):
+            return n.get('auth_mode') or 'md5', n['auth_key']
+        return '', ''
+
+    def passive_toward(self, device_id: str, peer: str) -> bool:
+        """そのピアへ向く IF がすべて passive か(以前は passive-interface default しか効かなかった)"""
+        passive = self.passive_ifaces.get(device_id, set())
+        if not passive:
+            return False
+        if 'all' in passive:
+            return True
+        ifs = self._ifaces_toward(device_id, peer)
+        norm = {vnet._norm_iface(x) for x in passive}
+        return bool(ifs) and all(i in norm for i in ifs)
+
     async def stop(self, device_id: str):
         n = self.nodes.get(device_id)
         if not n:
@@ -1499,6 +1593,9 @@ class OspfEngine:
         """
         enabled = self.ospf_enabled_ifaces(device_id)
         if enabled is None:
+            nd = self.nodes.get(device_id) or {}
+            if nd.get('net_managed') and not nd.get('networks'):
+                return set(vnet.links.get(device_id, set()))     # network を全部外した
             return set()
         norm = {vnet._norm_iface(x) for x in enabled}
         out = set()
@@ -1551,10 +1648,26 @@ class OspfEngine:
             'cost': self.cost_toward(device_id, ''),
             'auth_mode': n.get('auth_mode', ''),
             'auth_key': n.get('auth_key', ''),
+            # IF ごとの Hello/Dead と認証(ピアへ向く IF の値)
+            'timers_by_peer': {p: self.timers_toward(device_id, p) for p in vnet.links.get(device_id, set())},
+            'auth_by_peer': {p: self.auth_toward(device_id, p) for p in vnet.links.get(device_id, set())},
         }
-        # OSPFに入れていないインタフェースの先へはHelloを出さない
-        await vnet.broadcast_to_neighbors(
-            device_id, pkt, exclude=self._non_ospf_peers(device_id))
+        # OSPFに入れていないインタフェース・passive のインタフェースの先へはHelloを出さない
+        excl = self._non_ospf_peers(device_id) | {
+            p for p in vnet.links.get(device_id, set()) if self.passive_toward(device_id, p)}
+        await vnet.broadcast_to_neighbors(device_id, pkt, exclude=excl)
+
+    def _note_mismatch(self, receiver_id: str, src_id: str, kind: str, message: str):
+        """不一致のログ(同じピア・同じ種類は 60 秒に 1 回だけ)"""
+        n = self.nodes.get(receiver_id)
+        if not n:
+            return
+        seen = n.setdefault('_mismatch_logged', {})
+        now = time.time()
+        if now - seen.get((src_id, kind), 0) < 60:
+            return
+        seen[(src_id, kind)] = now
+        _spawn(vnet.send_to(receiver_id, {'type': 'ospf_log', 'message': message}))
 
     async def receive_hello(self, receiver_id: str, msg: dict):
         n = self.nodes.get(receiver_id)
@@ -1580,12 +1693,29 @@ class OspfEngine:
         if _normalize_area(sender_area) != local_area:
             return  # エリア不一致
 
-        # hello/dead interval確認（不一致なら隣接不可）
-        if msg.get('hello_interval') and msg['hello_interval'] != n['hello_interval']:
+        # passive の IF に届いた Hello は処理しない
+        if self.passive_toward(receiver_id, src_id):
+            return
+        # hello/dead interval確認（不一致なら隣接不可）。IF ごとの値で比べる
+        tb = (msg.get('timers_by_peer') or {}).get(receiver_id)
+        if tb:
+            if tuple(tb) != tuple(self.timers_toward(receiver_id, src_id)):
+                self._note_mismatch(receiver_id, src_id, 'hello',
+                                    f'%OSPF-4-ERRRCV: Received invalid packet: mismatched hello parameters from {router_id}')
+                return
+        elif msg.get('hello_interval') and msg['hello_interval'] != n['hello_interval']:
             return
 
-        # 認証チェック（受信側でキーが設定されている場合のみ強制、RFC2328 §D）
-        if n.get('auth_key'):
+        # 認証チェック(RFC2328 §D): 種類が違うか、キーが違えば捨てる(片側だけの設定でも隣接しない)
+        if 'auth_by_peer' in msg:
+            s_mode, s_key = (msg.get('auth_by_peer') or {}).get(receiver_id) or ('', '')
+            m_mode, m_key = self.auth_toward(receiver_id, src_id)
+            if s_mode != m_mode or (m_mode and s_key != m_key):
+                what = 'mismatched Authentication type' if s_mode != m_mode else 'mismatched Authentication Key'
+                self._note_mismatch(receiver_id, src_id, 'auth',
+                                    f'%OSPF-4-ERRRCV: Received invalid packet: {what} from {router_id}')
+                return
+        elif n.get('auth_key'):
             if msg.get('auth_key', '') != n['auth_key']:
                 await vnet.send_to(receiver_id, {
                     'type': 'ospf_log',
@@ -1750,8 +1880,10 @@ class OspfEngine:
             nbr.dead_task.cancel()
         # show ip ospf neighbor の Dead Time は最終Hello受信からのカウントダウン
         nbr.last_hello = time.time()
+        _dead = self.timers_toward(device_id, neighbor_id)[1] or n['dead_interval']
+
         async def dead():
-            await asyncio.sleep(n['dead_interval'])
+            await asyncio.sleep(_dead)
             nd = self.nodes.get(device_id)
             if not nd:
                 return
@@ -2402,8 +2534,8 @@ class OspfEngine:
         lines.append(f'Intra area: {intra}  Inter area: {ia}  ASE: {e2}  NSSA: 0')
         return '\n'.join(lines)
 
-    def format_show_ospf_interface(self, device_id: str) -> str:
-        """show ip ospf interface"""
+    def format_show_ospf_interface(self, device_id: str, only: str = '') -> str:
+        """show ip ospf interface [<IF>]。以前は IF を指定しても全 IF を出し、Neighbor Count も装置全体の数だった"""
         n = self.nodes.get(device_id)
         if not n or not n['enabled']:
             return '% OSPF is not configured on this device.'
@@ -2436,9 +2568,16 @@ class OspfEngine:
                 continue
         if not members:
             return '% OSPF is not enabled on any interface.'
+        if only:
+            members = [m for m in members if vnet._norm_iface(m[0]) == vnet._norm_iface(only)
+                       and m[0].lower()[:2] == only.lower()[:2]]
+            if not members:
+                return ''
 
         lines = []
         for name, ip, prefix in members:
+            _nb = [p for p in n['neighbors'] if vnet._norm_iface(name) in self._ifaces_toward(device_id, p)]
+            _full = [p for p in _nb if getattr(n['neighbors'][p], 'state', '') == 'Full']
             down = name in vnet.down_interfaces.get(device_id, set())
             state_str = 'administratively down' if down else 'up'
             proto = 'down' if down else 'up'
@@ -2452,12 +2591,18 @@ class OspfEngine:
                          f'Interface address {ip}')
             if is_bdr or not is_dr:
                 lines.append(f'  Backup Designated router (ID) {n["router_id"]}')
-            lines.append(f'  Timer intervals configured, Hello {n["hello_interval"]}, '
-                         f'Dead {n["dead_interval"]}, Retransmit 5')
-            if name in passive:
+            _h, _d = self.hello_for_iface(device_id, name)
+            lines.append(f'  Timer intervals configured, Hello {_h}, '
+                         f'Dead {_d}, Retransmit 5')
+            _a = (n.get('if_auth') or {}).get(vnet._norm_iface(name)) or {}
+            if _a.get('mode') == 'md5':
+                lines.append('  Cryptographic authentication enabled')
+            elif _a.get('mode') == 'plain':
+                lines.append('  Simple password authentication enabled')
+            if 'all' in passive or vnet._norm_iface(name) in {vnet._norm_iface(x) for x in passive}:
                 lines.append('  No Hellos (Passive interface)')
-            lines.append(f'  Neighbor Count is {len(n["neighbors"])}, '
-                         f'Adjacent neighbor count is {len(n["neighbors"])}')
+            lines.append(f'  Neighbor Count is {len(_nb)}, '
+                         f'Adjacent neighbor count is {len(_full)}')
         return '\n'.join(lines)
 
 # ══════════════════════════════════════════

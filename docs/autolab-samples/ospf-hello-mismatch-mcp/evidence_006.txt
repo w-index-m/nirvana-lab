@@ -1,0 +1,24 @@
+# evidence 006  scenario=ospf-hello-mismatch  step=6  generation=1  phase=verify  action=show
+# Intent Given    : R3 の Hello を既定に戻した
+# Intent Target   : R1
+# Intent Expected : O 10.3.3.0/24 と ping 成功
+# Intent Purpose  : 直ったか確認
+# Thought         : 
+# Hypothesis      : 
+
+R1# show ip route ospf
+Codes: L - local, C - connected, S - static, R - RIP, B - BGP,
+       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area,
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2,
+       E1 - OSPF external type 1, E2 - OSPF external type 2,
+       i - IS-IS, * - candidate default, U - per-user static route
+
+O        10.23.0.0/30 [110/2] via 10.12.0.2, GigabitEthernet0/0/0
+O        10.3.3.0/24 [110/3] via 10.12.0.2, GigabitEthernet0/0/0
+
+R1# ping 10.3.3.1
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to 10.3.3.1, timeout is 2 seconds:
+!!!!!
+Success rate is 100 percent (5/5), round-trip min/avg/max = 2/2/3 ms
+

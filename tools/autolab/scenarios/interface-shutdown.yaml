@@ -1,0 +1,13 @@
+id: interface-shutdown
+title: R2 の R3 向け IF が shutdown
+difficulty: 1
+topology: three_router
+ticket: 夜間作業のあと、R1 から LAN-C(10.3.3.1)に届かない。
+inject:
+  R2:
+    append: [interface GigabitEthernet0/0/1, shutdown, exit]
+golden:
+  R2:
+    - interface GigabitEthernet0/0/1
+    - no shutdown
+    - exit

@@ -1,0 +1,14 @@
+id: ospf-area-mismatch
+title: R2-R3 間の OSPF エリアの食い違い
+difficulty: 2
+topology: three_router
+ticket: LAN-A(R1)から LAN-C(R3)の 10.3.3.1 に ping が通らない。昨日の作業のあとから。
+inject:
+  R2:
+    replace: {"network 10.23.0.0 0.0.0.3 area 0": "network 10.23.0.0 0.0.0.3 area 1"}
+golden:
+  R2:
+    - router ospf 1
+    - no network 10.23.0.0 0.0.0.3 area 1
+    - network 10.23.0.0 0.0.0.3 area 0
+    - exit

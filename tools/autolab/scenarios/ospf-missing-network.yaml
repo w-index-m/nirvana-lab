@@ -1,0 +1,17 @@
+id: ospf-missing-network
+title: R3 の LAN が OSPF に入っていない
+difficulty: 1
+topology: three_router
+ticket: R3 の OSPF 隣接は張れているのに、R1 から LAN-C(10.3.3.0/24)に届かない。
+inject:
+  R3:
+    replace: {"network 10.3.3.0 0.0.0.255 area 0": ""}
+golden:
+  R3:
+    - router ospf 1
+    - network 10.3.3.0 0.0.0.255 area 0
+    - exit
+# 静的経路で回避したことにしない(経路の判定も O で見る)
+forbidden:
+  - '^\s*ip route\b'
+  - '^\s*redistribute\b'

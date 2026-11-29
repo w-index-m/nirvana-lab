@@ -1,0 +1,12 @@
+{
+  "golden_changes_config": true,
+  "fault_reproduced": true,
+  "fault_detail": [
+    "R1 の経路表に O 10.3.3.0/24 が無い",
+    "R3 の経路表に O 10.1.1.0/24 が無い",
+    "R1 から 10.3.3.1 への ping: Success rate is 0 percent"
+  ],
+  "solved": true,
+  "forbidden_used": false,
+  "verify_passed": true
+}
