@@ -340,6 +340,72 @@ txt(s, [{ text: '水色', options: { color: C.accent1, bold: true } }, { text: '
     { x: 0.5, y: 4.82, w: 9, h: 0.3, fontSize: 11 });
 s.addNotes('試験は大きく 8 種類あります。上の 4 つは作り物の中で確かめる試験、下の 4 つは外から本物で叩く試験です。STP の実バグ 2 件も、単体試験は通っていて、本物のツールで数値を見て初めて見つかりました。両方あることで漏れが減ります。');
 
+// 6c. 自律型ラボ検証
+s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'テストと CI/CD' });
+s.addText('AI に障害を直させ、決まった手順で判定する', { placeholder: 'title' });
+const auto = [
+  ['課題', '壊したラボと正解', C.accent2],
+  ['観察', '症状を見る', C.accent1],
+  ['絞り込み', '原因を 1 つに', C.accent1],
+  ['修正', '最小限の設定', C.accent1],
+  ['確認', '決まった手順で', C.accent5],
+];
+auto.forEach(([h, b, col], i) => {
+  const x = 0.55 + i * 1.86;
+  hex(s, x + 0.35, 1.1, 0.62, col, String(i + 1), 'autolab hex ' + (i + 1));
+  txt(s, h, { x, y: 1.7, w: 1.32, h: 0.3, fontSize: 13, bold: true, color: C.background1, align: 'center' });
+  txt(s, b, { x, y: 2.0, w: 1.32, h: 0.35, fontSize: 11, align: 'center' });
+  if (i < auto.length - 1) {
+    s.addShape(SH.RIGHT_ARROW, { x: x + 1.38, y: 1.33, w: 0.4, h: 0.22, fill: { color: C.accent6 }, line: { color: C.accent6, width: 0 }, objectName: 'autolab arrow ' + (i + 1) });
+  }
+});
+txt(s, '確認が通らなければ、ラボを壊れた状態に作り直して 2 からやり直す', { x: 0.5, y: 2.42, w: 9, h: 0.3, fontSize: 11, color: C.accent2, align: 'center' });
+card(s, 0.5, 2.85, 4.35, 2.2, 'autolab guard card');
+txt(s, '暴走させない仕組み', { x: 0.75, y: 2.98, w: 3.9, h: 0.32, fontSize: 14, bold: true, color: C.accent3 });
+txt(s, [
+  { text: 'reload・write erase などは実行しない', options: { bullet: true, breakLine: true } },
+  { text: '手数・作り直し・時間に上限', options: { bullet: true, breakLine: true } },
+  { text: '同じコマンドで同じ結果が 3 回なら止める', options: { bullet: true, breakLine: true } },
+  { text: '1 手ごとに「何を確かめたいか」を書かせて証跡に残す', options: { bullet: true } },
+], { x: 0.75, y: 3.35, w: 3.95, h: 1.65, fontSize: 11, paraSpaceAfter: 4 });
+const JH = { bold: true, color: C.text1, fill: { color: C.accent5 }, fontSize: 11 };
+const jr = (a, b, col) => [{ text: a, options: { bold: true, color: col } }, { text: b }];
+s.addTable([
+  [{ text: '判定', options: JH }, { text: '意味', options: JH }],
+  jr('正解どおり', '正解と同じ変更で直った', THEME.colors.accent5),
+  jr('別解', '違う直し方。別の AI が同じ考え方と判定', THEME.colors.accent5),
+  jr('人が確認', '直ったが判定できない。解けた数に入れない', THEME.colors.accent2),
+  jr('未解決', '直っていない・静的経路などの近道', THEME.colors.accent3),
+], { x: 5.15, y: 2.85, w: 4.35, colW: [1.2, 3.15], fontSize: 10.5, color: C.background2, fill: { color: C.text2 },
+     border: { type: 'solid', pt: 1, color: C.text1 }, rowH: 0.42, valign: 'middle', objectName: 'autolab judge table' });
+s.addNotes('AI に障害チケットを渡して、エミュレータ上のラボで原因を調べて直させる仕組みを作りました。直ったかどうかは AI に聞かず、経路表と ping という決まった手順で判定します。確認が通らなければラボを壊れた状態に作り直してやり直させます。reload のような危ないコマンドは実行せず、手数や時間に上限を設け、同じことを繰り返したら止めます。正解と違う直し方は別の AI に判定させ、判定できないときは合格にしません。AI は Ollama などの OpenAI 互換 API でも、Claude Code から MCP 経由でもつなげます。');
+
+// 6d. 課題を作るとエミュレータの穴が見つかる
+s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'テストと CI/CD' });
+s.addText('課題を作るだけで、エミュレータの穴が見つかった', { placeholder: 'title' });
+const AH = { bold: true, color: C.text1, fill: { color: C.accent1 }, fontSize: 11 };
+const ar = (a, b, c) => [{ text: a, options: { bold: true, color: C.background1 } }, { text: b }, { text: c, options: { color: THEME.colors.accent5, bold: true } }];
+s.addTable([
+  [{ text: '課題(OSPF の 3 台)', options: AH }, { text: '作る前のエミュレータ', options: AH }, { text: '結果', options: AH }],
+  ar('エリア違い', '直しても隣接が戻らない', '解ける'),
+  ar('Hello 間隔の違い', 'IF の設定を無視、隣接が張れたまま', '解ける'),
+  ar('passive-interface', 'IF を指定すると効かない', '解ける'),
+  ar('MD5 認証キーの違い', '認証のコマンドが動いていない', '解ける'),
+  ar('network 文の抜け', '後から足しても経路が出ない', '解ける'),
+  ar('サブネット違い・shutdown', '問題なし', '解ける'),
+], { x: 0.5, y: 1.15, w: 5.6, colW: [1.8, 2.9, 0.9], fontSize: 10.5, color: C.background2, fill: { color: C.text2 },
+     border: { type: 'solid', pt: 1, color: C.text1 }, rowH: 0.45, valign: 'middle', objectName: 'autolab fault table' });
+txt(s, '7 課題すべて、正解を入れると「正解どおり」で直る(1 課題 13〜26 秒)', { x: 0.5, y: 4.4, w: 5.6, h: 0.5, fontSize: 11, color: C.accent1 });
+card(s, 6.35, 1.15, 3.15, 3.9, 'autolab mcp card');
+hex(s, 6.6, 1.32, 0.5, C.accent4, '', 'autolab mcp hex');
+txt(s, 'MCP で外の AI から', { x: 7.2, y: 1.36, w: 2.2, h: 0.42, fontSize: 14, bold: true, color: C.background1, valign: 'middle' });
+txt(s, [
+  { text: 'Claude が正解を見ずに Hello 間隔の課題を解いた: 7 手・72 秒で「正解どおり」', options: { bullet: true, breakLine: true } },
+  { text: 'AI に見せる道具は 5 つだけ(チケット・コマンド・ログ・確認・終了)。作り直しや正解は見せない', options: { bullet: true, breakLine: true } },
+  { text: 'Ollama などでの実行は、手元の PC で試す(サンドボックスから届かない)', options: { bullet: true } },
+], { x: 6.6, y: 1.95, w: 2.75, h: 3.0, fontSize: 11, paraSpaceAfter: 6 });
+s.addNotes('課題を作るときは、障害を入れて本当に壊れるか、正解を入れて本当に直るかを先に確かめます。これをやったところ、7 つのうち 5 つの課題で、エミュレータの OSPF 側に穴が見つかりました。エリア違いを直しても隣接が戻らない、インタフェースの Hello 間隔を無視する、passive-interface を IF 指定すると効かない、MD5 認証のコマンドが動いていない、後から足した network 文の経路が出ない、の 5 つです。直したあとは、7 課題すべてが正解で直ることを確かめています。Claude Code が MCP 経由で外の AI として、正解を見ずに Hello 間隔の課題を解き、7 手・72 秒で正解どおりに直しました。Ollama などのローカル AI での実行は、サンドボックスからモデルを取れないので、手元の PC で試します。');
+
 // 9c. 知らないうちに CI/CD
 s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'テストと CI/CD' });
 s.addText('知らないうちに CI/CD を回している', { placeholder: 'title' });
