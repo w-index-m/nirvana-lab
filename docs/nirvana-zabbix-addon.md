@@ -116,6 +116,24 @@ ZABBIX_TOKEN は設定画面の「鍵・トークン」から保存できる。�
 
 ![Zabbix アドオンモードの表示(SYSTEM STATUS の板の上の MODE)](images/nirvana-mode-badge-zabbix.png)
 
+## Zabbix から取り込んでいるもの・まだのもの(一覧)
+
+紹介資料 `docs/nirvana-introduction-v2.pptx` の 19 枚目に一覧をまとめた。取り込みを足したら、そのページの上の表に
+行を足し、下の「まだのもの」から消していく。
+
+| 取り込んでいる | 使う API | 見え方 |
+|---|---|---|
+| IF の流量 | item.get(Bits received / sent) | リンクの太さ・粒・使用率 |
+| IF の状態・shutdown した IF | item.get(Operational status、自動検出で無効化された IF は down) | LINK DOWN(POLL) |
+| ホストの到達性 | host.get(SNMP の available) | NO RESPONSE |
+| 未解決の問題 | problem.get(致命的・重度→high、軽度→medium、警告→warning。情報・未分類は出さない) | 「警」・注意 / 異常 |
+| ログ型アイテム・SNMP トラップのアイテム | item.get + history.get | syslog 観点・ログのプレート・AI ログ解析 |
+| ホスト・IF・つながり | host.get・item.get(+ SNMP で IF の IP) | インストーラーの下書き、管理 IP での結び付け |
+
+まだのもの: 問題の解決(回復。問題は出たときに一度「警」を出すだけで、直近 5 分の集計から外れる)、CPU・メモリ・温度など
+(CPU はヴァルハラの SNMP だけ)、IF の速度(使用率は設定の値で計算)、履歴(再生・予測はヴァルハラだけ)、Zabbix への
+書き戻し(ACK・コメント。ニルヴァーナは読むだけ)、マップ・サービス・メンテナンス期間。
+
 ## 本物の Zabbix 7.0 での確認(2026-11-26)
 
 構成(すべてこのサンドボックス内):
