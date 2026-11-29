@@ -87,6 +87,57 @@ txt(s, 'バイブコーディングは、出てきたコードを細かく見ず
 txt(s, 'この資料の AI ドリブン: 依頼は一言、Claude が調査から main への取り込みまで進め、確かめはテストと本物のツールで', { x: 0.5, y: 4.97, w: 9, h: 0.28, fontSize: 10, italic: true, color: C.accent2 });
 s.addNotes('AI ドリブン開発には、決まった 1 つの定義はありません。一般には、AI が開発の工程をまたいで計画やコード、テストを作って進め、人は目的を決め、AI の成果を確かめて承認する開発のやり方を指します。よく比べられるのが AI 支援、AI-assisted の開発で、こちらは補完やチャットで人の作業を部分的に手伝う形です。書くのは人で、AI の提案を選びます。言葉の出どころの例として、AWS は 2025 年に AI-Driven Development Lifecycle、AI-DLC という方法論を発表しました。AI が計画を出し、人が確かめて承認しながら工程を進める考え方です。似た言葉のバイブコーディングは、出てきたコードを細かく見ずに任せる作り方で、人の確認と承認を工程に組み込む AI ドリブンとは違います。この資料でいう AI ドリブンは、依頼は一言、Claude が調査から main への取り込みまで進め、確かめはテストと本物のツールで行う、というやり方です。出典: AWS DevOps Blog「AI-Driven Development Life Cycle」、IBM「The AI-DLC」。');
 
+// 1c. AI エージェントの役割
+s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'はじめに' });
+s.addText('AI エージェントの役割: 自分で手を動かす', { placeholder: 'title' });
+// 縦の矢印(up=true なら上向き)と、右下・右上へ伸びる矢印
+const vArrow = (x, y1, y2, up, col, dash, name) => s.addShape(SH.LINE, {
+  x, y: y1, w: 0.001, h: y2 - y1,
+  line: { color: col, width: 1.75, dashType: dash ? 'dash' : 'solid', beginArrowType: up ? 'triangle' : undefined, endArrowType: up ? undefined : 'triangle' }, objectName: name });
+const dArrow = (x1, y1, x2, y2, col, name) => s.addShape(SH.LINE, {
+  x: x1, y: Math.min(y1, y2), w: x2 - x1, h: Math.max(Math.abs(y2 - y1), 0.001), flipV: y2 < y1,
+  line: { color: col, width: 1.75, endArrowType: 'triangle' }, objectName: name });
+// AI モデル
+s.addShape(SH.ROUNDED_RECTANGLE, { x: 1.2, y: 1.05, w: 2.3, h: 0.5, rectRadius: 0.08, fill: { color: C.accent6 }, line: { color: C.accent6, width: 0 }, objectName: 'model box' });
+txt(s, 'AI モデル(LLM)', { x: 1.2, y: 1.05, w: 2.3, h: 0.5, fontSize: 13, bold: true, color: C.text1, align: 'center', valign: 'middle' });
+vArrow(2.15, 1.6, 2.2, true, C.accent6, false, 'agent to model');
+vArrow(2.55, 1.6, 2.2, false, C.accent6, false, 'model to agent');
+txt(s, '次の一手・コード', { x: 2.7, y: 1.7, w: 1.6, h: 0.35, fontSize: 9.5, color: C.accent6 });
+// エージェント
+s.addShape(SH.ROUNDED_RECTANGLE, { x: 1.0, y: 2.25, w: 2.7, h: 0.62, rectRadius: 0.08, fill: { color: C.accent1 }, line: { color: C.accent1, width: 0 }, objectName: 'agent box' });
+txt(s, [{ text: 'AI エージェント', options: { bold: true, fontSize: 14, breakLine: true } }, { text: 'Claude Code・Kiro など', options: { fontSize: 9.5 } }],
+    { x: 1.0, y: 2.25, w: 2.7, h: 0.62, color: C.text1, align: 'center', valign: 'middle' });
+// 手を動かす先
+const hands = [['ファイルを読み書き', C.accent5], ['コマンド・テストを実行', C.accent2], ['結果を見て直す', C.accent3]];
+hands.forEach(([t, col], i) => {
+  const y = 1.75 + i * 0.6;
+  dArrow(3.75, 2.56, 4.15, y + 0.21, col, 'hand arrow ' + (i + 1));
+  s.addShape(SH.ROUNDED_RECTANGLE, { x: 4.2, y, w: 1.7, h: 0.42, rectRadius: 0.06, fill: { color: C.text2 }, line: { color: col, width: 1.25 }, objectName: 'hand box ' + (i + 1) });
+  txt(s, t, { x: 4.22, y, w: 1.66, h: 0.42, fontSize: 10, color: C.background1, align: 'center', valign: 'middle' });
+});
+// 人
+vArrow(1.75, 2.92, 3.85, true, C.accent2, false, 'request arrow');
+vArrow(2.95, 2.92, 3.85, false, C.accent2, true, 'ask arrow');
+txt(s, '依頼', { x: 0.75, y: 3.45, w: 0.95, h: 0.3, fontSize: 10.5, bold: true, color: C.accent2, align: 'right' });
+txt(s, 'ときどき確認・許可', { x: 3.08, y: 3.45, w: 1.6, h: 0.3, fontSize: 10.5, bold: true, color: C.accent2 });
+hex(s, 2.05, 3.9, 0.62, C.accent2, '人', 'human hex');
+txt(s, '指示を出せば、ある程度は自分で進める', { x: 0.5, y: 4.62, w: 5.4, h: 0.3, fontSize: 11, italic: true, color: C.accent1 });
+// 右: チャット型との違い
+card(s, 6.1, 1.05, 3.4, 2.15, 'chat vs agent card');
+txt(s, 'チャット型との違い', { x: 6.3, y: 1.12, w: 3.0, h: 0.32, fontSize: 13, bold: true, color: C.background1 });
+txt(s, [
+  { text: 'チャット型: ', options: { bold: true, color: C.accent6 } }, { text: '答えを人が写して保存・実行し、エラーを貼り直す(人が仲介する)', options: { breakLine: true } },
+  { text: 'エージェント型: ', options: { bold: true, color: C.accent1 } }, { text: '自分でファイルに書き、実行し、エラーが出たら直して再実行する', options: {} },
+], { x: 6.3, y: 1.5, w: 3.05, h: 1.65, fontSize: 10.5, paraSpaceAfter: 8 });
+card(s, 6.1, 3.35, 3.4, 1.55, 'roles card');
+txt(s, 'この開発での分担', { x: 6.3, y: 3.42, w: 3.0, h: 0.3, fontSize: 13, bold: true, color: C.accent2 });
+txt(s, [
+  { text: 'エージェント: 調査・実装・テスト・本物のツールでの確認・記録', options: { bullet: true, breakLine: true } },
+  { text: '人: 何を作るか、main への取り込み、鍵の扱い', options: { bullet: true } },
+], { x: 6.3, y: 3.76, w: 3.05, h: 1.1, fontSize: 10, paraSpaceAfter: 4 });
+txt(s, 'ファイル操作やコマンドは環境を壊すおそれもあるので、危ない操作の前には人に尋ねるのが既定', { x: 0.5, y: 4.95, w: 9, h: 0.28, fontSize: 10, color: C.accent3 });
+s.addNotes('AI エージェントの役割を整理します。チャット型の AI は答えを返すだけなので、人がそれをファイルに保存し、実行し、エラーが出たら貼り直して聞き直す、という仲介役をしていました。エージェント型は、自分でファイルを読み書きし、コマンドを実行し、結果を見て直してまた実行する、という一連の流れを自分で回します。考える部分は AI モデルが担い、エージェントはその提案を実際の操作に変える役です。人は依頼を出し、ときどき確認や許可を求められます。ファイル操作やコマンドは環境を壊すおそれもあるので、危ない操作の前に人に尋ねるのが既定の動きです。この開発では、エージェントが調査・実装・テスト・本物のツールでの確認・記録を担い、人は何を作るか、main への取り込み、鍵の扱いを持っています。');
+
 // 2. 要旨
 s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'はじめに' });
 s.addText('一言の依頼が、確かめられた変更として main に入る', { placeholder: 'title' });
