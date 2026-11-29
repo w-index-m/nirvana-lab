@@ -55,6 +55,14 @@ function txt(slide, text, opt) {
   slide.addText(text, Object.assign({ isTextBox: true, margin: 0, color: C.background2, fontSize: 14, valign: 'top' }, opt));
 }
 
+// 縦の矢印(up=true なら上向き)と、右下・右上へ伸びる矢印
+const vArrow = (x, y1, y2, up, col, dash, name) => s.addShape(SH.LINE, {
+  x, y: y1, w: 0.001, h: y2 - y1,
+  line: { color: col, width: 1.75, dashType: dash ? 'dash' : 'solid', beginArrowType: up ? 'triangle' : undefined, endArrowType: up ? undefined : 'triangle' }, objectName: name });
+const dArrow = (x1, y1, x2, y2, col, name) => s.addShape(SH.LINE, {
+  x: x1, y: Math.min(y1, y2), w: x2 - x1, h: Math.max(Math.abs(y2 - y1), 0.001), flipV: y2 < y1,
+  line: { color: col, width: 1.75, endArrowType: 'triangle' }, objectName: name });
+
 // 1. タイトル
 pres.addSection({ title: 'はじめに' });
 let s = pres.addSlide({ masterName: 'TITLE_DARK', sectionTitle: 'はじめに' });
@@ -87,16 +95,45 @@ txt(s, 'バイブコーディングは、出てきたコードを細かく見ず
 txt(s, 'この資料の AI ドリブン: 依頼は一言、Claude が調査から main への取り込みまで進め、確かめはテストと本物のツールで', { x: 0.5, y: 4.97, w: 9, h: 0.28, fontSize: 10, italic: true, color: C.accent2 });
 s.addNotes('AI ドリブン開発には、決まった 1 つの定義はありません。一般には、AI が開発の工程をまたいで計画やコード、テストを作って進め、人は目的を決め、AI の成果を確かめて承認する開発のやり方を指します。よく比べられるのが AI 支援、AI-assisted の開発で、こちらは補完やチャットで人の作業を部分的に手伝う形です。書くのは人で、AI の提案を選びます。言葉の出どころの例として、AWS は 2025 年に AI-Driven Development Lifecycle、AI-DLC という方法論を発表しました。AI が計画を出し、人が確かめて承認しながら工程を進める考え方です。似た言葉のバイブコーディングは、出てきたコードを細かく見ずに任せる作り方で、人の確認と承認を工程に組み込む AI ドリブンとは違います。この資料でいう AI ドリブンは、依頼は一言、Claude が調査から main への取り込みまで進め、確かめはテストと本物のツールで行う、というやり方です。出典: AWS DevOps Blog「AI-Driven Development Life Cycle」、IBM「The AI-DLC」。');
 
+// 1b. チャット型の AI
+s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'はじめに' });
+s.addText('チャット型の AI: 考えるのは AI、手を動かすのは人', { placeholder: 'title' });
+s.addShape(SH.ROUNDED_RECTANGLE, { x: 0.6, y: 1.05, w: 2.3, h: 0.5, rectRadius: 0.08, fill: { color: C.accent6 }, line: { color: C.accent6, width: 0 }, objectName: 'chat model box' });
+txt(s, 'AI モデル(LLM)', { x: 0.6, y: 1.05, w: 2.3, h: 0.5, fontSize: 13, bold: true, color: C.text1, align: 'center', valign: 'middle' });
+vArrow(1.55, 1.6, 2.2, true, C.accent6, false, 'chat to model');
+vArrow(1.95, 1.6, 2.2, false, C.accent6, false, 'model to chat');
+txt(s, '答え(コードの案)', { x: 2.1, y: 1.7, w: 1.6, h: 0.35, fontSize: 9.5, color: C.accent6 });
+s.addShape(SH.ROUNDED_RECTANGLE, { x: 0.6, y: 2.25, w: 2.3, h: 0.62, rectRadius: 0.08, fill: { color: C.text2 }, line: { color: C.accent6, width: 1.25 }, objectName: 'browser box' });
+txt(s, [{ text: 'チャット画面', options: { bold: true, fontSize: 14, breakLine: true } }, { text: 'ブラウザ', options: { fontSize: 9.5 } }],
+    { x: 0.6, y: 2.25, w: 2.3, h: 0.62, color: C.background1, align: 'center', valign: 'middle' });
+// 人(真ん中)
+hex(s, 3.55, 2.25, 0.7, C.accent2, '人', 'chat human hex');
+s.addShape(SH.LINE, { x: 2.95, y: 2.45, w: 0.55, h: 0.001, line: { color: C.accent2, width: 1.75, beginArrowType: 'triangle' }, objectName: 'ask arrow chat' });
+s.addShape(SH.LINE, { x: 2.95, y: 2.7, w: 0.55, h: 0.001, line: { color: C.accent2, width: 1.75, endArrowType: 'triangle' }, objectName: 'answer arrow chat' });
+txt(s, '質問・エラーを貼る', { x: 2.55, y: 1.95, w: 1.6, h: 0.3, fontSize: 9, color: C.accent2, align: 'center' });
+txt(s, '答えを読む', { x: 2.6, y: 2.8, w: 1.3, h: 0.3, fontSize: 9, color: C.accent2, align: 'center' });
+const chatHands = [['コピペしてファイルに保存', C.accent5], ['自分でコマンドを実行', C.accent2], ['エラーを貼って聞き直す', C.accent3]];
+chatHands.forEach(([t, col], i) => {
+  const y = 1.75 + i * 0.6;
+  dArrow(4.3, 2.6, 4.7, y + 0.21, col, 'chat hand arrow ' + (i + 1));
+  s.addShape(SH.ROUNDED_RECTANGLE, { x: 4.75, y, w: 1.75, h: 0.42, rectRadius: 0.06, fill: { color: C.text2 }, line: { color: col, width: 1.25 }, objectName: 'chat hand box ' + (i + 1) });
+  txt(s, t, { x: 4.77, y, w: 1.71, h: 0.42, fontSize: 9.5, color: C.background1, align: 'center', valign: 'middle' });
+});
+s.addShape(SH.ROUNDED_RECTANGLE, { x: 2.75, y: 3.75, w: 2.4, h: 0.42, rectRadius: 0.06, fill: { color: C.text1 }, line: { color: C.accent3, width: 1.25 }, objectName: 'mediator note' });
+txt(s, '人が仲介しなければいけない', { x: 2.75, y: 3.75, w: 2.4, h: 0.42, fontSize: 11, bold: true, color: C.accent3, align: 'center', valign: 'middle' });
+card(s, 6.8, 1.05, 2.7, 3.35, 'chat point card');
+txt(s, 'ポイント', { x: 7.0, y: 1.12, w: 2.3, h: 0.32, fontSize: 13, bold: true, color: C.background1 });
+txt(s, [
+  { text: 'AI は答え(頭脳)をくれるが、作業そのものはしない', options: { bullet: true, breakLine: true } },
+  { text: '保存・実行・エラーの貼り直しは人の仕事', options: { bullet: true, breakLine: true } },
+  { text: '往復のたびに人の手が止まる', options: { bullet: true } },
+], { x: 7.0, y: 1.5, w: 2.35, h: 2.8, fontSize: 10.5, paraSpaceAfter: 8 });
+txt(s, '次のページ: エージェント型は、この「人の仲介」を AI が自分でやる', { x: 0.5, y: 4.62, w: 9, h: 0.3, fontSize: 11, italic: true, color: C.accent1 });
+s.addNotes('まずチャット型の AI です。ブラウザで会話しながらコードを作ってもらいますが、作られたコードを自分のファイルにコピペして保存し、自分でコマンドを実行し、動かなければエラーメッセージを貼り付けてまた聞き直す。こうした作業をするのは人です。AI は答え、つまり頭脳をくれますが、作業そのものはしてくれません。人が仲介しなければいけないので、往復のたびに人の手が止まります。次のページのエージェント型は、この仲介を AI が自分でやります。');
+
 // 1c. AI エージェントの役割
 s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'はじめに' });
 s.addText('AI エージェントの役割: 自分で手を動かす', { placeholder: 'title' });
-// 縦の矢印(up=true なら上向き)と、右下・右上へ伸びる矢印
-const vArrow = (x, y1, y2, up, col, dash, name) => s.addShape(SH.LINE, {
-  x, y: y1, w: 0.001, h: y2 - y1,
-  line: { color: col, width: 1.75, dashType: dash ? 'dash' : 'solid', beginArrowType: up ? 'triangle' : undefined, endArrowType: up ? undefined : 'triangle' }, objectName: name });
-const dArrow = (x1, y1, x2, y2, col, name) => s.addShape(SH.LINE, {
-  x: x1, y: Math.min(y1, y2), w: x2 - x1, h: Math.max(Math.abs(y2 - y1), 0.001), flipV: y2 < y1,
-  line: { color: col, width: 1.75, endArrowType: 'triangle' }, objectName: name });
 // AI モデル
 s.addShape(SH.ROUNDED_RECTANGLE, { x: 1.2, y: 1.05, w: 2.3, h: 0.5, rectRadius: 0.08, fill: { color: C.accent6 }, line: { color: C.accent6, width: 0 }, objectName: 'model box' });
 txt(s, 'AI モデル(LLM)', { x: 1.2, y: 1.05, w: 2.3, h: 0.5, fontSize: 13, bold: true, color: C.text1, align: 'center', valign: 'middle' });
@@ -126,7 +163,7 @@ txt(s, '指示を出せば、ある程度は自分で進める', { x: 0.5, y: 4.
 card(s, 6.1, 1.05, 3.4, 2.15, 'chat vs agent card');
 txt(s, 'チャット型との違い', { x: 6.3, y: 1.12, w: 3.0, h: 0.32, fontSize: 13, bold: true, color: C.background1 });
 txt(s, [
-  { text: 'チャット型: ', options: { bold: true, color: C.accent6 } }, { text: '答えを人が写して保存・実行し、エラーを貼り直す(人が仲介する)', options: { breakLine: true } },
+  { text: 'チャット型: ', options: { bold: true, color: C.accent6 } }, { text: '人が仲介する(前のページ)', options: { breakLine: true } },
   { text: 'エージェント型: ', options: { bold: true, color: C.accent1 } }, { text: '自分でファイルに書き、実行し、エラーが出たら直して再実行する', options: {} },
 ], { x: 6.3, y: 1.5, w: 3.05, h: 1.65, fontSize: 10.5, paraSpaceAfter: 8 });
 card(s, 6.1, 3.35, 3.4, 1.55, 'roles card');
