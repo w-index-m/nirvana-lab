@@ -131,9 +131,15 @@ def transport():
     from fastapi.testclient import TestClient
     import app as A
     c = TestClient(A.app)
-    c.__enter__()
+    # 起動時に saved_config.json(前のテストが書いたもの)を読み込ませない。読むと前のテストの装置が戻り、
+    # その装置が 203.0.113.1:22 などを握ったままになって、後のテストの SSH リスナーが起動できなかった
+    saved, A.SAVED_CONFIG_PATH = A.SAVED_CONFIG_PATH, A.SAVED_CONFIG_PATH.with_name('no-such-saved-config.json')
+    try:
+        c.__enter__()
+    finally:
+        A.SAVED_CONFIG_PATH = saved
     yield TestClientTransport(c)
-    c.__exit__(None, None, None)
+    # __exit__ はしない: アプリの終了処理が共有の裏の処理(SSH・フロー等)を止め、後のテストが落ちる
 
 
 def _step(phase, action, device='', commands=(), hyp=''):
