@@ -125,14 +125,65 @@ ZABBIX_TOKEN は設定画面の「鍵・トークン」から保存できる。�
 |---|---|---|
 | IF の流量 | item.get(Bits received / sent) | リンクの太さ・粒・使用率 |
 | IF の状態・shutdown した IF | item.get(Operational status、自動検出で無効化された IF は down) | LINK DOWN(POLL) |
+| IF の速度 | item.get(Interface …: Speed) | 使用率の分母(両端の小さい方。設定に speed を書いたらそちらが優先) |
+| CPU・メモリ | item.get(`#1: CPU utilization`・`…: Memory utilization`、複数なら一番高いもの) | 装置の詳細の CPU / MEM、ROUTER LINKS の CPU(SNMP の直接取得が無いとき) |
 | ホストの到達性 | host.get(SNMP の available) | NO RESPONSE |
-| 未解決の問題 | problem.get(致命的・重度→high、軽度→medium、警告→warning。情報・未分類は出さない) | 「警」・注意 / 異常 |
+| 未解決の問題と解決 | problem.get(致命的・重度→high、軽度→medium、警告→warning。情報・未分類は出さない) | 出たら「警」、消えたら「情」INFO RESOLVED。ネットワーク観点は解決するまで数える |
+| 問題の判断(Zabbix + AI 判断) | 上の問題をまとめる | 同じ原因のまとまり・根本・優先度(P1/P2/P3/解決済み)・根拠・時系列 |
+| 判断の書き戻し(任意) | event.acknowledge(action 4 = コメント) | 根本の問題に `[Nirvana] P2 …` のコメント |
 | ログ型アイテム・SNMP トラップのアイテム | item.get + history.get | syslog 観点・ログのプレート・AI ログ解析 |
 | ホスト・IF・つながり | host.get・item.get(+ SNMP で IF の IP) | インストーラーの下書き、管理 IP での結び付け |
 
-まだのもの: 問題の解決(回復。問題は出たときに一度「警」を出すだけで、直近 5 分の集計から外れる)、CPU・メモリ・温度など
-(CPU はヴァルハラの SNMP だけ)、IF の速度(使用率は設定の値で計算)、履歴(再生・予測はヴァルハラだけ)、Zabbix への
-書き戻し(ACK・コメント。ニルヴァーナは読むだけ)、マップ・サービス・メンテナンス期間。
+まだのもの: 履歴(再生・予測はヴァルハラだけ。Zabbix の history / trends は使っていない)、温度・ファン・電源のアイテム、
+マップ・サービス(SLA)・メンテナンス期間、問題の確認(ACK)の状態の表示。
+
+## Zabbix + AI 判断(問題をまとめ、根本と優先度を付ける)
+
+Zabbix を使う人が毎日見ている「問題」の一覧に、判断を足す。まとめ方と優先度はルールで決め(毎回同じ結果になる)、
+AI は説明を足すだけにした(`cvs/zabbix_judge.py`)。
+
+1. **まとめる**: 同じ装置、またはリンクでつながった装置で、2 分以内に続けて出た問題を 1 つのまとまりにする
+2. **根本を選ぶ**: 装置に届かない > 再起動 > 温度・電源 > リンク断 > CPU > メモリ > 速度 > エラー > その他。
+   同じ種類が複数の装置で出たら「同じ『再起動』が CR1 でも 1 件」と書き、片方をもう片方の症状とは言わない
+3. **優先度**: P1(重度以上か装置に届かない、未解決)/ P2(軽度以上、未解決)/ P3 / 解決済み
+4. **根拠**: まとめに使った問題を、時刻・重大度・eventid ごとそのまま並べる
+5. **説明**: AI(Claude・OpenAI 互換・Ollama)があれば、まとまりを `%ZABBIX-…-PROBLEM` / `RESOLVED` の行にして AI ログ解析に渡す。
+   無ければ「未解決のまとまり 2 件。先に見るのは P2 の CR2『リンク断』…」のように、まとめた結果をそのまま説明にする
+6. **書き戻し(任意、既定は無効)**: 設定に `sources.zabbix.write_back: true` を書き、画面で「Zabbix にコメントを書く」を
+   押したときだけ、未解決のまとまりの根本の問題に `event.acknowledge`(action 4)でコメントを付ける。トークンの
+   ユーザーに、その問題への書き込み(確認)の権限が要る(無ければ画面に理由を出す)
+
+画面: **AI** ボタンのパネルの上に「Zabbix の問題の判断」(Zabbix を読んでいるときだけ出る)。API は
+`GET /api/zabbix/judge?minutes=` と `POST /api/zabbix/judge {minutes, use_ai, write_back, incident}`。
+
+![Zabbix の問題の判断(本物の Zabbix 7.0)](images/nirvana-zabbix-ai-judge.png)
+
+### 本物の Zabbix 7.0 での確認(2026-11-29)
+
+この作業環境で、Zabbix 7.0.32(docker、`mirror.gcr.io`)にエミュレータの Cisco 2 台(CR1─CR2)を
+`Cisco IOS by SNMP` で登録し、Zabbix アドオンモードのニルヴァーナ(`write_back: true`)で確かめた。
+
+- 実際のアイテム名: `#1: CPU utilization`(CR1 12%・CR2 2%)、`Interface Gi0/0/0(WAN to CR2 (osaka)): Speed`(1000000000)。
+  説明に括弧が入れ子でも IF 名は取れた。エミュレータはメモリの MIB を持たないので Memory utilization は出なかった
+  (実機の 3650 では出る見込み、未確認)
+- 起動直後、Zabbix は 2 台とも「has been restarted (uptime < 10m)」(警告)を出した → **P3 再起動**(2 台で同じ再起動、と表示)
+- 05:13:14 に CR2 Gi0/0/0 を shutdown → 05:13:52 に Zabbix の問題「Interface Gi0/0/0(WAN to CR1 (tokyo)): Link down」(軽度)
+  → **P2 リンク断** として、再起動とは別のまとまりで一番上に出た
+- 「Zabbix にコメントを書く」→ Zabbix の問題 62 と 24 にコメントが付いた(`problem.get` の `acknowledges` で確認):
+  `[Nirvana] P2 CR2: リンク断(Cisco IOS: Interface Gi0/0/0(WAN to CR1 (tokyo)): Link down)。関連 1 件(eventid 62)…`
+- 05:15:37 に no shutdown → 05:16:52 に問題が消え、「情」INFO RESOLVED と、まとまりが「解決済み(181 秒)」に変わった。
+  SYSTEM STATUS のネットワーク観点も、残りの問題(再起動 2 件)だけを数えた
+- 設定画面の「Zabbix につながるか試す」: `つながりました: Zabbix 7.0.32・見えるホスト 3 台(CR2, Zabbix server, CR1)…`。
+  違うトークンでは「ZABBIX_TOKEN が違うか期限切れです」と出る
+
+確認中に直したこと:
+
+- 最初はまとめる時間を 5 分にしていたため、05:10 の「再起動」と 05:13 の「リンク断」(手で shutdown したもの)が
+  1 つのまとまりになり、リンク断が再起動の症状と書かれた → 2 分にした
+- 2 台が同じ「再起動」を出したとき、片方をもう片方の症状と書いていた → 同じ種類は「同じ○○が N 件」と書く
+- AI が無いとき、ログ用のルールの「問題は見つかりませんでした」が説明になり、Zabbix へのコメントにも入った →
+  まとめた結果を説明にする
+- 解決した時刻は、ニルヴァーナが問題の消えたことに気づいた時刻(Zabbix の取得間隔ぶん遅れることがある)
 
 ## 本物の Zabbix 7.0 での確認(2026-11-26)
 

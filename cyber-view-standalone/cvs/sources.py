@@ -185,7 +185,10 @@ class Loki:
 
 # ── Zabbix ─────────────────────────────────────────────
 # 「Network interfaces by SNMP」系テンプレートのアイテム名(Zabbix 5.0〜7.x)
-_ZBX_IF_ITEM = re.compile(r'^Interface\s+(.+?)(?:\(.*\))?:\s*(Bits received|Bits sent|Operational status)$')
+_ZBX_IF_ITEM = re.compile(r'^Interface\s+(.+?)(?:\(.*\))?:\s*(Bits received|Bits sent|Operational status|Speed)$')
+# 装置の CPU・メモリ(テンプレートにより「#1: CPU utilization」「Processor: Memory utilization」「CPU utilization」など)
+_ZBX_CPU_ITEM = re.compile(r'(^|:\s*)CPU utili[sz]ation$', re.I)
+_ZBX_MEM_ITEM = re.compile(r'(^|:\s*)Memory utili[sz]ation$', re.I)
 # Zabbix の重大度 → この画面の重大度(0/1 は表示しない)
 ZBX_SEVERITY = {5: 'high', 4: 'high', 3: 'medium', 2: 'warning'}
 
@@ -276,6 +279,9 @@ class Zabbix:
                 ent['in_bps'] = v
             elif m.group(2) == 'Bits sent':
                 ent['out_bps'] = v
+            elif m.group(2) == 'Speed':
+                if v > 0:
+                    ent['speed'] = v              # bps(テンプレートの ifHighSpeed×1000000 など)
             else:
                 ent['oper'] = 'up' if int(v) == 1 else 'down' if int(v) in (2, 7) else None
         return out
@@ -324,6 +330,32 @@ class Zabbix:
                                 'key': it['key']})
         out.sort(key=lambda x: x['t'])
         return out
+
+    def host_metrics(self, hostids):
+        """{hostid: {'cpu': %, 'mem': %}}(CPU・メモリの使用率。複数あれば一番高いもの)"""
+        if not hostids:
+            return {}
+        rows = self.call('item.get', {'output': ['hostid', 'name', 'lastvalue', 'lastclock'], 'hostids': list(hostids),
+                                      'search': {'name': 'utili'}, 'filter': {'status': 0}})
+        out = {}
+        for it in rows:
+            name = it.get('name', '').strip()
+            key = 'cpu' if _ZBX_CPU_ITEM.search(name) else 'mem' if _ZBX_MEM_ITEM.search(name) else None
+            if not key or not it.get('lastclock') or it['lastclock'] == '0':
+                continue
+            try:
+                v = float(it.get('lastvalue') or 0)
+            except ValueError:
+                continue
+            ent = out.setdefault(it['hostid'], {})
+            ent[key] = max(ent.get(key, 0.0), v)
+        return out
+
+    def acknowledge(self, eventids, message):
+        """問題にコメントを付ける(event.acknowledge の action 4 = メッセージの追加)。
+        トークンのユーザーにその問題への書き込み(確認)の権限が要る"""
+        return self.call('event.acknowledge', {'eventids': [str(e) for e in eventids], 'action': 4,
+                                                'message': str(message)[:2048]})
 
     def problems(self, hostids):
         """[{'hostid','name','severity','clock'}](未解決の問題)"""

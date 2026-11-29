@@ -435,6 +435,57 @@ def create_app(cfg, start_collector=True):
             a['executable'] = False                 # 単体版は表示とコピーだけ
         return {**rec, 'minutes': minutes}
 
+    # ── Zabbix + AI 判断: Zabbix の問題をまとめ、根本・優先度・根拠を付ける。AI は説明を足すだけ ──
+    @app.get('/api/zabbix/judge')
+    def zabbix_judge(minutes: int = 60, x_session_token: str = Header(None)):
+        check(x_session_token)
+        if not col.zbx:
+            return JSONResponse({'error': 'Zabbix の設定がありません'}, status_code=404)
+        inc = col.zabbix_judge(max(5, min(1440, minutes)))
+        return {'incidents': inc, 'write_back': col.zbx_write_back, 'minutes': minutes, 'now': time.time()}
+
+    @app.post('/api/zabbix/judge')
+    async def zabbix_judge_ai(request: Request, x_session_token: str = Header(None)):
+        """body: {minutes, use_ai, write_back, incident}。write_back は設定(sources.zabbix.write_back: true)が
+        あるときだけ。根本の問題にコメントを付ける(Zabbix に書くのはこれだけ)"""
+        check(x_session_token)
+        if not col.zbx:
+            return JSONResponse({'error': 'Zabbix の設定がありません'}, status_code=404)
+        from cvs import zabbix_judge as ZJ
+        body = await request.json()
+        minutes = max(5, min(1440, int(body.get('minutes', 60))))
+        inc = col.zabbix_judge(minutes)
+        rec = None
+        if inc and body.get('use_ai', True):
+            if provider_config()['provider'] == 'rules':
+                # AI が無いときは、ログ用のルールではなくまとめた結果をそのまま説明にする
+                rec = {'provider': 'rules', 'model': '', 'summary': ZJ.summary(inc), 'findings': [], 'actions': [],
+                       'error': None}
+            else:
+                rec = await asyncio.to_thread(analyst.analyze, ZJ.ai_rows(inc), ai_devices(), True, 200)
+                for a in rec['actions']:
+                    a['executable'] = False
+        written, wb_error = [], None
+        if body.get('write_back'):
+            if not col.zbx_write_back:
+                wb_error = 'Zabbix への書き込みは無効です(設定の sources.zabbix.write_back: true で有効)'
+            else:
+                want = str(body.get('incident') or '')
+                for i in inc:
+                    if want and i['id'] != want:
+                        continue
+                    if i['status'] != 'open':
+                        continue
+                    try:
+                        await asyncio.to_thread(col.zbx.acknowledge, [i['root']['eventid']],
+                                                ZJ.write_back_message(i, (rec or {}).get('summary', '')))
+                        written.append(i['root']['eventid'])
+                    except Exception as e:  # noqa: BLE001
+                        wb_error = f'Zabbix に書けませんでした(トークンに問題への書き込み権限が要ります): {str(e)[:200]}'
+                        break
+        return {'incidents': inc, 'ai': rec, 'written': written, 'write_back_error': wb_error,
+                'write_back': col.zbx_write_back, 'minutes': minutes, 'now': time.time()}
+
     @app.get('/api/ai/logs/history')
     def ai_history(x_session_token: str = Header(None)):
         check(x_session_token)

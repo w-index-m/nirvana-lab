@@ -65,6 +65,7 @@ def validate(cfg):
         for k in ('a', 'b'):
             if ln[k] not in ids:
                 raise ConfigError(f'links が未定義の装置を指しています: {ln[k]}')
+        ln['speed_set'] = bool(ln.get('speed'))      # 手で書いた速度は Zabbix の Speed より優先
         ln.setdefault('speed', cfg['link_speed_bps'])
     cfg.setdefault('links', [])
     return cfg

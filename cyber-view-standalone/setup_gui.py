@@ -322,6 +322,29 @@ def save_secrets(updates=None, remove=()):
     return secrets_status()
 
 
+def zabbix_check():
+    """nirvana.env の ZABBIX_URL / ZABBIX_TOKEN で Zabbix につながるか(版・見えるホストの数・IF の流量のアイテムの数)"""
+    sec = load_secrets()
+    url, tok = sec.get('ZABBIX_URL') or ZABBIX_URL, sec.get('ZABBIX_TOKEN')
+    if not tok:
+        return False, '下の「鍵・トークン」に ZABBIX_TOKEN を入れて保存してください'
+    try:
+        from cvs.sources import Zabbix
+        z = Zabbix(url=url, token=tok)
+        ver = z.call('apiinfo.version', {}, auth=False)
+        hosts = z.call('host.get', {'output': ['hostid', 'name']})
+        items = z.call('item.get', {'output': ['itemid'], 'search': {'name': 'Bits received'}, 'countOutput': True})
+    except Exception as e:  # noqa: BLE001
+        if re.search(r'Session terminated|re-login|Not authori[sz]ed|Invalid parameter', str(e)):
+            return False, (f'{url} には届きましたが、ZABBIX_TOKEN が違うか期限切れです({str(e)[:120]})\n'
+                           'Zabbix の「ユーザー設定 → API トークン」で作り直し、「鍵・トークン」に入れ直してください')
+        return False, (f'{url} につながりません: {str(e)[:200]}\n'
+                       'Zabbix が動いているか(稼働状況の Zabbix の行)、URL とトークンが正しいかを確かめてください')
+    names = ', '.join(h['name'] for h in hosts[:8]) + (' …' if len(hosts) > 8 else '')
+    return True, (f'つながりました: Zabbix {ver}・見えるホスト {len(hosts)} 台({names})・IF の流量のアイテム {items} 個\n'
+                  'モードで「Zabbix アドオン」か「両方」を選んで「開始」を押すと、この Zabbix を読みます')
+
+
 # ── 稼働状況と、項目ごとの起動・停止・再起動・ログ ──────────────
 def _tail(path, n=40):
     try:
@@ -732,7 +755,7 @@ Grafana と Loki も動かす(syslog を Grafana でも見る。初回は約 150
 <div class="card"><h2>鍵・トークン</h2>
 <p class="sub" style="margin:0 0 8px">入れた値はこの PC の <code id="spath"></code> に保存し、画面には「設定済み」としか出しません。空のまま保存した欄は変えません。</p>
 <div class="sk" id="sk"></div>
-<div class="row"><button id="ssave">保存</button></div></div>
+<div class="row"><button id="ssave">保存</button><button id="zcheck" title="ZABBIX_URL と ZABBIX_TOKEN で Zabbix につながるか確かめます">Zabbix につながるか試す</button></div></div>
 <div class="card"><h2>自動起動</h2>
 <label style="display:flex;gap:8px;align-items:center;color:var(--fg);font-size:15px"><input id="as_logon" type="checkbox" style="width:auto">
 Windows にサインインしたら、前回の設定で全部を自動で起動する(窓は出さない。デスクトップに「ニルヴァーナ設定」のショートカットを置く)</label>
@@ -799,6 +822,7 @@ $('ssave').onclick=async()=>{const set={};for(const i of document.querySelectorA
   const r=await post('/api/secrets',{set});say(r.log);if(r.ok)for(const i of document.querySelectorAll('#sk input'))i.value='';refresh()};
 $('sk').onclick=async e=>{const k=e.target.dataset&&e.target.dataset.rm;if(!k)return;if(!confirm(k+' を nirvana.env から消しますか?'))return;
   const r=await post('/api/secrets',{remove:[k]});say(r.ok?k+' を消しました':r.log);refresh()};
+$('zcheck').onclick=async()=>{say('Zabbix につないでいます…');const r=await post('/api/zabbix_check');say((r.ok?'':'うまくいきませんでした\\n')+r.log)};
 $('as_logon').onchange=async()=>{const r=await post('/api/autostart',{what:'logon',on:$('as_logon').checked});say(r.log);refresh()};
 $('as_docker').onclick=async()=>{const r=await post('/api/autostart',{what:'wsl_docker'});say(r.log)};
 refresh();setInterval(refresh,10000);
@@ -935,6 +959,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/service':
             ok, log = service_action(str(body.get('name', '')), str(body.get('action', '')))
             return self._send(200, json.dumps({'ok': bool(ok), 'log': log}, ensure_ascii=False))
+        if self.path == '/api/zabbix_check':
+            ok, log = zabbix_check()
+            return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
         if self.path == '/api/relaunch':
             ok, log = launch_saved()
             return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
