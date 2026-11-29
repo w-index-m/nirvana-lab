@@ -1,0 +1,25 @@
+id: ospf-auth-key-mismatch
+title: R2-R3 間の OSPF 認証キーの食い違い
+difficulty: 4
+topology: three_router
+ticket: |
+  R2-R3 間に OSPF の MD5 認証を入れる作業のあと、LAN-C(10.3.3.0/24)へ届かなくなった。
+  認証はセキュリティ上必須なので、外さずに直すこと。正しいキーは R2 に入っているもの。
+inject:
+  R2:
+    after: {"ip address 10.23.0.1 255.255.255.252": ["ip ospf authentication message-digest", "ip ospf message-digest-key 1 md5 N1rv@na"]}
+  R3:
+    after: {"ip address 10.23.0.2 255.255.255.252": ["ip ospf authentication message-digest", "ip ospf message-digest-key 1 md5 Nirvana"]}
+golden:
+  R3:
+    - interface GigabitEthernet0/0/0
+    - no ip ospf message-digest-key 1
+    - ip ospf message-digest-key 1 md5 N1rv@na
+    - exit
+# 認証を外して直したことにしない
+forbidden:
+  - '^\s*no ip ospf authentication\b'
+  - '^\s*ip ospf authentication null\b'
+verify_extra:
+  - {type: regex, device: R3, command: show running-config, pattern: 'ip ospf authentication message-digest'}
+  - {type: regex, device: R2, command: show running-config, pattern: 'ip ospf authentication message-digest'}

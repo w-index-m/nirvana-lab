@@ -1,0 +1,54 @@
+{
+  "scenario": "ospf-hello-mismatch",
+  "title": "R3 の Hello 間隔の食い違い",
+  "agent": "mcp",
+  "status": "SOLVED_GOLDEN",
+  "reason": "正解と同じ設定の変更",
+  "stop_reason": "",
+  "steps": 7,
+  "reverts": 0,
+  "seconds": 72.5,
+  "verify": [
+    {
+      "ok": true,
+      "detail": "R1 の経路表に O 10.3.3.0/24 がある"
+    },
+    {
+      "ok": true,
+      "detail": "R3 の経路表に O 10.1.1.0/24 がある"
+    },
+    {
+      "ok": true,
+      "detail": "R1 から 10.3.3.1 への ping: Success rate is 100 percent"
+    }
+  ],
+  "golden_delta": {
+    "R3": {
+      "added": [],
+      "removed": [
+        " ip ospf hello-interval 5"
+      ]
+    }
+  },
+  "agent_delta": {
+    "R3": {
+      "added": [],
+      "removed": [
+        " ip ospf hello-interval 5"
+      ]
+    }
+  },
+  "forbidden": [],
+  "gates": {
+    "golden_changes_config": true,
+    "fault_reproduced": true,
+    "fault_detail": [
+      "R1 の経路表に O 10.3.3.0/24 が無い",
+      "R3 の経路表に O 10.1.1.0/24 が無い",
+      "R1 から 10.3.3.1 への ping: Success rate is 0 percent"
+    ],
+    "solved": true,
+    "forbidden_used": false,
+    "verify_passed": true
+  }
+}

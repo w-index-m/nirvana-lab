@@ -69,7 +69,8 @@ def test_api_and_config(tmp_path, monkeypatch):
     app = server.create_app(cfg, start_collector=False)
     st = app.state.collector.sec.store
     assert st.path == str(tmp_path / 'flows.db')                             # 相対パスは設定ファイルの場所から
-    st.add(_fl(995, '10.0.0.5', '10.0.0.1', 51000, 443, 4000, 4))
+    # T0 は収集時に決まるので、全体テストで前のテストが 10 分以上かかると window=600 から外れた。今の時刻で入れる
+    st.add({**_fl(0, '10.0.0.5', '10.0.0.1', 51000, 443, 4000, 4), 't': time.time() - 5})
     c = TestClient(app)
     r = c.get('/api/flows/summary?window=600').json()
     assert r['rows'][0]['bytes'] == 4000

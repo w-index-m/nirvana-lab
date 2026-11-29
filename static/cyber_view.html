@@ -174,6 +174,10 @@
   #aipanel .aiscan .bar { height: 4px; margin-top: 6px; background: rgba(120,80,220,.25); overflow: hidden; }
   #aipanel .aiscan .bar i { display: block; height: 100%; width: 35%; background: linear-gradient(90deg, transparent, #c58cff, transparent); animation: aiScan 1.2s linear infinite; }
   #aipanel .aiscan .steps { margin-top: 6px; color: #b9a6e6; font: 11px monospace; white-space: pre; }
+  #aipanel .zinc { margin: 6px 0; padding: 6px 8px; border-left: 3px solid #9aa4b8; background: rgba(255,255,255,.04); }
+  #aipanel .zinc.P1 { border-color: #ff3b4e; } #aipanel .zinc.P2 { border-color: #ffab2e; } #aipanel .zinc.P3 { border-color: #33d6ff; }
+  #aipanel .zinc .pr { display: inline-block; min-width: 26px; padding: 0 5px; margin-right: 6px; font: 700 11px monospace; color: #04121f; background: #9aa4b8; text-align: center; }
+  #aipanel .zinc.P1 .pr { background: #ff3b4e; color: #fff; } #aipanel .zinc.P2 .pr { background: #ffab2e; } #aipanel .zinc.P3 .pr { background: #33d6ff; }
   @keyframes aiScan { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
   #ack { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 25; display: none; cursor: pointer; user-select: none; pointer-events: auto;
     padding: 8px 26px; color: #ffe1e5; font: 700 13px/1.3 monospace; letter-spacing: .14em; text-align: center; background: rgba(120,0,20,.55);
@@ -813,6 +817,18 @@
       ['ログ', srcName(srcs.logs, 'INTERNAL'), srcs.logs]]);
     ctx.fillStyle = H_COL[health.overall]; ctx.font = '700 13px sans-serif';
     ctx.fillText('総合 ' + H_JA[health.overall], x0 + w - 74, y0 + 20);
+    // 単体版のモード(ネイティブ / Zabbix アドオン / 両方)。板の上に小さく出す。ラボ版は mode を返さないので出さない
+    const MODE_TXT = { native: ['NATIVE', 'ネイティブモード', '#33d6ff'], zabbix: ['ZABBIX ADD-ON', 'Zabbix アドオンモード', '#ff6b6b'],
+                       both: ['NATIVE + ZABBIX', 'ネイティブ + Zabbix', '#ffab2e'] };
+    const md = MODE_TXT[health.mode];
+    if (md) {
+      ctx.font = '700 12px monospace'; const mw = ctx.measureText('MODE ' + md[0]).width;
+      ctx.font = '11px sans-serif'; const jw = ctx.measureText(md[1]).width;
+      ctx.fillStyle = 'rgba(4,14,30,0.85)'; ctx.fillRect(x0, y0 - 24, mw + jw + 26, 19);
+      ctx.strokeStyle = md[2]; ctx.lineWidth = 1.2; ctx.strokeRect(x0 + 0.5, y0 - 23.5, mw + jw + 25, 18);
+      ctx.fillStyle = '#ffffff'; ctx.font = '700 12px monospace'; ctx.fillText('MODE ' + md[0], x0 + 8, y0 - 10);
+      ctx.fillStyle = md[2]; ctx.font = '11px sans-serif'; ctx.fillText(md[1], x0 + 16 + mw, y0 - 10);
+    }
     health.categories.forEach((c, i) => {
       const y = y0 + 34 + i * rowH, col = H_COL[c.state];
       hexPrism(x0 + 30, y + 22, 17, col, t + i * 300);
@@ -1120,6 +1136,12 @@
     const v = Math.round(cpu), col = v >= 80 ? '#ff4d5e' : v >= 50 ? '#ffab2e' : '#3dff9a';
     return `<span>CPU <b style="color:${col}">${v}%</b><i class="cpubar"><i style="width:${Math.min(100, v)}%;background:${col}"></i></i></span>`;
   }
+  // メモリ(Zabbix から読めたときだけ)
+  function memStat(mem) {
+    if (mem == null) return '';
+    const v = Math.round(mem), col = v >= 90 ? '#ff4d5e' : v >= 75 ? '#ffab2e' : '#3dff9a';
+    return `<span>MEM <b style="color:${col}">${v}%</b><i class="cpubar"><i style="width:${Math.min(100, v)}%;background:${col}"></i></i></span>`;
+  }
   function renderCard() {
     const card = document.getElementById('card'), sess = document.getElementById('session');
     if (!hostView) { card.style.display = sess.style.display = 'none'; return; }
@@ -1133,7 +1155,7 @@
       <table>${h.interfaces.map(i => `<tr><td>${esc(i.name)}</td><td>${esc(i.ip)}/${i.prefix}</td>
         <td class="${i.up ? 'up' : 'down'}">${i.up ? 'UP' : 'DOWN'}</td>
         <td>in ${fmt(i.in_bytes)} / out ${fmt(i.out_bytes)}</td></tr>`).join('')}</table>
-      <div class="stat"><span>Flows <b>${mine.length}</b></span><span>NG <b>${ng}</b></span><span>Peers <b>${h.peers.length}</b></span>${cpuStat(h.cpu)}</div>`;
+      <div class="stat"><span>Flows <b>${mine.length}</b></span><span>NG <b>${ng}</b></span><span>Peers <b>${h.peers.length}</b></span>${cpuStat(h.cpu)}${memStat(h.mem)}</div>`;
     card.style.display = 'block';
     const rows = mine.slice(-7).reverse().map(e => {
       const tm = new Date(e.t * 1000).toTimeString().slice(0, 8);
@@ -1390,7 +1412,7 @@
       if (r.width > 0 && r.height > 0) plateBlock.push({ x: r.left - 6, y: r.top - 6, w: r.width + 12, h: r.height + 12 });
     }
     if (health && mode !== 'atk' && W >= 640 && !document.body.classList.contains('board')) {
-      plateBlock.push({ x: 10, y: 140, w: 340, h: 98 + 70 * health.categories.length });   // SYSTEM STATUS の板
+      plateBlock.push({ x: 10, y: 120, w: 340, h: 118 + 70 * health.categories.length });   // SYSTEM STATUS の板(上のモードの札を含む)
     }
   }
   function placePlate(cx, cy, w, h) {
@@ -2946,8 +2968,41 @@
   const aiEsc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
   const aiPost = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { 'X-Session-Token': token } : {}) },
     body: JSON.stringify(body) }).then(r => r.json());
+  // Zabbix + AI 判断(単体版で Zabbix を読んでいるときだけ。ラボ版は窓口が無いので出さない)
+  let zbxLast = null, zbxBusy = false;
+  async function zbxLoad() {
+    try { zbxLast = await api('/api/zabbix/judge?minutes=' + +((document.getElementById('aiMin') || {}).value || 60)); }
+    catch (e) { zbxLast = null; }
+  }
+  async function zbxRun(writeBack, incident) {
+    if (zbxBusy) return;
+    if (writeBack && !confirm('Zabbix の問題(根本の 1 件' + (incident ? '' : 'ずつ') + ')に、この判断をコメントとして書き込みます。よろしいですか?')) return;
+    zbxBusy = true; aiRender();
+    try { zbxLast = await aiPost('/api/zabbix/judge', { minutes: +((document.getElementById('aiMin') || {}).value || 60),
+      use_ai: !writeBack || !(zbxLast && zbxLast.ai), write_back: !!writeBack, incident }); }
+    catch (e) { zbxLast = { ...(zbxLast || {}), write_back_error: String(e) }; }
+    zbxBusy = false; aiRender();
+  }
+  function zbxHtml() {
+    const z = zbxLast; if (!z || !z.incidents) return '';
+    const dur = (s) => s >= 3600 ? Math.floor(s / 3600) + '時間' + Math.round(s % 3600 / 60) + '分' : s >= 60 ? Math.round(s / 60) + '分' : s + '秒';
+    const hm = (t) => new Date(t * 1000).toTimeString().slice(0, 8);
+    let h = `<h4>Zabbix の問題の判断 <span class="dim">(同じ原因をまとめ、根本と優先度を付ける)</span></h4>
+      <div class="row"><button id="zbxAi">${zbxBusy ? '判断中…' : 'AI で説明'}</button>${z.write_back ? '<button id="zbxWb">Zabbix にコメントを書く</button>' : ''}</div>`;
+    if (!z.incidents.length) h += '<div class="dim">期間内に Zabbix の問題はありません</div>';
+    h += z.incidents.map(i => `<div class="zinc ${i.priority}"><span class="pr">${i.priority === 'resolved' ? '済' : i.priority}</span>
+      <b>${aiEsc(i.root.label)}</b> ・ ${aiEsc(i.devices.join(', '))} <span class="dim">${hm(i.start)}〜${i.end ? hm(i.end) : '継続中'}(${dur(i.duration)})・ ${i.count}件${i.open ? `・未解決 ${i.open}` : ''}</span>
+      <div>${aiEsc(i.explanation)}</div>
+      <details><summary class="dim">根拠(Zabbix の問題 ${i.count}件)</summary><pre>${aiEsc(i.evidence.join('\n'))}</pre></details></div>`).join('');
+    if (z.ai) h += `<div class="dim">AI(${aiEsc(z.ai.provider === 'rules' ? 'ルール' : z.ai.provider + ' ' + (z.ai.model || ''))})の説明</div><div>${aiEsc(z.ai.summary)}</div>`
+      + (z.ai.error ? `<div style="color:#ffab2e">AI を使えずルールで解析: ${aiEsc(z.ai.error)}</div>` : '');
+    if (z.written && z.written.length) h += `<div style="color:#5dffa8">Zabbix にコメントを書きました(eventid ${aiEsc(z.written.join(', '))})</div>`;
+    if (z.write_back_error) h += `<div style="color:#ff3b4e">${aiEsc(z.write_back_error)}</div>`;
+    return h;
+  }
   async function aiOpen() {
     try { aiStatus = await api('/api/ai/status'); } catch (e) { aiStatus = { provider: 'unavailable' }; }
+    await zbxLoad();
     aiRender();
     if (aiStatus.provider !== 'unavailable' && !aiBusy) aiAnalyze();   // 開いたらすぐ解析(時間がかかっても待つ)
   }
@@ -2963,6 +3018,8 @@
       <div class="row">期間 <select id="aiMin"><option>15</option><option selected>30</option><option>60</option><option>180</option><option>1440</option></select>分
       装置 <select id="aiDev"><option value="">すべて</option>${devs}</select>
       <button class="go" id="aiGo">${aiBusy ? '解析中…' : '解析'}</button><button id="aiClose">閉じる</button></div>`;
+    h += zbxHtml();
+    if (zbxLast) h += '<h4>ログの解析</h4>';
     const r = aiLast;
     if (aiBusy) {
       const sec = Math.round((Date.now() - aiStarted) / 1000);
@@ -2990,6 +3047,8 @@
     }
     el.innerHTML = h;
     document.getElementById('aiGo').onclick = aiAnalyze;
+    const zb = document.getElementById('zbxAi'); if (zb) zb.onclick = () => zbxRun(false);
+    const zw = document.getElementById('zbxWb'); if (zw) zw.onclick = () => zbxRun(true);
     document.getElementById('aiClose').onclick = () => { document.body.classList.remove('ai'); document.getElementById('mAi').classList.remove('on'); };
     el.querySelectorAll('[data-ai-copy]').forEach(b => b.onclick = () => {
       const a = r.actions[+b.dataset.aiCopy]; const txt = (a.mode === 'config' ? ['configure terminal', ...a.commands, 'end'] : a.commands).join('\n');
@@ -3012,7 +3071,7 @@
     try { aiLast = await aiPost('/api/ai/logs/analyze', body); } catch (e) { aiLast = { error: String(e) }; }
     clearInterval(aiTick); aiBusy = false; aiRender();
   }
-  window.__cvAi = () => ({ status: aiStatus, last: aiLast });
+  window.__cvAi = () => ({ status: aiStatus, last: aiLast, zabbix: zbxLast });
   // ── 警報の確認(ACK): 表示中の「警」を確認済みにして消す。装置やサーバーの状態は変えず、この画面の表示だけ ──
   function liveAlerts() { const now = Date.now() / 1000; return alerts.filter(a => now - a.t < 600 && unacked(a)); }
   function renderAck() {
@@ -3997,7 +4056,7 @@
   let routeSeq = -1;
   const ROUTE_STYLE = { add: ['#33d6ff', 'INFO ROUTE ADD'], del: ['#9aa4b8', 'INFO ROUTE DEL'], change: ['#7fb2ff', 'INFO ROUTE CHG'],
     cpu_up: ['#ffab2e', 'INFO CPU UP'], cpu_ok: ['#3dff9a', 'INFO CPU OK'],
-    link_up: ['#3dff9a', 'INFO LINK UP'], snmp_ok: ['#3dff9a', 'INFO SNMP OK'] };
+    link_up: ['#3dff9a', 'INFO LINK UP'], snmp_ok: ['#3dff9a', 'INFO SNMP OK'], zbx_ok: ['#3dff9a', 'INFO RESOLVED'] };
   async function pollRoutes() {
     try {
       const d = await api(`/api/traffic/routes?since=${Math.max(0, routeSeq)}&limit=200`);

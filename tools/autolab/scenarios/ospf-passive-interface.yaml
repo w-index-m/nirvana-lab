@@ -1,0 +1,13 @@
+id: ospf-passive-interface
+title: R2 の R3 向け IF が passive
+difficulty: 3
+topology: three_router
+ticket: R1 から R3 の LAN-C(10.3.3.1)に届かない。R2 と R3 の間のリンクは up している。
+inject:
+  R2:
+    after: {"router-id 2.2.2.2": ["passive-interface GigabitEthernet0/0/1"]}
+golden:
+  R2:
+    - router ospf 1
+    - no passive-interface GigabitEthernet0/0/1
+    - exit

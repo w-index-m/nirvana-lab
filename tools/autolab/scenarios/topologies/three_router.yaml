@@ -1,0 +1,61 @@
+# R1 ── R2 ── R3 の 3 台、OSPF エリア 0。R1・R3 の下に LAN が 1 つずつ。
+#   R1 Gi0/0/0 10.12.0.1/30 ── 10.12.0.2/30 Gi0/0/0 R2 Gi0/0/1 10.23.0.1/30 ── 10.23.0.2/30 Gi0/0/0 R3
+#   R1 Gi0/0/2 10.1.1.1/24 (LAN-A)                                   R3 Gi0/0/2 10.3.3.1/24 (LAN-C)
+devices:
+  - {label: R1, type: cisco, hostname: R1}
+  - {label: R2, type: cisco, hostname: R2}
+  - {label: R3, type: cisco, hostname: R3}
+links:
+  - {a: R1, a_if: GigabitEthernet0/0/0, b: R2, b_if: GigabitEthernet0/0/0}
+  - {a: R2, a_if: GigabitEthernet0/0/1, b: R3, b_if: GigabitEthernet0/0/0}
+base:
+  R1:
+    - interface GigabitEthernet0/0/0
+    - ip address 10.12.0.1 255.255.255.252
+    - no shutdown
+    - exit
+    - interface GigabitEthernet0/0/2
+    - ip address 10.1.1.1 255.255.255.0
+    - no shutdown
+    - exit
+    - router ospf 1
+    - router-id 1.1.1.1
+    - network 10.12.0.0 0.0.0.3 area 0
+    - network 10.1.1.0 0.0.0.255 area 0
+    - exit
+  R2:
+    - interface GigabitEthernet0/0/0
+    - ip address 10.12.0.2 255.255.255.252
+    - no shutdown
+    - exit
+    - interface GigabitEthernet0/0/1
+    - ip address 10.23.0.1 255.255.255.252
+    - no shutdown
+    - exit
+    - router ospf 1
+    - router-id 2.2.2.2
+    - network 10.12.0.0 0.0.0.3 area 0
+    - network 10.23.0.0 0.0.0.3 area 0
+    - exit
+  R3:
+    - interface GigabitEthernet0/0/0
+    - ip address 10.23.0.2 255.255.255.252
+    - no shutdown
+    - exit
+    - interface GigabitEthernet0/0/2
+    - ip address 10.3.3.1 255.255.255.0
+    - no shutdown
+    - exit
+    - router ospf 1
+    - router-id 3.3.3.3
+    - network 10.23.0.0 0.0.0.3 area 0
+    - network 10.3.3.0 0.0.0.255 area 0
+    - exit
+# 直ったかの判定(どの課題も同じ: R1 から LAN-C へ OSPF で届く)
+verify:
+  - {type: route, device: R1, prefix: 10.3.3.0/24, code: O}
+  - {type: route, device: R3, prefix: 10.1.1.0/24, code: O}
+  - {type: ping, device: R1, target: 10.3.3.1}
+ticket_common: |
+  構成: R1 ─ R2 ─ R3(3 台とも Cisco IOS、OSPF プロセス 1・エリア 0 の想定)。
+  R1 の下に LAN-A 10.1.1.0/24、R3 の下に LAN-C 10.3.3.0/24 がある。

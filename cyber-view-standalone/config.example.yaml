@@ -76,6 +76,7 @@ sources:
   #   token: ${ZABBIX_TOKEN}
   #   log_hosts: [syslog-srv]
   #   # logs: false
+  #   # write_back: true   # 画面の「Zabbix にコメントを書く」で、判断を問題にコメントとして付ける(トークンに書き込み権限が要る)
 
   # MRTG(cfgmaker が作った mrtg.cfg を読み、Target の装置・IF とこの設定の devices を自動で対応づける)。
   # LogFormat が rrdtool なら .rrd を rrdtool fetch で読む(rrdtool コマンドが要る)

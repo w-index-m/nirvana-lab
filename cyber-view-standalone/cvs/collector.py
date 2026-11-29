@@ -71,6 +71,10 @@ class Collector:
         self._lock = threading.Lock()
         self._log_until = time.time() - 300
         self._zbx_seen = set()
+        self._zbx_open = {}                  # 未解決の Zabbix の問題 {eventid: 問題}
+        self._zbx_hist = deque(maxlen=2000)  # 出た問題(解決したものも)。判断と時系列に使う
+        self._zbx_metrics = {}               # {装置: {'cpu','mem'}}(Zabbix から)
+        self.zbx_write_back = bool(((cfg.get('sources') or {}).get('zabbix') or {}).get('write_back'))
         self._zbx_hosts = {}
         self._prev_down = {}
         self._prev_lost = set()
@@ -203,23 +207,52 @@ class Collector:
         zl = self.zbx_logs and bool(self._zbx_log_items)
         return '+'.join([x for x, on in (('loki', self.loki), ('syslog', self.syslog), ('zabbix', zl)) if on]) or 'none'
 
-    def poll_zabbix_problems(self):
+    def poll_zabbix_problems(self, now=None):
+        """未解決の問題を読み、新しいものは「警」、消えたもの(解決)は「情」にする"""
         if not self.zbx:
             return
+        now = time.time() if now is None else now
         try:
             hosts = self._zabbix_hosts()
             by_id = {v['hostid']: k for k, v in hosts.items()}
-            for p in self.zbx.problems(list(by_id)):
-                sev = S.ZBX_SEVERITY.get(p['severity'])
-                if not sev or p['eventid'] in self._zbx_seen:
-                    continue
-                self._zbx_seen.add(p['eventid'])
-                dev = self.dev_of(by_id.get(p['hostid']))
-                self.analytics.fire('zabbix_problem', p['eventid'], dev, None, p['name'], now=p['clock'],
-                                    severity=sev, name=f"Zabbix: {p['name'][:40]}")
-            self.errors.pop('zabbix', None)
+            current = self.zbx.problems(list(by_id))
         except Exception as e:  # noqa: BLE001
             self.errors['zabbix'] = str(e)[:200]
+            return                       # 取れなかったときは「解決」と見なさない
+        self.errors.pop('zabbix', None)
+        cur_ids = set()
+        for p in current:
+            sev = S.ZBX_SEVERITY.get(p['severity'])
+            if not sev:
+                continue
+            eid = str(p['eventid'])
+            cur_ids.add(eid)
+            if eid in self._zbx_open:
+                continue
+            dev = self.dev_of(by_id.get(p['hostid']))
+            prob = {'eventid': eid, 'dev': dev, 'host': self.devs[dev]['hostname'] if dev else by_id.get(p['hostid']),
+                    'name': p['name'], 'severity': int(p['severity']), 'clock': p['clock'], 'resolved_at': None}
+            self._zbx_open[eid] = prob
+            self._zbx_hist.append(prob)
+            if eid not in self._zbx_seen:
+                self._zbx_seen.add(eid)
+                self.analytics.fire('zabbix_problem', eid, dev, None, p['name'], now=p['clock'],
+                                    severity=sev, name=f"Zabbix: {p['name'][:40]}")
+        for eid in list(self._zbx_open):
+            if eid not in cur_ids:
+                prob = self._zbx_open.pop(eid)
+                prob['resolved_at'] = now
+                self.snmp.watch.note(prob['dev'] or prob['host'], prob['host'], 'zbx_ok',
+                                     f"Zabbix の問題が解決: {prob['name'][:60]}", code='ZBX', now=now)
+
+    def zabbix_judge(self, minutes=60, now=None):
+        """Zabbix の問題をまとめ、根本・優先度・根拠・時系列を付ける(未解決は時刻によらず全部、解決済みは期間内)"""
+        from . import zabbix_judge as ZJ
+        now = time.time() if now is None else now
+        start = now - minutes * 60
+        probs = [p for p in self._zbx_hist if not p['resolved_at'] or p['resolved_at'] >= start]
+        links = [(ln['a'], ln['b']) for ln in self.cfg['links']]
+        return ZJ.correlate([dict(p) for p in probs], links, now=now)
 
     def _zabbix_hosts(self):
         names = [d.get('zabbix_host') or d['hostname'] for d in self.devs.values()]
@@ -257,11 +290,17 @@ class Collector:
             try:
                 hosts = self._zabbix_hosts()
                 zi = self.zbx.interface_items([h['hostid'] for h in hosts.values()])
+                try:
+                    zm = self.zbx.host_metrics([h['hostid'] for h in hosts.values()])
+                except Exception:  # noqa: BLE001
+                    zm = {}          # CPU・メモリが無いテンプレートでも流量は出す
                 for hname, h in hosts.items():
                     dev = self.dev_of(hname)
                     if dev:
                         zitems[dev] = zi.get(h['hostid'], {})
                         zavail[dev] = h['available']
+                        if h['hostid'] in zm:
+                            self._zbx_metrics[dev] = zm[h['hostid']]
                 self.errors.pop('zabbix', None)
             except Exception as e:  # noqa: BLE001
                 self.errors['zabbix'] = str(e)[:200]
@@ -355,7 +394,11 @@ class Collector:
                 ev['POLL'] = 'lost'
             down_sources = [k for k in EVIDENCE_ORDER if ev[k] == 'down']
             down = bool(down_sources)
-            speed = float(ln.get('speed') or self.cfg['link_speed_bps'])
+            # 速度: 設定 → Zabbix の IF の Speed(両端の小さい方)→ 既定
+            zsp = [x for x in ((zitems.get(a, {}).get(norm_if(ia)) or {}).get('speed'),
+                               (zitems.get(b, {}).get(norm_if(ib)) or {}).get('speed')) if x]
+            speed = float((ln.get('speed') if ln.get('speed_set', True) else None) or (min(zsp) if zsp else 0)
+                          or ln.get('speed') or self.cfg['link_speed_bps'])
             util = max(ab, ba) / speed if speed else 0.0
             key = (a, b)
             al = [x for x in self.analytics.alerts_between(now - window, now) if x['src'] in (a, b) or x['dst'] in (a, b)]
@@ -487,8 +530,22 @@ class Collector:
                             'up': st != 'down', 'in_bytes': cin, 'out_bytes': cout})
             if ifs:
                 out.append({'id': d['id'], 'hostname': d['hostname'], 'type': d['type'], 'interfaces': ifs,
-                            'peers': sorted(peers[d['id']]), 'cpu': self.snmp.cpu_of(d['id'])})
+                            'peers': sorted(peers[d['id']]),
+                            'cpu': self.snmp.cpu_of(d['id']) if self.snmp.cpu_of(d['id']) is not None
+                            else (self._zbx_metrics.get(d['id']) or {}).get('cpu'),
+                            'mem': (self._zbx_metrics.get(d['id']) or {}).get('mem')})
         return out
+
+    def mode(self):
+        """native(自分で集める)/ zabbix(Zabbix アドオン)/ both。設定の mode が優先、無ければデータ元から決める"""
+        m = str(self.cfg.get('mode') or '').lower()
+        if m in ('native', 'zabbix', 'both'):
+            return m
+        src = self.cfg.get('sources') or {}
+        others = any(v for k, v in src.items() if k != 'zabbix')
+        if self.zbx:
+            return 'both' if others else 'zabbix'
+        return 'native'
 
     def health(self, window=300):
         now = time.time()
@@ -498,7 +555,9 @@ class Collector:
         H = lambda d: self.devs.get(d, {}).get('hostname', d)  # noqa: E731
         links, unreachable = snap['links'], snap['unreachable']
         al = self.analytics.alerts_between(now - window, now)
-        zp = [a for a in al if a['rule'] == 'zabbix_problem']
+        # Zabbix の問題は、解決するまで数える(以前は出た直後の 5 分だけ)
+        zp = [{'severity': S.ZBX_SEVERITY.get(p['severity'], 'warning'), 'src': p['dev'] or p['host'], 'detail': p['name']}
+              for p in sorted(self._zbx_open.values(), key=lambda p: p['clock'])]
         down = [f"{x['host_a']} ⇄ {x['host_b']}" for x in links if x['down']]
         st = 'crit' if down or unreachable or any(a['severity'] == 'high' for a in zp) else 'warn' if zp else 'ok'
         summ = []
@@ -543,7 +602,7 @@ class Collector:
                      'flaps': len(flaps)})
         overall = max((c['state'] for c in cats), key=lambda v: rank[v])
         metrics = '+'.join(snap['sources_used']) or ('prometheus' if self.prom else 'zabbix' if self.zbx else 'none')
-        return {'overall': overall, 'categories': cats, 'window': window, 'now': now,
+        return {'overall': overall, 'categories': cats, 'window': window, 'now': now, 'mode': self.mode(),
                 'sources': {'metrics': metrics, 'logs': log_src}, 'errors': dict(self.errors)}
 
     def logs(self, since=0, limit=30):

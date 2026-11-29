@@ -1,0 +1,130 @@
+[
+  {
+    "phase": "observe",
+    "thought": "",
+    "hypothesis": "",
+    "intent": {
+      "given": "LAN-C が R1 の経路表に無い",
+      "target": "R1",
+      "expected": "10.3.3.0/24 が無い・隣接の状態",
+      "purpose": "症状の確認"
+    },
+    "action": "show",
+    "device": "R1",
+    "commands": [
+      "show ip route",
+      "show ip ospf neighbor"
+    ],
+    "rejected": null,
+    "generation": 1,
+    "t": 26.0
+  },
+  {
+    "phase": "isolate",
+    "thought": "",
+    "hypothesis": "R2-R3 間の隣接が張れていない",
+    "intent": {
+      "given": "R1-R2 は Full、10.23.0.0/30 は見える",
+      "target": "R2 Gi0/0/1",
+      "expected": "R3(3.3.3.3)が居ない",
+      "purpose": "どちら側の区間かを絞る"
+    },
+    "action": "show",
+    "device": "R2",
+    "commands": [
+      "show ip ospf neighbor",
+      "show ip ospf interface GigabitEthernet0/0/1"
+    ],
+    "rejected": null,
+    "generation": 1,
+    "t": 32.0
+  },
+  {
+    "phase": "isolate",
+    "thought": "",
+    "hypothesis": "R3 側で Hello のパラメータかエリアが違う",
+    "intent": {
+      "given": "R2 Gi0/0/1 に隣接が無い",
+      "target": "R3 Gi0/0/0",
+      "expected": "Hello/Dead かエリアか認証の違い",
+      "purpose": "R2 と比べる"
+    },
+    "action": "show",
+    "device": "R3",
+    "commands": [
+      "show ip ospf neighbor",
+      "show ip ospf interface",
+      "show logging"
+    ],
+    "rejected": null,
+    "generation": 1,
+    "t": 38.1
+  },
+  {
+    "phase": "isolate",
+    "thought": "",
+    "hypothesis": "R3 Gi0/0/0 に ip ospf hello-interval 5 が入っている",
+    "intent": {
+      "given": "R3 Gi0/0/0 は Hello 5/Dead 20、R2 は 10/40",
+      "target": "R3 の設定",
+      "expected": "ip ospf hello-interval 5",
+      "purpose": "直す行を特定"
+    },
+    "action": "show",
+    "device": "R3",
+    "commands": [
+      "show running-config | section interface GigabitEthernet0/0/0"
+    ],
+    "rejected": null,
+    "generation": 1,
+    "t": 44.1
+  },
+  {
+    "phase": "fix",
+    "thought": "",
+    "hypothesis": "Hello 間隔の食い違い",
+    "intent": {
+      "given": "R3 Gi0/0/0 だけ hello-interval 5",
+      "target": "R3 Gi0/0/0",
+      "expected": "Hello 10/Dead 40 に戻り R2 と隣接",
+      "purpose": "既定値に戻す"
+    },
+    "action": "config",
+    "device": "R3",
+    "commands": [
+      "interface GigabitEthernet0/0/0",
+      "no ip ospf hello-interval",
+      "exit"
+    ],
+    "rejected": null,
+    "generation": 1,
+    "t": 52.0
+  },
+  {
+    "phase": "verify",
+    "thought": "",
+    "hypothesis": "",
+    "intent": {
+      "given": "R3 の Hello を既定に戻した",
+      "target": "R1",
+      "expected": "O 10.3.3.0/24 と ping 成功",
+      "purpose": "直ったか確認"
+    },
+    "action": "show",
+    "device": "R1",
+    "commands": [
+      "show ip route ospf",
+      "ping 10.3.3.1"
+    ],
+    "rejected": null,
+    "generation": 1,
+    "t": 67.5
+  },
+  {
+    "phase": "verify",
+    "action": "done",
+    "device": "",
+    "commands": [],
+    "generation": 1
+  }
+]

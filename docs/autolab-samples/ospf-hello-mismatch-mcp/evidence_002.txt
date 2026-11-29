@@ -1,0 +1,28 @@
+# evidence 002  scenario=ospf-hello-mismatch  step=2  generation=1  phase=isolate  action=show
+# Intent Given    : R1-R2 は Full、10.23.0.0/30 は見える
+# Intent Target   : R2 Gi0/0/1
+# Intent Expected : R3(3.3.3.3)が居ない
+# Intent Purpose  : どちら側の区間かを絞る
+# Thought         : 
+# Hypothesis      : R2-R3 間の隣接が張れていない
+
+R2# show ip ospf neighbor
+Neighbor ID     Pri   State           Dead Time   Address         Interface
+1.1.1.1         1     Full/BDR        00:00:37    10.12.0.1       GigabitEthernet0/0/0
+
+R2# show ip ospf interface GigabitEthernet0/0/1
+GigabitEthernet0/0/0 is up, line protocol is up
+  Internet Address 10.12.0.2/30, Area 0.0.0.0
+  Process ID 1, Router ID 2.2.2.2, Network Type BROADCAST, Cost: 1
+  Transmit Delay is 1 sec, State DR, Priority 1
+  Designated Router (ID) 2.2.2.2, Interface address 10.12.0.2
+  Timer intervals configured, Hello 10, Dead 40, Retransmit 5
+  Neighbor Count is 1, Adjacent neighbor count is 1
+GigabitEthernet0/0/1 is up, line protocol is up
+  Internet Address 10.23.0.1/30, Area 0.0.0.0
+  Process ID 1, Router ID 2.2.2.2, Network Type BROADCAST, Cost: 1
+  Transmit Delay is 1 sec, State DR, Priority 1
+  Designated Router (ID) 2.2.2.2, Interface address 10.23.0.1
+  Timer intervals configured, Hello 10, Dead 40, Retransmit 5
+  Neighbor Count is 1, Adjacent neighbor count is 1
+

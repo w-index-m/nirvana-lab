@@ -4267,36 +4267,90 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
             state._ospf_networks = []
         if net_str not in state._ospf_networks:
             state._ospf_networks.append(net_str)
+        # network 文ごとのエリア(同じ範囲を別エリアで打ち直したら置き換える。実機は
+        # "% OSPF: ... is already configured" だが、ここでは打ち直しを優先する)
+        if not isinstance(getattr(state, '_ospf_net_areas', None), dict):
+            state._ospf_net_areas = {}
+        state._ospf_net_areas[net_str] = area
         # 即座にOSPFエンジンを起動・更新
         await ospf_engine.start(device_id, hostname,
                                  getattr(state, '_ospf_process', 1),
                                  state._ospf_networks,
                                  state._ospf_area)
+        ospf_engine.set_network_areas(device_id, state._ospf_net_areas)
         ospf_engine.ensure_auto_router_id(
             device_id, _pick_ospf_default_router_id(state, device_id))
         from engine.real_ospf_agent import ensure_ospf_agent
         ensure_ospf_agent(device_id, device_sessions, ospf_engine)
+        # 隣接が既にあれば、増えた stub を LSA で流し直す(以前は新しい隣接の時しか流れず、
+        # 後から network を足しても対向に経路が出なかった)
+        await ospf_engine.drop_peers_not_in_ospf(device_id)
         return
-        net_ip = ospf_net.group(1)
-        wildcard = ospf_net.group(2)
-        area = ospf_net.group(3)
-        # ワイルドカード→プレフィックス変換
-        prefix = _wildcard_to_prefix(wildcard)
-        net = f'{net_ip}/{prefix}'
-        if not hasattr(state, '_ospf_networks'):
-            state._ospf_networks = []
-        if net not in state._ospf_networks:
-            state._ospf_networks.append(net)
-        # マルチエリア対応：area_networksに登録
-        ospf_engine.add_network(device_id, net, area)
-        await ospf_engine.start(device_id, hostname,
-                                 getattr(state, '_ospf_process', 1),
-                                 state._ospf_networks, area)
-        ospf_engine.ensure_auto_router_id(
-            device_id, _pick_ospf_default_router_id(state, device_id))
-        from engine.real_ospf_agent import ensure_ospf_agent
-        ensure_ospf_agent(device_id, device_sessions, ospf_engine)
+    # "no network 10.0.0.0 0.0.0.255 area 0"(以前は無視され、エリア違いを直しても戻らなかった)
+    no_ospf_net = re.match(r'^no\s+network\s+([\d.]+)\s+([\d.]+)\s+area\s+(\S+)', c)
+    if no_ospf_net and getattr(state, '_routing_mode', '') == 'ospf':
+        import struct
+        from engine.protocols import _normalize_area as _norm_area
+        wc_int = struct.unpack('!I', bytes(int(x) for x in no_ospf_net.group(2).split('.')))[0]
+        net_str = _network_address(no_ospf_net.group(1), bin((~wc_int) & 0xffffffff).count('1'))
+        areas = getattr(state, '_ospf_net_areas', None)
+        if not isinstance(areas, dict):
+            areas = state._ospf_net_areas = {n_: getattr(state, '_ospf_area', '0')
+                                             for n_ in getattr(state, '_ospf_networks', [])}
+        if net_str not in areas or _norm_area(areas[net_str]) != _norm_area(no_ospf_net.group(3)):
+            return '% OSPF: Network not found'
+        areas.pop(net_str, None)
+        state._ospf_networks = [n_ for n_ in getattr(state, '_ospf_networks', []) if n_ != net_str]
+        ospf_engine.set_network_areas(device_id, areas)
+        await ospf_engine.drop_peers_not_in_ospf(device_id)
         return
+    # config-if: ip ospf hello-interval / dead-interval / authentication / message-digest-key
+    _oif = (getattr(state, 'current_if', '') or '') if state.mode.startswith('config-if') else ''
+    if _oif and state.device_type in ('cisco', 'catalyst', 'wlc', 'nexus', 'arista'):
+        _info = state.interfaces.setdefault(_oif, {}) if isinstance(state.interfaces, dict) else {}
+        m_t = re.match(r'^(no\s+)?ip\s+ospf\s+(hello|dead)-interval(?:\s+(\d+))?$', c)
+        if m_t:
+            val = 0 if m_t.group(1) else int(m_t.group(3) or 0)
+            if not m_t.group(1) and not m_t.group(3):
+                return '% Incomplete command.'
+            if m_t.group(2) == 'hello':
+                ospf_engine.set_if_hello(device_id, _oif, hello=val)
+            else:
+                ospf_engine.set_if_hello(device_id, _oif, dead=val)
+            key = f'ospf_{m_t.group(2)}'
+            if val:
+                _info[key] = val
+            else:
+                _info.pop(key, None)
+            return
+        m_a = re.match(r'^(no\s+)?ip\s+ospf\s+authentication(?:\s+(message-digest|null))?$', c)
+        if m_a:
+            mode = '' if (m_a.group(1) or m_a.group(2) == 'null') else ('md5' if m_a.group(2) else 'plain')
+            ospf_engine.set_if_auth(device_id, _oif, mode=mode)
+            if m_a.group(1):
+                _info.pop('ospf_auth', None)
+            else:
+                _info['ospf_auth'] = m_a.group(2) or 'plain'
+            return
+        m_k = re.match(r'^(no\s+)?ip\s+ospf\s+message-digest-key\s+(\d+)(?:\s+md5\s+(?:\d\s+)?(\S+))?$', orig, re.I)
+        if m_k:
+            if m_k.group(1):
+                ospf_engine.set_if_auth(device_id, _oif, key='')
+                _info.pop('ospf_md5_key', None)
+            elif m_k.group(3):
+                ospf_engine.set_if_auth(device_id, _oif, key=m_k.group(3))
+                _info['ospf_md5_key'] = (int(m_k.group(2)), m_k.group(3))
+            else:
+                return '% Incomplete command.'
+            return
+        m_p = re.match(r'^(no\s+)?ip\s+ospf\s+authentication-key(?:\s+(?:\d\s+)?(\S+))?$', orig, re.I)
+        if m_p:
+            ospf_engine.set_if_auth(device_id, _oif, key='' if m_p.group(1) else (m_p.group(2) or ''))
+            if m_p.group(1):
+                _info.pop('ospf_auth_key', None)
+            else:
+                _info['ospf_auth_key'] = m_p.group(2) or ''
+            return
     # "ip ospf priority <n>" / "ospf priority <n>" — DR選出優先度
     ospf_pri = re.match(r'^(?:ip\s+)?ospf\s+priority\s+(\d+)', c)
     if ospf_pri:
@@ -4345,6 +4399,13 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
             ospf_engine.add_passive_interface(device_id, 'all')
         else:
             ospf_engine.add_passive_interface(device_id, iface)
+        # passive にした IF の先の隣接はすぐ落ちる(Hello を出さない・受けない)
+        _on = ospf_engine.nodes.get(device_id) or {}
+        _gone = {p for p in list(_on.get('neighbors', {})) if ospf_engine.passive_toward(device_id, p)}
+        if _gone:
+            await ospf_engine.interface_down(device_id, _gone)
+            for _p in _gone:
+                await ospf_engine.interface_down(_p, {device_id})
         return
     # "no passive-interface <iface>"
     no_passive = re.match(r'^no\s+passive-interface\s+(\S+)', c)
@@ -5680,8 +5741,9 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
             return rip_engine.format_show_rip_protocol(device_id)
 
     # OSPF
-    if re.match(r'^show\s+ip\s+ospf\s+interface', c):
-        return ospf_engine.format_show_ospf_interface(device_id)
+    _m_oi = re.match(r'^show\s+ip\s+ospf\s+interface(?:\s+(brief)|\s+(\S+))?\s*$', c)
+    if _m_oi:
+        return ospf_engine.format_show_ospf_interface(device_id, _m_oi.group(2) or '')
     if re.match(r'^show\s+ip\s+ospf\s+neighbor', c):
         if state.device_type == 'sir':
             return _format_ospf_neighbor_sir(device_id)
@@ -6638,6 +6700,16 @@ def _build_running_config(device_id: str, state) -> str:
                     lines.append(f' bandwidth {iinfo["bandwidth"]}')
                 if iinfo.get('ospf_cost') is not None:
                     lines.append(f' ip ospf cost {iinfo["ospf_cost"]}')
+                if iinfo.get('ospf_hello'):
+                    lines.append(f' ip ospf hello-interval {iinfo["ospf_hello"]}')
+                if iinfo.get('ospf_dead'):
+                    lines.append(f' ip ospf dead-interval {iinfo["ospf_dead"]}')
+                if iinfo.get('ospf_auth'):
+                    lines.append(' ip ospf authentication' + (' message-digest' if iinfo['ospf_auth'] == 'message-digest' else ''))
+                if iinfo.get('ospf_auth_key'):
+                    lines.append(f' ip ospf authentication-key {iinfo["ospf_auth_key"]}')
+                if iinfo.get('ospf_md5_key'):
+                    lines.append(f' ip ospf message-digest-key {iinfo["ospf_md5_key"][0]} md5 {iinfo["ospf_md5_key"][1]}')
                 from engine.nac import switch_running_config_interface
                 lines.extend(switch_running_config_interface(state, ifname))
                 # PPPoEサーバ: Virtual-Template配下の設定
@@ -6723,6 +6795,14 @@ def _build_running_config(device_id: str, state) -> str:
         if on and on.get('enabled'):
             lines.append('!')
             lines.append(f'router ospf {on["process_id"]}')
+            if on.get('router_id_manual'):
+                lines.append(f' router-id {on["router_id"]}')
+            _pas = ospf_engine.passive_ifaces.get(device_id, set())
+            if 'all' in _pas:
+                lines.append(' passive-interface default')
+            for _pi in sorted(_pas - {'all'}):
+                _pname = next((k for k in state.interfaces if k.lower() == _pi), _pi)
+                lines.append(f' passive-interface {_pname}')
             for net in on['networks']:
                 # ワイルドカードは実際のプレフィックス長から復元する。
                 # 常に 0.0.0.255 を出していたため、"network <lo> 0.0.0.0"

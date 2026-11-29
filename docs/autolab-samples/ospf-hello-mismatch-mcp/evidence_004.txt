@@ -1,0 +1,14 @@
+# evidence 004  scenario=ospf-hello-mismatch  step=4  generation=1  phase=isolate  action=show
+# Intent Given    : R3 Gi0/0/0 は Hello 5/Dead 20、R2 は 10/40
+# Intent Target   : R3 の設定
+# Intent Expected : ip ospf hello-interval 5
+# Intent Purpose  : 直す行を特定
+# Thought         : 
+# Hypothesis      : R3 Gi0/0/0 に ip ospf hello-interval 5 が入っている
+
+R3# show running-config | section interface GigabitEthernet0/0/0
+interface GigabitEthernet0/0/0
+ ip address 10.23.0.2 255.255.255.252
+ ip ospf hello-interval 5
+ no shutdown
+

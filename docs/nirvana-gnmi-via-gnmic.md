@@ -185,6 +185,42 @@ SYSLOG 経路・AI ログ解析がそのまま使える。RFC 3164 / 5424 の見
 (util-linux の `logger` の RFC 3164 / 5424)と Cisco 形式の行で、`/api/traffic/logs` の取得元 `syslog`、syslog 観点「異常」、
 リンクの SYSLOG 経路 `down` を確かめた。スイッチ側は `logging host <PC の IP>`(`catalyst-3650.example.txt` の 4)。
 
+版 15: **モード・鍵とトークン・稼働状況・自動起動を、この画面だけで**。
+
+![設定画面 版 15](images/nirvana-setup-gui-v15.png)
+
+- **モード**: 「ネイティブ(8091)/ Zabbix アドオン(8093)/ 両方を並べる」を選んで「開始」。ネイティブは今まで通り
+  gnmic・Prometheus を動かし、Zabbix を外した設定(`nirvana-native.yaml`)で 8091 を起動する。Zabbix アドオンは装置に
+  gNMI でつながないのでパスワードは要らず、WSL の Zabbix(docker)を起こして Zabbix だけを読む 8093 を起動する
+  (ZABBIX_TOKEN が無ければ、その旨を出して止める)。選んだモードは `last.json` に覚える。
+- **前回の設定で起動**: 前回「開始」した設定・モードのまま、パスワードを入れずに全部を起動する(WSL の Zabbix・
+  `gnmi-quickstart.sh restart` で gnmic・Prometheus 等・ニルヴァーナ)。PC の再起動の後はこれだけでよい。
+- **稼働状況**: Zabbix・gnmic・Prometheus・snmp_exporter・Loki・Grafana・ニルヴァーナ(ネイティブ / Zabbix アドオン)の
+  動作中・停止を一覧にし、項目ごとに「起動 / 停止 / 再起動 / ログ」。gnmic・Prometheus 等はまとめて動く(gnmic の行で全部)。
+  ログは Zabbix が `docker compose logs`、道具は `~/nirvana-gnmi/*.log`、ニルヴァーナは `~/.nirvana-gnmi/nirvana*.log` の末尾。
+- **WSL の行(Windows)**: 一覧の先頭に WSL そのもの(既定のディストリ名と WSL の版、動作中 / 停止)を出す。状態は
+  `wsl -l -v`(UTF-16 の出力を読む)で見るので、見るだけでは WSL を起こさない。「起動」は `wsl -e true`、「停止」は
+  `wsl --shutdown`(中の Zabbix・gnmic・Prometheus も止まるので確認を出す。ニルヴァーナは Windows 側なので動いたまま)、
+  「ログ」は `wsl -l -v` と `wsl --status`。WSL が止まっていても、設定画面やバッチが WSL のコマンドを呼べば自動で起きる。
+
+  ![稼働状況の一覧(WSL の行)](images/nirvana-setup-gui-v15-wsl-row.png)
+
+- **鍵・トークン**: ZABBIX_TOKEN・ZABBIX_URL・NIRVANA_SNMP_COMMUNITY・ANTHROPIC_API_KEY・GROQ_API_KEY・NIRVANA_AI_PROVIDER・
+  CLOUDFLARE_API_TOKEN を入れて保存すると `nirvana.env` に書く(他の行・コメントは残す)。画面には「設定済み / 未設定」しか
+  返さない。空の欄は変えない、「消す」で行を消す。メモ帳で `nirvana.env` を直接書かなくてよい。
+- **自動起動(Windows)**: 「Windows にサインインしたら…」を入れると、スタートアップに `nirvana-autostart.cmd` を置き、
+  サインイン時に窓を出さず(`pythonw`)設定画面を裏で起動して「前回の設定で起動」を行う。デスクトップに「ニルヴァーナ設定」
+  (http://localhost:8092/)のショートカットも置く。管理者権限は要らない(スタートアップのフォルダに置くだけ)。
+  設定画面が裏で動いているときに `start-nirvana-gnmi.bat` を開くと、二重には起動せず画面を開くだけにする。
+- **WSL を起こしたら docker も起動**: `/etc/wsl.conf` の `[boot]` に `command = service docker start` を足す(WSL の root で
+  書くのでパスワード不要。すでにあれば何もしない、別の command があれば書き換えずに知らせる)。Zabbix の docker の起動でも、
+  docker が止まっていれば WSL の root で `service docker start` を試す(以前の `sudo -n` はパスワードで止まっていた)。
+
+この作業環境(Linux)で、設定画面からトークンの保存 → 「前回の設定で起動」(両方)→ 8091 が `mode: native`、8093 が
+`mode: zabbix` で起動、稼働状況の「停止」「起動」「ログ」まで Playwright と API で確かめた。Windows のスタートアップと
+WSL の root での書き込みはこの環境では動かせないため、テスト(`tests/test_nirvana_setup_gui_v15.py`、wsl.conf の書き換えは
+一時ファイルで 4 通り)で確かめ、実機の Windows での確認は次の機会に行う。
+
 版 14: **装置から値が来なくてもニルヴァーナを起動する**。以前は gnmic に値が届かない(装置が止まっている・IP や
 パスワードの違い)と「うまくいきませんでした」で止まり、ニルヴァーナも起動しなかった。`gnmi-quickstart.sh up` は
 道具が起動できて値だけ来ないときを exit 3 で返し、設定画面は注意の行を出してニルヴァーナを起動する(装置が動き出せば

@@ -55,6 +55,14 @@ function txt(slide, text, opt) {
   slide.addText(text, Object.assign({ isTextBox: true, margin: 0, color: C.background2, fontSize: 14, valign: 'top' }, opt));
 }
 
+// 縦の矢印(up=true なら上向き)と、右下・右上へ伸びる矢印
+const vArrow = (x, y1, y2, up, col, dash, name) => s.addShape(SH.LINE, {
+  x, y: y1, w: 0.001, h: y2 - y1,
+  line: { color: col, width: 1.75, dashType: dash ? 'dash' : 'solid', beginArrowType: up ? 'triangle' : undefined, endArrowType: up ? undefined : 'triangle' }, objectName: name });
+const dArrow = (x1, y1, x2, y2, col, name) => s.addShape(SH.LINE, {
+  x: x1, y: Math.min(y1, y2), w: x2 - x1, h: Math.max(Math.abs(y2 - y1), 0.001), flipV: y2 < y1,
+  line: { color: col, width: 1.75, endArrowType: 'triangle' }, objectName: name });
+
 // 1. タイトル
 pres.addSection({ title: 'はじめに' });
 let s = pres.addSlide({ masterName: 'TITLE_DARK', sectionTitle: 'はじめに' });
@@ -86,6 +94,113 @@ txt(s, '「バイブコーディング」との違い', { x: 5.25, y: 3.82, w: 4
 txt(s, 'バイブコーディングは、出てきたコードを細かく見ずに任せる作り方。AI ドリブンは、人の確認と承認を工程に組み込む', { x: 5.25, y: 4.12, w: 4.1, h: 0.75, fontSize: 9.5 });
 txt(s, 'この資料の AI ドリブン: 依頼は一言、Claude が調査から main への取り込みまで進め、確かめはテストと本物のツールで', { x: 0.5, y: 4.97, w: 9, h: 0.28, fontSize: 10, italic: true, color: C.accent2 });
 s.addNotes('AI ドリブン開発には、決まった 1 つの定義はありません。一般には、AI が開発の工程をまたいで計画やコード、テストを作って進め、人は目的を決め、AI の成果を確かめて承認する開発のやり方を指します。よく比べられるのが AI 支援、AI-assisted の開発で、こちらは補完やチャットで人の作業を部分的に手伝う形です。書くのは人で、AI の提案を選びます。言葉の出どころの例として、AWS は 2025 年に AI-Driven Development Lifecycle、AI-DLC という方法論を発表しました。AI が計画を出し、人が確かめて承認しながら工程を進める考え方です。似た言葉のバイブコーディングは、出てきたコードを細かく見ずに任せる作り方で、人の確認と承認を工程に組み込む AI ドリブンとは違います。この資料でいう AI ドリブンは、依頼は一言、Claude が調査から main への取り込みまで進め、確かめはテストと本物のツールで行う、というやり方です。出典: AWS DevOps Blog「AI-Driven Development Life Cycle」、IBM「The AI-DLC」。');
+
+// 1b. チャット型の AI
+s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'はじめに' });
+s.addText('チャット型の AI: 考えるのは AI、手を動かすのは人', { placeholder: 'title' });
+s.addShape(SH.ROUNDED_RECTANGLE, { x: 0.6, y: 1.05, w: 2.3, h: 0.5, rectRadius: 0.08, fill: { color: C.accent6 }, line: { color: C.accent6, width: 0 }, objectName: 'chat model box' });
+txt(s, 'AI モデル(LLM)', { x: 0.6, y: 1.05, w: 2.3, h: 0.5, fontSize: 13, bold: true, color: C.text1, align: 'center', valign: 'middle' });
+vArrow(1.55, 1.6, 2.2, true, C.accent6, false, 'chat to model');
+vArrow(1.95, 1.6, 2.2, false, C.accent6, false, 'model to chat');
+txt(s, '答え(コードの案)', { x: 2.1, y: 1.7, w: 1.6, h: 0.35, fontSize: 9.5, color: C.accent6 });
+s.addShape(SH.ROUNDED_RECTANGLE, { x: 0.6, y: 2.25, w: 2.3, h: 0.62, rectRadius: 0.08, fill: { color: C.text2 }, line: { color: C.accent6, width: 1.25 }, objectName: 'browser box' });
+txt(s, [{ text: 'チャット画面', options: { bold: true, fontSize: 14, breakLine: true } }, { text: 'ブラウザ', options: { fontSize: 9.5 } }],
+    { x: 0.6, y: 2.25, w: 2.3, h: 0.62, color: C.background1, align: 'center', valign: 'middle' });
+// 人(真ん中)
+hex(s, 3.55, 2.25, 0.7, C.accent2, '人', 'chat human hex');
+s.addShape(SH.LINE, { x: 2.95, y: 2.45, w: 0.55, h: 0.001, line: { color: C.accent2, width: 1.75, beginArrowType: 'triangle' }, objectName: 'ask arrow chat' });
+s.addShape(SH.LINE, { x: 2.95, y: 2.7, w: 0.55, h: 0.001, line: { color: C.accent2, width: 1.75, endArrowType: 'triangle' }, objectName: 'answer arrow chat' });
+txt(s, '質問・エラーを貼る', { x: 2.55, y: 1.95, w: 1.6, h: 0.3, fontSize: 9, color: C.accent2, align: 'center' });
+txt(s, '答えを読む', { x: 2.6, y: 2.8, w: 1.3, h: 0.3, fontSize: 9, color: C.accent2, align: 'center' });
+const chatHands = [['コピペしてファイルに保存', C.accent5], ['自分でコマンドを実行', C.accent2], ['エラーを貼って聞き直す', C.accent3]];
+chatHands.forEach(([t, col], i) => {
+  const y = 1.75 + i * 0.6;
+  dArrow(4.3, 2.6, 4.7, y + 0.21, col, 'chat hand arrow ' + (i + 1));
+  s.addShape(SH.ROUNDED_RECTANGLE, { x: 4.75, y, w: 1.75, h: 0.42, rectRadius: 0.06, fill: { color: C.text2 }, line: { color: col, width: 1.25 }, objectName: 'chat hand box ' + (i + 1) });
+  txt(s, t, { x: 4.77, y, w: 1.71, h: 0.42, fontSize: 9.5, color: C.background1, align: 'center', valign: 'middle' });
+});
+s.addShape(SH.ROUNDED_RECTANGLE, { x: 2.75, y: 3.75, w: 2.4, h: 0.42, rectRadius: 0.06, fill: { color: C.text1 }, line: { color: C.accent3, width: 1.25 }, objectName: 'mediator note' });
+txt(s, '人が仲介しなければいけない', { x: 2.75, y: 3.75, w: 2.4, h: 0.42, fontSize: 11, bold: true, color: C.accent3, align: 'center', valign: 'middle' });
+card(s, 6.8, 1.05, 2.7, 3.35, 'chat point card');
+txt(s, 'ポイント', { x: 7.0, y: 1.12, w: 2.3, h: 0.32, fontSize: 13, bold: true, color: C.background1 });
+txt(s, [
+  { text: 'AI は答え(頭脳)をくれるが、作業そのものはしない', options: { bullet: true, breakLine: true } },
+  { text: '保存・実行・エラーの貼り直しは人の仕事', options: { bullet: true, breakLine: true } },
+  { text: '往復のたびに人の手が止まる', options: { bullet: true } },
+], { x: 7.0, y: 1.5, w: 2.35, h: 2.8, fontSize: 10.5, paraSpaceAfter: 8 });
+txt(s, '次のページ: エージェント型は、この「人の仲介」を AI が自分でやる', { x: 0.5, y: 4.62, w: 9, h: 0.3, fontSize: 11, italic: true, color: C.accent1 });
+s.addNotes('まずチャット型の AI です。ブラウザで会話しながらコードを作ってもらいますが、作られたコードを自分のファイルにコピペして保存し、自分でコマンドを実行し、動かなければエラーメッセージを貼り付けてまた聞き直す。こうした作業をするのは人です。AI は答え、つまり頭脳をくれますが、作業そのものはしてくれません。人が仲介しなければいけないので、往復のたびに人の手が止まります。次のページのエージェント型は、この仲介を AI が自分でやります。');
+
+// 1c. AI エージェントの役割
+s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'はじめに' });
+s.addText('AI エージェントの役割: 自分で手を動かす', { placeholder: 'title' });
+// AI モデル
+s.addShape(SH.ROUNDED_RECTANGLE, { x: 1.2, y: 1.05, w: 2.3, h: 0.5, rectRadius: 0.08, fill: { color: C.accent6 }, line: { color: C.accent6, width: 0 }, objectName: 'model box' });
+txt(s, 'AI モデル(LLM)', { x: 1.2, y: 1.05, w: 2.3, h: 0.5, fontSize: 13, bold: true, color: C.text1, align: 'center', valign: 'middle' });
+vArrow(2.15, 1.6, 2.2, true, C.accent6, false, 'agent to model');
+vArrow(2.55, 1.6, 2.2, false, C.accent6, false, 'model to agent');
+txt(s, '次の一手・コード', { x: 2.7, y: 1.7, w: 1.6, h: 0.35, fontSize: 9.5, color: C.accent6 });
+// エージェント
+s.addShape(SH.ROUNDED_RECTANGLE, { x: 1.0, y: 2.25, w: 2.7, h: 0.62, rectRadius: 0.08, fill: { color: C.accent1 }, line: { color: C.accent1, width: 0 }, objectName: 'agent box' });
+txt(s, [{ text: 'AI エージェント', options: { bold: true, fontSize: 14, breakLine: true } }, { text: 'Claude Code・Kiro など', options: { fontSize: 9.5 } }],
+    { x: 1.0, y: 2.25, w: 2.7, h: 0.62, color: C.text1, align: 'center', valign: 'middle' });
+// 手を動かす先
+const hands = [['ファイルを読み書き', C.accent5], ['コマンド・テストを実行', C.accent2], ['結果を見て直す', C.accent3]];
+hands.forEach(([t, col], i) => {
+  const y = 1.75 + i * 0.6;
+  dArrow(3.75, 2.56, 4.15, y + 0.21, col, 'hand arrow ' + (i + 1));
+  s.addShape(SH.ROUNDED_RECTANGLE, { x: 4.2, y, w: 1.7, h: 0.42, rectRadius: 0.06, fill: { color: C.text2 }, line: { color: col, width: 1.25 }, objectName: 'hand box ' + (i + 1) });
+  txt(s, t, { x: 4.22, y, w: 1.66, h: 0.42, fontSize: 10, color: C.background1, align: 'center', valign: 'middle' });
+});
+// 人
+vArrow(1.75, 2.92, 3.85, true, C.accent2, false, 'request arrow');
+vArrow(2.95, 2.92, 3.85, false, C.accent2, true, 'ask arrow');
+txt(s, '依頼', { x: 0.75, y: 3.45, w: 0.95, h: 0.3, fontSize: 10.5, bold: true, color: C.accent2, align: 'right' });
+txt(s, 'ときどき確認・許可', { x: 3.08, y: 3.45, w: 1.6, h: 0.3, fontSize: 10.5, bold: true, color: C.accent2 });
+hex(s, 2.05, 3.9, 0.62, C.accent2, '人', 'human hex');
+txt(s, '指示を出せば、ある程度は自分で進める', { x: 0.5, y: 4.62, w: 5.4, h: 0.3, fontSize: 11, italic: true, color: C.accent1 });
+// 右: チャット型との違い
+card(s, 6.1, 1.05, 3.4, 2.15, 'chat vs agent card');
+txt(s, 'チャット型との違い', { x: 6.3, y: 1.12, w: 3.0, h: 0.32, fontSize: 13, bold: true, color: C.background1 });
+txt(s, [
+  { text: 'チャット型: ', options: { bold: true, color: C.accent6 } }, { text: '人が仲介する(前のページ)', options: { breakLine: true } },
+  { text: 'エージェント型: ', options: { bold: true, color: C.accent1 } }, { text: '自分でファイルに書き、実行し、エラーが出たら直して再実行する', options: {} },
+], { x: 6.3, y: 1.5, w: 3.05, h: 1.65, fontSize: 10.5, paraSpaceAfter: 8 });
+card(s, 6.1, 3.35, 3.4, 1.55, 'roles card');
+txt(s, 'この開発での分担', { x: 6.3, y: 3.42, w: 3.0, h: 0.3, fontSize: 13, bold: true, color: C.accent2 });
+txt(s, [
+  { text: 'エージェント: 調査・実装・テスト・本物のツールでの確認・記録', options: { bullet: true, breakLine: true } },
+  { text: '人: 何を作るか、main への取り込み、鍵の扱い', options: { bullet: true } },
+], { x: 6.3, y: 3.76, w: 3.05, h: 1.1, fontSize: 10, paraSpaceAfter: 4 });
+txt(s, 'ファイル操作やコマンドは環境を壊すおそれもあるので、危ない操作の前には人に尋ねるのが既定', { x: 0.5, y: 4.95, w: 9, h: 0.28, fontSize: 10, color: C.accent3 });
+s.addNotes('AI エージェントの役割を整理します。チャット型の AI は答えを返すだけなので、人がそれをファイルに保存し、実行し、エラーが出たら貼り直して聞き直す、という仲介役をしていました。エージェント型は、自分でファイルを読み書きし、コマンドを実行し、結果を見て直してまた実行する、という一連の流れを自分で回します。考える部分は AI モデルが担い、エージェントはその提案を実際の操作に変える役です。人は依頼を出し、ときどき確認や許可を求められます。ファイル操作やコマンドは環境を壊すおそれもあるので、危ない操作の前に人に尋ねるのが既定の動きです。この開発では、エージェントが調査・実装・テスト・本物のツールでの確認・記録を担い、人は何を作るか、main への取り込み、鍵の扱いを持っています。');
+
+// 1d. AI エージェントのメリット
+s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'はじめに' });
+s.addText('AI エージェントのメリット', { placeholder: 'title' });
+const merits = [
+  ['人の仲介が消える', '書く・動かす・エラーを見て直すを自分で回す。人は「何をしたいか」を言うだけ', C.accent1],
+  ['確かめるまでやる', 'テストを書いて実行し、本物のツールで確認。例: 課題作りでエミュレータの穴を 5 件発見', C.accent5],
+  ['広い範囲を一度に', 'コード・テスト・説明書・資料・PR まで一続きで進める', C.accent2],
+  ['疲れずに繰り返す', '「直す → 全体テスト 20 分 → 原因を探す」を何度でも回す', C.accent4],
+  ['記録が残る', 'コミット・テスト・証跡に、何をなぜ変えたかが残る', C.accent6],
+];
+merits.forEach(([h, b, col], i) => {
+  const y = 1.05 + i * 0.66;
+  hex(s, 0.5, y + 0.03, 0.46, col, String(i + 1), 'merit hex ' + (i + 1));
+  txt(s, h, { x: 1.1, y, w: 2.0, h: 0.52, fontSize: 13, bold: true, color: C.background1, valign: 'middle' });
+  txt(s, b, { x: 3.1, y, w: 3.4, h: 0.52, fontSize: 10, valign: 'middle' });
+});
+card(s, 6.75, 1.05, 2.75, 3.25, 'merit caution card');
+txt(s, '裏返しで気をつけること', { x: 6.95, y: 1.12, w: 2.4, h: 0.32, fontSize: 12.5, bold: true, color: C.accent3 });
+txt(s, [
+  { text: '権限が強い: 危ない操作は人の承認に', options: { bullet: true, breakLine: true } },
+  { text: '「直った」と言いがち: テストや本物のツールなど、AI 以外の判定を用意する', options: { bullet: true, breakLine: true } },
+  { text: '届かない先は確かめられない: 未確認は未確認と書く', options: { bullet: true } },
+], { x: 6.95, y: 1.5, w: 2.4, h: 2.75, fontSize: 10, paraSpaceAfter: 8 });
+txt(s, '一言で: 「考える」だけでなく「手を動かして確かめる」まで任せられる。人の役目は、どこまで任せ、どこを握るかを決めること',
+    { x: 0.5, y: 4.45, w: 9, h: 0.55, fontSize: 11.5, italic: true, color: C.accent2 });
+s.addNotes('AI エージェントのメリットは五つです。一つ目は人の仲介が消えること。書く・動かす・エラーを見て直すを自分で回すので、人は何をしたいかを言うだけです。二つ目は確かめるまでやること。テストを書いて実行し、本物のツールで確認します。この開発では、自律型ラボの課題を作るときに障害が本当に入るかを確かめ、エミュレータの OSPF の穴を 5 件見つけました。三つ目は広い範囲を一度に扱えること。コードからテスト、説明書、資料、PR まで一続きです。四つ目は疲れずに繰り返せること。20 分かかる全体テストを何度でも回し、落ちたら原因を探します。五つ目は記録が残ることです。裏返しで気をつけることもあります。権限が強いので危ない操作は人の承認にする、エージェントは直ったと言いがちなのでテストや本物のツールなど AI 以外の判定を用意する、サンドボックスから届かない先は確かめられないので未確認は未確認と書く、の三つです。一言でいえば、考えるだけでなく手を動かして確かめるまで任せられるのがメリットで、人の役目はどこまで任せ、どこを握るかを決めることです。');
 
 // 2. 要旨
 s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'はじめに' });
@@ -339,6 +454,72 @@ txt(s, [{ text: '水色', options: { color: C.accent1, bold: true } }, { text: '
         { text: '橙', options: { color: C.accent2, bold: true } }, { text: ' = 外から本物で叩く。片方で漏れたバグをもう片方が拾う' }],
     { x: 0.5, y: 4.82, w: 9, h: 0.3, fontSize: 11 });
 s.addNotes('試験は大きく 8 種類あります。上の 4 つは作り物の中で確かめる試験、下の 4 つは外から本物で叩く試験です。STP の実バグ 2 件も、単体試験は通っていて、本物のツールで数値を見て初めて見つかりました。両方あることで漏れが減ります。');
+
+// 6c. 自律型ラボ検証
+s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'テストと CI/CD' });
+s.addText('AI に障害を直させ、決まった手順で判定する', { placeholder: 'title' });
+const auto = [
+  ['課題', '壊したラボと正解', C.accent2],
+  ['観察', '症状を見る', C.accent1],
+  ['絞り込み', '原因を 1 つに', C.accent1],
+  ['修正', '最小限の設定', C.accent1],
+  ['確認', '決まった手順で', C.accent5],
+];
+auto.forEach(([h, b, col], i) => {
+  const x = 0.55 + i * 1.86;
+  hex(s, x + 0.35, 1.1, 0.62, col, String(i + 1), 'autolab hex ' + (i + 1));
+  txt(s, h, { x, y: 1.7, w: 1.32, h: 0.3, fontSize: 13, bold: true, color: C.background1, align: 'center' });
+  txt(s, b, { x, y: 2.0, w: 1.32, h: 0.35, fontSize: 11, align: 'center' });
+  if (i < auto.length - 1) {
+    s.addShape(SH.RIGHT_ARROW, { x: x + 1.38, y: 1.33, w: 0.4, h: 0.22, fill: { color: C.accent6 }, line: { color: C.accent6, width: 0 }, objectName: 'autolab arrow ' + (i + 1) });
+  }
+});
+txt(s, '確認が通らなければ、ラボを壊れた状態に作り直して 2 からやり直す', { x: 0.5, y: 2.42, w: 9, h: 0.3, fontSize: 11, color: C.accent2, align: 'center' });
+card(s, 0.5, 2.85, 4.35, 2.2, 'autolab guard card');
+txt(s, '暴走させない仕組み', { x: 0.75, y: 2.98, w: 3.9, h: 0.32, fontSize: 14, bold: true, color: C.accent3 });
+txt(s, [
+  { text: 'reload・write erase などは実行しない', options: { bullet: true, breakLine: true } },
+  { text: '手数・作り直し・時間に上限', options: { bullet: true, breakLine: true } },
+  { text: '同じコマンドで同じ結果が 3 回なら止める', options: { bullet: true, breakLine: true } },
+  { text: '1 手ごとに「何を確かめたいか」を書かせて証跡に残す', options: { bullet: true } },
+], { x: 0.75, y: 3.35, w: 3.95, h: 1.65, fontSize: 11, paraSpaceAfter: 4 });
+const JH = { bold: true, color: C.text1, fill: { color: C.accent5 }, fontSize: 11 };
+const jr = (a, b, col) => [{ text: a, options: { bold: true, color: col } }, { text: b }];
+s.addTable([
+  [{ text: '判定', options: JH }, { text: '意味', options: JH }],
+  jr('正解どおり', '正解と同じ変更で直った', THEME.colors.accent5),
+  jr('別解', '違う直し方。別の AI が同じ考え方と判定', THEME.colors.accent5),
+  jr('人が確認', '直ったが判定できない。解けた数に入れない', THEME.colors.accent2),
+  jr('未解決', '直っていない・静的経路などの近道', THEME.colors.accent3),
+], { x: 5.15, y: 2.85, w: 4.35, colW: [1.2, 3.15], fontSize: 10.5, color: C.background2, fill: { color: C.text2 },
+     border: { type: 'solid', pt: 1, color: C.text1 }, rowH: 0.42, valign: 'middle', objectName: 'autolab judge table' });
+s.addNotes('AI に障害チケットを渡して、エミュレータ上のラボで原因を調べて直させる仕組みを作りました。直ったかどうかは AI に聞かず、経路表と ping という決まった手順で判定します。確認が通らなければラボを壊れた状態に作り直してやり直させます。reload のような危ないコマンドは実行せず、手数や時間に上限を設け、同じことを繰り返したら止めます。正解と違う直し方は別の AI に判定させ、判定できないときは合格にしません。AI は Ollama などの OpenAI 互換 API でも、Claude Code から MCP 経由でもつなげます。');
+
+// 6d. 課題を作るとエミュレータの穴が見つかる
+s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'テストと CI/CD' });
+s.addText('課題を作るだけで、エミュレータの穴が見つかった', { placeholder: 'title' });
+const AH = { bold: true, color: C.text1, fill: { color: C.accent1 }, fontSize: 11 };
+const ar = (a, b, c) => [{ text: a, options: { bold: true, color: C.background1 } }, { text: b }, { text: c, options: { color: THEME.colors.accent5, bold: true } }];
+s.addTable([
+  [{ text: '課題(OSPF の 3 台)', options: AH }, { text: '作る前のエミュレータ', options: AH }, { text: '結果', options: AH }],
+  ar('エリア違い', '直しても隣接が戻らない', '解ける'),
+  ar('Hello 間隔の違い', 'IF の設定を無視、隣接が張れたまま', '解ける'),
+  ar('passive-interface', 'IF を指定すると効かない', '解ける'),
+  ar('MD5 認証キーの違い', '認証のコマンドが動いていない', '解ける'),
+  ar('network 文の抜け', '後から足しても経路が出ない', '解ける'),
+  ar('サブネット違い・shutdown', '問題なし', '解ける'),
+], { x: 0.5, y: 1.15, w: 5.6, colW: [1.8, 2.9, 0.9], fontSize: 10.5, color: C.background2, fill: { color: C.text2 },
+     border: { type: 'solid', pt: 1, color: C.text1 }, rowH: 0.45, valign: 'middle', objectName: 'autolab fault table' });
+txt(s, '7 課題すべて、正解を入れると「正解どおり」で直る(1 課題 13〜26 秒)', { x: 0.5, y: 4.4, w: 5.6, h: 0.5, fontSize: 11, color: C.accent1 });
+card(s, 6.35, 1.15, 3.15, 3.9, 'autolab mcp card');
+hex(s, 6.6, 1.32, 0.5, C.accent4, '', 'autolab mcp hex');
+txt(s, 'MCP で外の AI から', { x: 7.2, y: 1.36, w: 2.2, h: 0.42, fontSize: 14, bold: true, color: C.background1, valign: 'middle' });
+txt(s, [
+  { text: 'Claude が正解を見ずに Hello 間隔の課題を解いた: 7 手・72 秒で「正解どおり」', options: { bullet: true, breakLine: true } },
+  { text: 'AI に見せる道具は 5 つだけ(チケット・コマンド・ログ・確認・終了)。作り直しや正解は見せない', options: { bullet: true, breakLine: true } },
+  { text: 'Ollama などでの実行は、手元の PC で試す(サンドボックスから届かない)', options: { bullet: true } },
+], { x: 6.6, y: 1.95, w: 2.75, h: 3.0, fontSize: 11, paraSpaceAfter: 6 });
+s.addNotes('課題を作るときは、障害を入れて本当に壊れるか、正解を入れて本当に直るかを先に確かめます。これをやったところ、7 つのうち 5 つの課題で、エミュレータの OSPF 側に穴が見つかりました。エリア違いを直しても隣接が戻らない、インタフェースの Hello 間隔を無視する、passive-interface を IF 指定すると効かない、MD5 認証のコマンドが動いていない、後から足した network 文の経路が出ない、の 5 つです。直したあとは、7 課題すべてが正解で直ることを確かめています。Claude Code が MCP 経由で外の AI として、正解を見ずに Hello 間隔の課題を解き、7 手・72 秒で正解どおりに直しました。Ollama などのローカル AI での実行は、サンドボックスからモデルを取れないので、手元の PC で試します。');
 
 // 9c. 知らないうちに CI/CD
 s = pres.addSlide({ masterName: 'CONTENT_DARK', sectionTitle: 'テストと CI/CD' });

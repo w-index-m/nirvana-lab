@@ -1,0 +1,29 @@
+# evidence 001  scenario=ospf-hello-mismatch  step=1  generation=1  phase=observe  action=show
+# Intent Given    : LAN-C が R1 の経路表に無い
+# Intent Target   : R1
+# Intent Expected : 10.3.3.0/24 が無い・隣接の状態
+# Intent Purpose  : 症状の確認
+# Thought         : 
+# Hypothesis      : 
+
+R1# show ip route
+Codes: L - local, C - connected, S - static, R - RIP, B - BGP,
+       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area,
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2,
+       E1 - OSPF external type 1, E2 - OSPF external type 2,
+       i - IS-IS, * - candidate default, U - per-user static route
+
+Gateway of last resort is not set
+
+C        10.0.0.0/24 is directly connected, GigabitEthernet0/0/1
+L        10.0.0.1/32 is directly connected, GigabitEthernet0/0/1
+C        10.1.1.0/24 is directly connected, GigabitEthernet0/0/2
+L        10.1.1.1/32 is directly connected, GigabitEthernet0/0/2
+C        10.12.0.0/30 is directly connected, GigabitEthernet0/0/0
+L        10.12.0.1/32 is directly connected, GigabitEthernet0/0/0
+O        10.23.0.0/30 [110/2] via 10.12.0.2, GigabitEthernet0/0/0
+
+R1# show ip ospf neighbor
+Neighbor ID     Pri   State           Dead Time   Address         Interface
+2.2.2.2         1     Full/DR         00:00:33    10.12.0.2       GigabitEthernet0/0/0
+
