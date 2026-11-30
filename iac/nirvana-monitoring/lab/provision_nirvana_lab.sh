@@ -56,4 +56,11 @@ cli cr1 "configure terminal" "router bgp 65001" "neighbor 10.240.12.2 remote-as 
   "network 10.240.1.0 mask 255.255.255.0" "end"
 cli cr2 "configure terminal" "router bgp 65002" "neighbor 10.240.12.1 remote-as 65001" \
   "network 10.240.2.0 mask 255.255.255.0" "end"
+# スキャン・総当たりの検知の材料: SSH・ログイン失敗のログ・vty の ACL(許可しない送信元は拒否ログ)
+for r in cr1 cr2; do
+  cli "$r" "configure terminal" "username admin privilege 15 secret admin" "crypto key generate rsa modulus 2048" \
+    "login on-failure log" "login on-success log" \
+    "ip access-list extended VTY-IN" "permit tcp 10.240.0.0 0.0.255.255 any" "permit tcp 127.0.0.0 0.255.255.255 any" \
+    "deny ip any any log" "exit" "line vty 0 4" "access-class VTY-IN in" "transport input ssh" "end"
+done
 echo "[lab] CR1(10.240.12.1) / CR2(10.240.12.2) / NX1(管理 10.240.99.3) を構築しました(BGP CR1⇄CR2、NetFlow → :2055、sFlow → :6343、syslog → :5515、trap → :1162)"

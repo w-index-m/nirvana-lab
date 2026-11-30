@@ -299,7 +299,12 @@ class SshCliServer:
                 pass
             # IOS の login block-for: Quiet Mode 中は新しいログインを受け付けない
             from engine import login_guard as _lg
-            if _lg.is_quiet(self.device_id, self.state) or (addr and _lg.vty_denied(self.device_id, self.state, addr[0])):
+            try:
+                _here = client.getsockname()
+            except OSError:
+                _here = (None, self.port)
+            if _lg.is_quiet(self.device_id, self.state) or (addr and _lg.vty_denied(
+                    self.device_id, self.state, addr[0], addr[1], _here[0], _here[1])):
                 try:
                     client.close()
                 except OSError:

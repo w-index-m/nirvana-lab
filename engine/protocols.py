@@ -7540,6 +7540,7 @@ class AclRule:
     dst: str
     src_port: Optional[str] = None
     dst_port: Optional[str] = None
+    log: bool = False    # 行末の log(一致したら %SEC-6-IPACCESSLOG… を出す)
 
 class IpFilterEngine:
     """
@@ -7559,12 +7560,12 @@ class IpFilterEngine:
 
     def add_rule(self, device_id: str, acl_name: str, action: str,
                  protocol: str = 'ip', src: str = 'any', dst: str = 'any',
-                 src_port: str = None, dst_port: str = None, seq: int = None):
+                 src_port: str = None, dst_port: str = None, seq: int = None, log: bool = False):
         rules = self.acls[device_id][acl_name]
         if seq is None:
             seq = (max([r.seq for r in rules], default=0) + 10)
         rules.append(AclRule(seq=seq, action=action, protocol=protocol,
-                             src=src, dst=dst, src_port=src_port, dst_port=dst_port))
+                             src=src, dst=dst, src_port=src_port, dst_port=dst_port, log=log))
         rules.sort(key=lambda r: r.seq)
 
     def remove_rule(self, device_id: str, acl_name: str, seq: int = None, action: str = None, src: str = None):
@@ -7634,15 +7635,19 @@ class IpFilterEngine:
         ACL名を指定した場合、実機は「一致するものが無い＝全拒否」ではなく
         素通しになるため、ここでもTrueを返す。
         """
+        return self.match_source(device_id, acl_name, src_ip)[0]
+
+    def match_source(self, device_id: str, acl_name: str, src_ip: str):
+        """check_source と同じ判定で、(許可するか, 一致した行 or None)。暗黙の deny は行が None"""
         if not acl_name:
-            return True
+            return True, None
         rules = self.acls.get(device_id, {}).get(acl_name, [])
         if not rules:
-            return True
+            return True, None
         for rule in rules:
             if self._match_addr(rule.src, src_ip):
-                return rule.action == 'permit'
-        return False        # 暗黙deny
+                return rule.action == 'permit', rule
+        return False, None  # 暗黙deny
 
     def check_packet(self, device_id: str, iface: str, direction: str,
                      src_ip: str, dst_ip: str, protocol: str = 'ip',
@@ -7699,7 +7704,7 @@ class IpFilterEngine:
                             src = f'{parts[0]}, wildcard bits {parts[1]}'
                         elif src.startswith('host '):
                             src = src.split()[1]
-                        lines.append(f'    {r.seq} {r.action:<6} {src}')
+                        lines.append(f'    {r.seq} {r.action:<6} {src}' + (' log' if r.log else ''))
                     elif r.protocol == 'ip' and r.dst == 'any' and not r.dst_port:
                         lines.append(f'    {r.seq} {r.action} {r.src}')
                     else:

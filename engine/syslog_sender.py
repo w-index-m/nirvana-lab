@@ -280,6 +280,12 @@ class SyslogDispatcher:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    def emit_sync(self, device_id: str, hostname: str, severity: str, msg: str):
+        """イベントループの外(SSH / Telnet の受付スレッド)から送る。記録は呼び出し側(_cisco_log)がする"""
+        for t in self._targets.get(device_id, []):
+            if self._should_send(t.get('level', 'informational'), severity):
+                send_syslog(t['host'], t.get('port', 514), t.get('facility', 'local7'), severity, hostname, msg)
+
 
 # ══════════════════════════════════════════
 # SNMPDispatcher

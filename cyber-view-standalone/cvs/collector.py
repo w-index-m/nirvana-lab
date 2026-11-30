@@ -685,10 +685,11 @@ class Collector:
                      'summary': f'最大使用率 {pu * 100:.1f}%' + (f" ・ 取得元 {'+'.join(DISPLAY_NAME.get(x, x) for x in snap['sources_used'])}"
                                                             if snap['sources_used'] else ' ・ 取得元なし'),
                      'details': [f"最大使用率 {pu * 100:.1f}% ({peak['host_a']} ⇄ {peak['host_b']})"] if peak else []})
-        sec = [a for a in al if a['source'] in ('IDS', 'FW')]
+        sec = [a for a in al if a['source'] in ('IDS', 'FW', 'DARKNET', 'SENSOR')]
         cats.append({'key': 'security', 'label': 'セキュリティ',
                      'state': 'crit' if any(a['severity'] == 'high' for a in sec) else 'warn' if sec else 'ok',
-                     'summary': f'アラート {len(sec)}件' if sec else 'アラートなし', 'details': []})
+                     'summary': f'アラート {len(sec)}件' if sec else 'アラートなし',
+                     'details': [f"{a['name']}: {a['detail'][:70]}" for a in sec[-4:]]})
         logs = self.analytics.logs_between(now - window, now)
         bad = [x for x in logs if not RECOVERY.search(x['msg'])]
         err = [x for x in bad if x['sev'] <= 3]

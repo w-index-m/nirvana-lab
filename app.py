@@ -3265,7 +3265,8 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
             src = _wildcard_to_cidr(std_acl.group(5), std_acl.group(6))
         else:  # any
             src = 'any'
-        ipfilter_engine.add_rule(device_id, num, action, 'ip', src, 'any')
+        ipfilter_engine.add_rule(device_id, num, action, 'ip', src, 'any',
+                                 log=bool(re.search(r'\s+log(?:-input)?\s*$', orig, re.I)))
         # 標準ACLを経路フィルタ(filter_engine)にもprefix-listとして登録し、
         # distribute-list <ACL番号> in/out で使えるようにする（Cisco実機準拠）。
         # 標準ACLは経路のネットワークアドレスで照合するため le=32 とし、
@@ -3301,7 +3302,7 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
         dst = ext_acl.group(5)
         port = ext_acl.group(6)
         ipfilter_engine.add_rule(device_id, num, action, proto, src, dst,
-                                 dst_port=port)
+                                 dst_port=port, log=bool(re.search(r'\s+log(?:-input)?\s*$', orig, re.I)))
         return
     # Cisco名前付き標準ACL: "ip access-list standard MGMT_ACL" → サブモードへ
     # NETCONF/RESTCONFのサービスレベルACL(送信元アドレスだけで絞る)は
@@ -3317,14 +3318,15 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
         # [<seq>] permit|deny {any | host A.B.C.D | A.B.C.D W.W.W.W | A.B.C.D}
         m_std_rule = re.match(
             r'^(?:(\d+)\s+)?(permit|deny)\s+'
-            r'(any|host\s+[\d.]+|[\d.]+(?:\s+[\d.]+)?)\s*$', orig, re.I)
+            r'(any|host\s+[\d.]+|[\d.]+(?:\s+[\d.]+)?)(\s+log(?:-input)?)?\s*$', orig, re.I)
         if m_std_rule:
             acl_name = getattr(state, '_current_acl_name', None)
             if acl_name:
                 ipfilter_engine.add_rule(
                     device_id, acl_name, m_std_rule.group(2).lower(),
                     protocol='ip', src=m_std_rule.group(3).strip(), dst='any',
-                    seq=int(m_std_rule.group(1)) if m_std_rule.group(1) else None)
+                    seq=int(m_std_rule.group(1)) if m_std_rule.group(1) else None,
+                    log=bool(m_std_rule.group(4)))
             return
         if re.match(r'^remark\s+', orig, re.I):
             return
@@ -3364,7 +3366,7 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
                 dst = m_nacl_rule.group(4)
                 port = m_nacl_rule.group(5)
                 ipfilter_engine.add_rule(device_id, acl_name, action, proto, src, dst,
-                                         dst_port=port)
+                                         dst_port=port, log=bool(re.search(r'\s+log(?:-input)?\s*$', orig, re.I)))
             return
     # Si-R形式 ACL: "acl NAME permit ip src X/Y dst Z/W"
     sir_acl = re.match(
@@ -6889,18 +6891,19 @@ def _build_running_config(device_id: str, state) -> str:
                 lines.append(f'ip access-list {kind} {name}')
                 for r in rules:
                     if kind == 'standard':
-                        lines.append(f' {r.seq} {r.action} {r.src}')
+                        lines.append(f' {r.seq} {r.action} {r.src}' + (' log' if r.log else ''))
                     else:
                         portstr = f' eq {r.dst_port}' if r.dst_port else ''
                         lines.append(f' {r.seq} {r.action} {r.protocol} '
-                                     f'{r.src} {r.dst}{portstr}')
+                                     f'{r.src} {r.dst}{portstr}' + (' log' if r.log else ''))
                 continue
             for r in rules:
                 if r.protocol == 'ip' and r.dst == 'any' and not r.dst_port:
-                    lines.append(f'access-list {name} {r.action} {r.src}')
+                    lines.append(f'access-list {name} {r.action} {r.src}' + (' log' if r.log else ''))
                 else:
                     portstr = f' eq {r.dst_port}' if r.dst_port else ''
-                    lines.append(f'access-list {name} {r.action} {r.protocol} {r.src} {r.dst}{portstr}')
+                    lines.append(f'access-list {name} {r.action} {r.protocol} {r.src} {r.dst}{portstr}'
+                                 + (' log' if r.log else ''))
         # prefix-list
         plists = filter_engine.prefix_lists.get(device_id, {})
         for pname, entries in plists.items():
@@ -7369,7 +7372,17 @@ from engine import login_guard as _login_guard  # noqa: E402
 def _login_guard_log(device_id, facility, severity, mnemonic, text):
     """login block-for のログを実機と同じ形式で show logging / syslog 観点に出す"""
     from engine.protocols import cisco_msg as _cm
-    _cisco_log(device_id, _cm._fmt(facility, severity, mnemonic, text))
+    msg = _cm._fmt(facility, severity, mnemonic, text)
+    _cisco_log(device_id, msg)
+    # 実機と同じく logging host にも送る(以前は装置の中のログだけで、外の syslog サーバーには届かなかった)
+    st = device_sessions.get(device_id)
+    if st is not None:
+        lvl = {0: 'emergencies', 1: 'alerts', 2: 'critical', 3: 'errors', 4: 'warnings',
+               5: 'notifications', 6: 'informational', 7: 'debugging'}.get(int(severity), 'informational')
+        try:
+            syslog_dispatcher.emit_sync(device_id, st.hostname, lvl, msg)
+        except Exception:  # noqa: BLE001 - ログの送信の失敗で認証処理を止めない
+            pass
 
 
 _login_guard.set_logger(_login_guard_log)

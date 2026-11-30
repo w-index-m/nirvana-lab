@@ -30,10 +30,10 @@ def set_logger(fn):
     _logger = fn
 
 
-def _log(device_id, sev, mnemonic, text):
+def _log(device_id, sev, mnemonic, text, fac='SEC_LOGIN'):
     if _logger:
         try:
-            _logger(device_id, 'SEC_LOGIN', sev, mnemonic, text)
+            _logger(device_id, fac, sev, mnemonic, text)
         except Exception:  # noqa: BLE001 - ログ出力の失敗で認証処理を止めない
             pass
 
@@ -173,13 +173,25 @@ def reset(device_id=None):
             _quiet_until.pop(device_id, None)
 
 
-def vty_denied(device_id, state, src_ip):
-    """line vty の access-class で、この送信元を拒否するか(ACL に無ければ実機と同じく素通し)"""
+def vty_denied(device_id, state, src_ip, sport=0, dst_ip=None, dport=0):
+    """line vty の access-class で、この送信元を拒否するか(ACL に無ければ実機と同じく素通し)。
+    拒否した行に log が付いていれば、実機と同じ ACL のログを出す:
+      標準 ACL  %SEC-6-IPACCESSLOGS: list 20 denied 192.0.2.50 1 packet
+      拡張 ACL  %SEC-6-IPACCESSLOGP: list 120 denied tcp 192.0.2.50(51544) -> 10.1.1.1(22), 1 packet"""
     acl = getattr(state, 'line_vty_access_class', None)
     if not acl or not src_ip:
         return False
     try:
         from engine.protocols import ipfilter_engine
-        return not ipfilter_engine.check_source(device_id, acl, src_ip)
+        ok, rule = ipfilter_engine.match_source(device_id, acl, src_ip)
     except Exception:  # noqa: BLE001
         return False
+    if not ok and rule is not None and rule.log:
+        kind = ipfilter_engine.acl_kind.get(device_id, {}).get(acl) or ('standard' if str(acl).isdigit()
+                                                                          and int(acl) < 100 else 'extended')
+        if kind == 'standard':
+            _log(device_id, 6, 'IPACCESSLOGS', f'list {acl} denied {src_ip} 1 packet', fac='SEC')
+        else:
+            _log(device_id, 6, 'IPACCESSLOGP', f'list {acl} denied tcp {src_ip}({sport}) -> '
+                                               f'{dst_ip or "0.0.0.0"}({dport}), 1 packet', fac='SEC')
+    return not ok
