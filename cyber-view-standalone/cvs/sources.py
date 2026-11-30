@@ -44,8 +44,9 @@ class Prometheus:
     """
 
     def __init__(self, url, job='snmp', timeout=3.0, use_proxy=False, flavor='snmp',
-                 gnmic_job='gnmic', gnmic_prefix='', **_):
+                 gnmic_job='gnmic', gnmic_prefix='', probe_job='blackbox', **_):
         self.url, self.job, self.timeout, self.use_proxy = url.rstrip('/'), job, timeout, use_proxy
+        self.probe_job = probe_job
         self.flavor = (flavor or 'snmp').lower()
         if self.flavor not in ('snmp', 'gnmic', 'both'):
             raise ValueError(f'sources.prometheus.flavor は snmp / gnmic / both のどれか: {flavor}')
@@ -147,6 +148,62 @@ class Prometheus:
                 elif v in (2, 7):
                     out[k] = 'down'
         return out
+
+    def probes(self):
+        """能動監視(blackbox_exporter)の結果。宛先(instance)とモジュールごとに 1 行。
+
+        ヴァルハラ側の job(既定 blackbox)の probe_success を軸に、ping の往復・ロス・揺らぎ(5 分)、
+        DNS の遅延、証明書の残り日数、HTTP の応答時間と状態コードを足す。blackbox が無ければ空。"""
+        j = self.probe_job
+        rows = {}
+
+        def each(q):
+            for r in self.query(q):
+                m = r.get('metric', {})
+                k = (m.get('instance', ''), m.get('module', ''))
+                yield k, m, float(r['value'][1])
+
+        for k, m, v in each(f'probe_success{{job="{j}"}}'):
+            rows[k] = {'instance': k[0], 'module': k[1], 'name': m.get('probe_name') or k[0],
+                       'device': m.get('device') or '', 'success': v == 1}
+        if not rows:
+            return []
+        extra = (
+            ('seconds', f'probe_duration_seconds{{job="{j}"}}', 1),
+            ('rtt_ms', f'probe_icmp_duration_seconds{{job="{j}",phase="rtt"}}', 1000),
+            ('loss', f'1 - avg_over_time(probe_success{{job="{j}",module=~"icmp.*"}}[5m])', 1),
+            ('jitter_ms', f'stddev_over_time(probe_icmp_duration_seconds{{job="{j}",phase="rtt"}}[5m])', 1000),
+            ('dns_ms', f'sum without (phase) (probe_dns_duration_seconds{{job="{j}"}})', 1000),   # DNS サーバーの応答
+            ('http_ms', f'sum without (phase) (probe_http_duration_seconds{{job="{j}"}})', 1000),
+            ('http_code', f'probe_http_status_code{{job="{j}"}}', 1),
+            ('cert_days', f'(probe_ssl_earliest_cert_expiry{{job="{j}"}} - time()) / 86400', 1),
+        )
+        for key, q, mul in extra:
+            for k, _m, v in each(q):
+                if k in rows:
+                    rows[k][key] = round(v * mul, 3)
+        return sorted(rows.values(), key=lambda r: (r['module'], r['name']))
+
+    def bgp_peers(self):
+        """BGP の隣接(snmp_exporter の BGP4-MIB)。bgpPeerState 6 = established。
+        flaps は直近 15 分に Established になった回数(張り直しの回数)"""
+        if not self.use_snmp:
+            return []
+        out = {}
+        for r in self.query(f'bgpPeerState{{job="{self.job}"}}'):
+            m = r.get('metric', {})
+            k = (m.get('instance', '').split(':')[0], m.get('bgpPeerRemoteAddr', ''))
+            st = int(float(r['value'][1]))
+            out[k] = {'instance': k[0], 'router': m.get('router') or '', 'peer': k[1],
+                      'remote_as': m.get('bgpPeerRemoteAs') or '', 'state': st, 'established': st == 6,
+                      'flaps': 0}
+        if out:
+            for r in self.query(f'increase(bgpPeerFsmEstablishedTransitions{{job="{self.job}"}}[15m])'):
+                m = r.get('metric', {})
+                k = (m.get('instance', '').split(':')[0], m.get('bgpPeerRemoteAddr', ''))
+                if k in out:
+                    out[k]['flaps'] = int(round(float(r['value'][1])))
+        return sorted(out.values(), key=lambda x: (x['instance'], x['peer']))
 
     def targets_up(self):
         """{instance: True/False}(収集できているか)。gnmic は装置ごとの up を出さないので、

@@ -174,6 +174,14 @@ def create_app(cfg, start_collector=True):
         check(x_session_token)
         return col.health(max(30, min(int(window), 86400)))
 
+    @app.get('/api/active')
+    def active(x_session_token: str = Header(None)):
+        """ヴァルハラの能動監視(blackbox: ping・DNS・TLS・HTTP)と BGP の隣接。最後に読んだ結果"""
+        check(x_session_token)
+        a = col.active
+        return {'probes': [dict(p, issues=[t for _lv, t in col.probe_issues(p)]) for p in a['probes']],
+                'bgp': a['bgp'], 't': a['t'], 'thresholds': col.ACTIVE_WARN, 'error': col.errors.get('active')}
+
     @app.get('/api/traffic/logs')
     def logs(since: float = 0, limit: int = 30, x_session_token: str = Header(None)):
         check(x_session_token)

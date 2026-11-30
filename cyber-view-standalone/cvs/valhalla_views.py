@@ -133,16 +133,18 @@ class AlertImporter:
     def __init__(self):
         self.seen = set()
 
-    def run(self, alerts, analytics, dev_of, now=None):
+    def run(self, alerts, analytics, dev_of, now=None, skip=()):
+        """skip: ニルヴァーナが自分でも同じことを検知している警報の名前(二重に出さない)"""
         cur, out = set(), []
         for a in alerts:
             fp = a['name'] + '|' + '|'.join(f'{k}={v}' for k, v in sorted(a['labels'].items()))
             cur.add(fp)
-            if fp in self.seen:
+            if fp in self.seen or a['name'] in skip:
                 continue
             lab = a['labels']
             src = dev_of(lab.get('device'), lab.get('host_a'), lab.get('router'), lab.get('instance'))
-            dst = dev_of(lab.get('neighbor'), lab.get('host_b'), lab.get('ospfNbrIpAddr'))
+            src = src or lab.get('device') or None
+            dst = dev_of(lab.get('neighbor'), lab.get('host_b'), lab.get('ospfNbrIpAddr'), lab.get('bgpPeerRemoteAddr'))
             detail = a['annotations'].get('summary') or a['annotations'].get('description') or a['name']
             r = analytics.fire('valhalla', fp, src, dst, f"{a['name']}: {detail}"[:200], now=now,
                                severity=self.SEV.get(str(a['severity']).lower(), 'medium'), name=f"ヴァルハラ: {a['name']}")

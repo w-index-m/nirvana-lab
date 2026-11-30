@@ -7,7 +7,7 @@
 - フラップ検知(ルールは engine/flap_rules.py と同じものを使う)
 - リンク断(どれかの検知経路で down になった瞬間)→ link_down
 - Zabbix の問題 → zabbix_problem
-ping の経路・ポートスキャン検知などラボ固有のものは無い。
+ping の経路などラボ固有のものは無い。スキャン・総当たりは装置のログとフローから数える(scan_rules.py)。
 """
 import re
 import threading
@@ -24,6 +24,11 @@ RULES = {
     'valhalla': {'name': 'ヴァルハラ(Prometheus)の警報', 'severity': 'medium', 'cooldown': 0, 'source': 'VALHALLA'},
     'nirvana_rule': {'name': 'ニルヴァーナのアラートルール', 'severity': 'medium', 'cooldown': 0, 'source': 'RULE'},
     'cpu_high': {'name': 'CPU 高負荷', 'severity': 'warning', 'cooldown': 300, 'source': 'NET'},
+    'conn_scan': {'name': '短時間に多くのポート(ポートスキャンの疑い)', 'severity': 'high', 'cooldown': 0, 'source': 'IDS'},
+    'scan': {'name': '短時間に多くの宛先(スイープの疑い)', 'severity': 'high', 'cooldown': 0, 'source': 'IDS'},
+    'login_brute': {'name': 'ログイン失敗の連続(総当たりの疑い)', 'severity': 'high', 'cooldown': 0, 'source': 'IDS'},
+    'probe_fail': {'name': '能動監視の失敗', 'severity': 'medium', 'cooldown': 0, 'source': 'NET'},
+    'bgp_down': {'name': 'BGP 隣接断', 'severity': 'medium', 'cooldown': 0, 'source': 'NET'},
     'ext_sensor': {'name': 'セキュリティ製品のアラート', 'severity': 'medium', 'cooldown': 30, 'source': 'SENSOR'},
     'wan_slow': {'name': '回線の遅延', 'severity': 'warning', 'cooldown': 300, 'source': 'NET'},
     'wan_loss': {'name': '回線のパケットロス', 'severity': 'warning', 'cooldown': 300, 'source': 'NET'},

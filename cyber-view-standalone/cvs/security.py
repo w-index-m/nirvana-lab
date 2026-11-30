@@ -5,6 +5,7 @@
 - ネクサス: sources.nexus があれば、警報と ATT&CK のイベントを中央へ送り、返ってきた所見を警報にする(nexus.py)。
   この画面自体を中央にもできる(/api/nexus/report を受ける。sources.nexus.token が必要)
 - ダークネット: sources.darknet.prefixes に届いたフロー(NetFlow / sFlow)を分類する(darknet.py)
+- スキャン・総当たり: ACL の拒否ログ・ログイン失敗・フローを数える(scan_rules.py、sources.scan_detect)
 - フロー: sources.flow の NetFlow v5 / sFlow v5 を受ける(flow_collector.py)。端末どうしの通信の粒にも使う
 - 外部センサー: Loki から読んだログに、他社セキュリティ製品のアラートがあれば警報にする(sensor_syslog.py)
 - 回線チェック: sources.wan_probe の宛先へ本物の ping を打ち、遅延とロスの推移を出す(wan_watch.py)
@@ -22,6 +23,7 @@ from collections import deque
 
 from . import sensor_syslog
 from .attack_map import AttackTracker
+from .scan_rules import ScanDetector
 from .darknet import Darknet
 from .flow_collector import FlowCollector
 from .flow_store import FlowStore
@@ -108,6 +110,16 @@ class SiteSecurity:
         self.darknet = Darknet(fire=lambda rule, s, d, detail, now: a.fire(rule, s, s, d, detail, now=now))
         if (src.get('darknet') or {}).get('prefixes'):
             self.darknet.set_prefixes(src['darknet']['prefixes'])
+        # スキャン・総当たりの検知(ACL の拒否ログ・ログイン失敗・フローを数える。scan_rules.py)
+        sd = dict(src.get('scan_detect') or {})
+        internal = list(sd.pop('internal', None) or [])
+        if not internal:                          # 既定の「自分の網」は装置のインタフェースのサブネット
+            for d in cfg.get('devices') or []:
+                for i in d.get('interfaces') or []:
+                    if i.get('ip') and i.get('prefix'):
+                        internal.append(f"{i['ip']}/{i['prefix']}")
+        self.scan = ScanDetector(lambda rule, key, s_, d_, detail, now: a.fire(rule, key, s_, d_, detail, now=now),
+                                 dev_of=collector.dev_of, internal=internal, cfg=sd)
         # フロー
         self.flow_events = deque(maxlen=2000)
         self.flow_seq = 0
@@ -134,6 +146,7 @@ class SiteSecurity:
 
     # ── 入口 ──
     def on_flow(self, fl):
+        self.scan.on_flow(fl)
         if self.darknet.prefixes and self.darknet.contains(fl['dst']):
             self.darknet.observe(fl['src'], fl['dst'], fl['proto'], fl.get('sport', 0), fl.get('dport', 0),
                                  fl.get('tcp_flags', 0), length=fl.get('bytes', 0), via=fl.get('via', 'flow'))
@@ -153,6 +166,7 @@ class SiteSecurity:
                                  'bytes': int(fl.get('bytes', 0)), 'proto': fl['proto'], 'via': fl.get('via')})
 
     def on_log(self, dev, msg, t):
+        self.scan.on_log(dev, msg, t)
         s = sensor_syslog.parse(msg)
         if s:
             self.col.analytics.fire('ext_sensor', f"{s['product']}:{s['src'] or ''}:{s['name']}", s['src'] or dev,

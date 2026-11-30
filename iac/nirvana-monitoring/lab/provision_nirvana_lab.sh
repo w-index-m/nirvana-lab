@@ -2,6 +2,7 @@
 # エミュレータ上に監視対象を作る: Grafana 版と同じ CR1 / CR2 に、sFlow を出す Nexus(NX1)を足す
 #
 #   [LAN 10.240.1.0/24] CR1 ── 10.240.12.0/30 ── CR2 ── 10.240.23.0/30 ── NX1(Nexus)
+#                     AS65001 ──────── BGP ──────── AS65002
 #
 #   - CR1 / CR2: SNMP(netlab-ro)、syslog → 127.0.0.1:5515、NetFlow v5 → 127.0.0.1:2055(ip flow ingress)、
 #                SNMP trap(linkDown/linkUp)→ 127.0.0.1:1162(ニルヴァーナ)、送信元は trap-source の Gi0/0/0
@@ -50,4 +51,16 @@ cli nx1 "configure terminal" "feature sflow" \
   "sflow sampling-rate 64" "sflow agent-ip 10.240.23.2" "sflow collector-ip 127.0.0.1 vrf default" \
   "sflow data-source interface Ethernet1/1" "end"
 cli cr1 "configure terminal" "ip route 10.240.23.0 255.255.255.252 10.240.12.2" "end"
-echo "[lab] CR1(10.240.12.1) / CR2(10.240.12.2) / NX1(管理 10.240.99.3) を構築しました(NetFlow → :2055、sFlow → :6343、syslog → :5515、trap → :1162)"
+# BGP(ヴァルハラが BGP4-MIB で隣接の状態を見る): CR1 AS65001 ⇄ CR2 AS65002
+cli cr1 "configure terminal" "router bgp 65001" "neighbor 10.240.12.2 remote-as 65002" \
+  "network 10.240.1.0 mask 255.255.255.0" "end"
+cli cr2 "configure terminal" "router bgp 65002" "neighbor 10.240.12.1 remote-as 65001" \
+  "network 10.240.2.0 mask 255.255.255.0" "end"
+# スキャン・総当たりの検知の材料: SSH・ログイン失敗のログ・vty の ACL(許可しない送信元は拒否ログ)
+for r in cr1 cr2; do
+  cli "$r" "configure terminal" "username admin privilege 15 secret admin" "crypto key generate rsa modulus 2048" \
+    "login on-failure log" "login on-success log" \
+    "ip access-list extended VTY-IN" "permit tcp 10.240.0.0 0.0.255.255 any" "permit tcp 127.0.0.0 0.255.255.255 any" \
+    "deny ip any any log" "exit" "line vty 0 4" "access-class VTY-IN in" "transport input ssh" "end"
+done
+echo "[lab] CR1(10.240.12.1) / CR2(10.240.12.2) / NX1(管理 10.240.99.3) を構築しました(BGP CR1⇄CR2、NetFlow → :2055、sFlow → :6343、syslog → :5515、trap → :1162)"

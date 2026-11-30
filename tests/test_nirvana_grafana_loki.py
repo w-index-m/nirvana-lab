@@ -142,7 +142,7 @@ def test_quickstart_writes_loki_grafana_and_a_valid_dashboard():
                    'grafana/loki/releases/download/v$LOKI_VERSION/loki-linux-amd64.zip',
                    'dl.grafana.com/oss/release/grafana-$GRAFANA_VERSION.linux-amd64.tar.gz',
                    'retention_period: 336h', '[auth.anonymous]', 'default_home_dashboard_path',
-                   'for f in gnmic prometheus snmp_exporter loki grafana; do'):
+                   'for f in gnmic prometheus snmp_exporter blackbox_exporter loki grafana; do'):
         assert needle in s, needle
     ds_uids = set(re.findall(r'uid: (nirvana-\w+)', s))
     assert ds_uids == {'nirvana-prom', 'nirvana-loki'}

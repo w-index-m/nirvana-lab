@@ -1,0 +1,67 @@
+# ヴァルハラの能動監視(blackbox_exporter)の警報。発報したものはニルヴァーナが取り込み、
+# 「警」(VALHALLA の花びら)で画面に出す。しきい値はラボ向けの目安。
+groups:
+  - name: valhalla-active
+    rules:
+      # 記録ルール: ping のロス率と揺らぎ(5 分)
+      - record: valhalla:probe_loss:ratio5m
+        expr: 1 - avg_over_time(probe_success{module="icmp"}[5m])
+      - record: valhalla:probe_jitter_seconds:5m
+        expr: stddev_over_time(probe_icmp_duration_seconds{phase="rtt"}[5m])
+      # DNS サーバーへの問い合わせにかかった時間(probe_dns_lookup_time_seconds は宛先の名前を引く時間で、別物)
+      - record: valhalla:probe_dns_seconds
+        expr: sum without (phase) (probe_dns_duration_seconds)
+      - record: valhalla:probe_http_seconds
+        expr: sum without (phase) (probe_http_duration_seconds)
+
+      - alert: ValhallaProbeFailed
+        expr: probe_success{module!="tls_verify"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.probe_name }} ({{ $labels.instance }}) の {{ $labels.module }} 監視が失敗"
+      - alert: ValhallaPingLoss
+        expr: valhalla:probe_loss:ratio5m > 0.2 and valhalla:probe_loss:ratio5m < 1
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} の ping ロスが {{ $value | humanizePercentage }}(5分)"
+      - alert: ValhallaPingJitter
+        expr: valhalla:probe_jitter_seconds:5m > 0.03
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} の揺らぎが {{ $value | humanizeDuration }}(5分の標準偏差)"
+      - alert: ValhallaDnsSlow
+        expr: valhalla:probe_dns_seconds > 0.5
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} の名前解決が遅い({{ $value | humanizeDuration }})"
+      - alert: ValhallaHttpSlow
+        expr: valhalla:probe_http_seconds > 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} の応答が遅い({{ $value | humanizeDuration }})"
+      - alert: ValhallaHttpStatus
+        expr: probe_http_status_code >= 400
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} が HTTP {{ $value }} を返している"
+      - alert: ValhallaCertExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 30 and (probe_ssl_earliest_cert_expiry - time()) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} の証明書があと {{ $value | printf \"%.0f\" }} 日で切れる"
+      - alert: ValhallaCertExpired
+        expr: probe_ssl_earliest_cert_expiry - time() <= 0
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.probe_name }} の証明書の期限が切れている"
+      - alert: ValhallaTlsVerifyFailed
+        expr: probe_success{module="tls_verify"} == 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }}: 証明書の検証に失敗(期限・名前・信頼できない CA のどれか)"

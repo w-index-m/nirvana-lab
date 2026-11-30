@@ -3,7 +3,8 @@
 #
 #   ./deploy.sh up       エミュレータにラボを作り、snmp_exporter / ヴァルハラ / Loki / syslog 中継 / ニルヴァーナを起動
 #   ./deploy.sh status   各コンポーネントのヘルスと、ニルヴァーナが見ているもの
-#   ./deploy.sh check    4つの経路(SNMP ポーリング・TRAP・syslog・フロー)と SNMP の許可制限を実際に試す
+#   ./deploy.sh check    4つの経路(SNMP ポーリング・TRAP・syslog・フロー)と SNMP の許可制限、
+#                        BGP の隣接と能動監視(ping・DNS・TLS・HTTP)を実際に試す
 #                        (CR1 の Gi0/0/0 を一度 shutdown して戻す。ラボ専用)
 #   ./deploy.sh down     コンテナ停止(データは残す)
 #   ./deploy.sh destroy  コンテナとデータを削除
@@ -28,16 +29,22 @@ case "${1:-up}" in
     if [ -z "${SKIP_LAB:-}" ]; then
       wait_http "$EMU/api/health" "emulator" 5 || { log "先にエミュレータを起動してください: NETLAB_AUTH_DISABLE=1 python app.py"; exit 1; }
       ./lab/provision_nirvana_lab.sh
+      # 能動監視の宛先(ラボ用の DNS・HTTPS・HTTP)。実機なら prometheus/probes/*.yml を書き換える
+      if ! curl -sf -o /dev/null http://127.0.0.1:8088/; then
+        nohup python3 lab/probe_targets.py > lab/.probe_targets.log 2>&1 &
+        echo $! > lab/.probe_targets.pid
+      fi
     fi
     mkdir -p nirvana/data
     # 社内プロキシの独自 CA があればニルヴァーナのビルドに渡す(../../cyber-view-standalone/extra-ca/*.crt)
     docker compose up -d --build
     wait_http "http://127.0.0.1:9117/-/healthy" "snmp_exporter"
+    wait_http "http://127.0.0.1:9118/-/healthy" "blackbox_exporter"
     wait_http "$VALHALLA/-/ready" "valhalla(prometheus)"
     wait_http "http://127.0.0.1:3101/ready" "loki" 120
     wait_http "$NIRVANA/api/health" "nirvana"
     log "ニルヴァーナ:   $NIRVANA/  (NETWORK / ROUTER LINKS / ATT&CK / WAN / DARKNET / BOARD)"
-    log "ヴァルハラ:     $VALHALLA/targets"
+    log "ヴァルハラ:     $VALHALLA/targets   (警報: $VALHALLA/alerts)"
     log "トラフィックを流す: ../cisco-traffic-monitoring/lab/traffic_gen.sh"
     ;;
   status)
@@ -72,7 +79,12 @@ for p in json.load(sys.stdin)["paths"]: print("  wan: {} {} ms loss {:.0%}".form
     emu_cli cr2 "ping 10.240.1.1 repeat 20"; emu_cli nx1 "ping 10.240.12.1 count 20"; sleep 5
     fl=$(curl -sf "$NIRVANA/api/darknet" | python3 -c 'import json,sys;print(json.load(sys.stdin)["sensor"]["label"])' || echo '')
     case "$fl" in *フロー*) ok "フロー: $fl" ;; *) ng "フロー: ニルヴァーナがフローを受けていません ($fl)" ;; esac
-    # 4) TRAP / syslog / POLL: CR1 ⇄ CR2 を一度落として、ニルヴァーナがどの経路で断を見たか
+    q() { curl -sf "$VALHALLA/api/v1/query" --data-urlencode "query=$1" | python3 -c 'import json,sys
+r=json.load(sys.stdin)["data"]["result"];print(" ".join(x["value"][1] for x in r) or "-")' || echo -; }
+    # 4) BGP: ヴァルハラが BGP4-MIB で CR1 ⇄ CR2 の隣接を Established(6)と見ているか
+    bg=$(q 'bgpPeerState{job="cisco-snmp"}')
+    case "$bg" in "6 6") ok "BGP: bgpPeerState = $bg(6 = established)" ;; *) ng "BGP: bgpPeerState = $bg" ;; esac
+    # 5) TRAP / syslog / POLL: CR1 ⇄ CR2 を一度落として、ニルヴァーナがどの経路で断を見たか
     emu_cli cr1 "configure terminal"; emu_cli cr1 "interface GigabitEthernet0/0/0"; emu_cli cr1 "shutdown"; emu_cli cr1 "end"
     log "CR1 Gi0/0/0 を shutdown しました。ヴァルハラの次の取得(15秒)を待ちます"
     sleep 25
@@ -82,15 +94,41 @@ for l in json.load(sys.stdin)["links"]:
     for src in TRAP SYSLOG POLL; do
       case " $ev " in *" $src "*) ok "リンク断を $src で検知" ;; *) ng "リンク断を $src で検知できていません (検知: ${ev:-なし})" ;; esac
     done
+    bg=$(q 'bgpPeerState{job="cisco-snmp"}')
+    case "$bg" in *6*) ng "BGP: リンク断の間も Established のまま ($bg)" ;; *) ok "BGP: リンク断で隣接が落ちたのを検知 (bgpPeerState = $bg)" ;; esac
     emu_cli cr1 "configure terminal"; emu_cli cr1 "interface GigabitEthernet0/0/0"; emu_cli cr1 "no shutdown"; emu_cli cr1 "end"
     log "CR1 Gi0/0/0 を戻しました"
+    bg=-
+    for _ in $(seq 1 12); do bg=$(q 'bgpPeerState{job="cisco-snmp"}'); [ "$bg" = "6 6" ] && break; sleep 10; done
+    [ "$bg" = "6 6" ] && ok "BGP: 張り直して Established に戻った" || ng "BGP: 戻らない ($bg)"
+    fl=$(q 'max(increase(bgpPeerFsmEstablishedTransitions{job="cisco-snmp"}[15m]))')
+    log "    BGP の張り直し(15分): $fl 回(3 回以上で CiscoBgpPeerFlapping)"
     lk=$(curl -sfG "http://127.0.0.1:3101/loki/api/v1/query_range" --data-urlencode 'query={job="netlab-syslog"} |= "UPDOWN"' \
          --data-urlencode "start=$(( $(date +%s) - 300 ))000000000" | python3 -c 'import json,sys;print(sum(len(s["values"]) for s in json.load(sys.stdin)["data"]["result"]))' || echo 0)
     [ "$lk" -gt 0 ] && ok "syslog: Loki に UPDOWN が $lk 行" || ng "syslog: Loki に UPDOWN がありません"
+    # 6) 能動監視: blackbox の4種類が取れているか → DNS を遅く・HTTP を 500 にして、値が変わるか
+    for m in icmp dns_lab tls_expiry http_2xx; do
+      v=$(q "min(probe_success{job=\"blackbox\",module=\"$m\"})")
+      [ "$v" = "1" ] && ok "能動監視 $m: 成功" || ng "能動監視 $m: probe_success=$v"
+    done
+    d=$(q 'min((probe_ssl_earliest_cert_expiry{module="tls_expiry"} - time()) / 86400)')
+    python3 -c "import sys; sys.exit(0 if 0 < float('$d' if '$d' != '-' else -1) < 30 else 1)" \
+      && ok "証明書: 残り $(printf %.0f "$d") 日(30 日未満なので「注」)" || ng "証明書の残り日数: $d"
+    v=$(q 'probe_success{module="tls_verify"}')
+    [ "$v" = "0" ] && ok "証明書の検証: 自己署名なので失敗を検知" || ng "証明書の検証: probe_success=$v"
+    echo '{"dns_slow": true, "http_error": true}' > lab/.probe_state.json
+    log "DNS を遅く、HTTP を 500 にしました。ヴァルハラの次の取得を待ちます"; sleep 35
+    v=$(q 'max(sum without (phase) (probe_dns_duration_seconds{module="dns_lab"}))')
+    python3 -c "import sys; sys.exit(0 if float('$v' if '$v' != '-' else 0) > 1 else 1)" \
+      && ok "DNS の遅延を検知: ${v} 秒" || ng "DNS の遅延: $v"
+    v=$(q 'max(probe_http_status_code{probe_name="ポータル(トップ)"})')
+    [ "$v" = "500" ] && ok "HTTP の異常を検知: $v" || ng "HTTP の状態コード: $v"
+    rm -f lab/.probe_state.json
+    log "DNS と HTTP を戻しました"
     log "結果: OK $pass / NG $fail"
     [ "$fail" -eq 0 ]
     ;;
-  down)    docker compose down ;;
-  destroy) docker compose down -v; rm -rf nirvana/data/* ;;
+  down)    docker compose down; [ -f lab/.probe_targets.pid ] && kill "$(cat lab/.probe_targets.pid)" 2>/dev/null; rm -f lab/.probe_targets.pid ;;
+  destroy) docker compose down -v; rm -rf nirvana/data/*; [ -f lab/.probe_targets.pid ] && kill "$(cat lab/.probe_targets.pid)" 2>/dev/null; rm -f lab/.probe_targets.pid ;;
   *) echo "usage: $0 {up|status|check|down|destroy}"; exit 2 ;;
 esac

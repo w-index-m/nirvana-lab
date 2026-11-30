@@ -115,7 +115,7 @@ def _y(*p):
 def test_iac_files_agree():
     compose = _y('docker-compose.yml')
     svc = compose['services']
-    assert set(svc) == {'snmp-exporter', 'valhalla', 'loki', 'syslog-bridge', 'nirvana'}
+    assert set(svc) == {'snmp-exporter', 'blackbox-exporter', 'valhalla', 'loki', 'syslog-bridge', 'nirvana'}
     assert all(s.get('network_mode') == 'host' for s in svc.values())
     for s in svc.values():                                 # 参照しているファイルが実在する
         for v in s.get('volumes', []):

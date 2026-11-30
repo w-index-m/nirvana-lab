@@ -38,6 +38,8 @@ sources:
   snmp: {community: netlab-ro, interval: 30, cpu: {high: 80, jump: 20, hold: 2}}   # 経路と CPU の情・注
   flow: {sflow: 6343, netflow: 2055}                                  # 装置の sFlow / NetFlow
   snmp_trap: {listen: 0.0.0.0:1162}                                   # 装置の linkDown / linkUp trap(直接受ける)
+  scan_detect:                                                        # スキャン・総当たり(ACL の拒否ログ・ログイン失敗・フロー)
+    acl_hosts: 2          # ラボは SSH を受ける装置が 2 台なので 2 台で「スイープ」(実機の既定は 5)
   darknet: {prefixes: [10.250.0.0/24]}                                # 使っていない帯(届いたフローを分類)
   wan_probe:                                                          # 回線チェック(本物の ping)
     - {name: CR1 東京, target: 10.240.12.1}

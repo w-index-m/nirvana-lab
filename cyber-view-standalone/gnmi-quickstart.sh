@@ -24,6 +24,7 @@ set -euo pipefail
 
 PROM_VERSION=2.54.1
 SNMPX_VERSION=0.28.0
+BBX_VERSION=0.25.0
 LOKI_VERSION=3.1.1
 GRAFANA_VERSION=11.3.0
 DIR=${GNMI_DIR:-$HOME/nirvana-gnmi}
@@ -32,12 +33,16 @@ PORTS=${GNMI_PORTS:-}
 USER_NAME=${GNMI_USER:-}
 PASSWORD=${GNMI_PASSWORD:-}
 LOKI=${GNMI_LOKI:-}                       # 1 なら Loki と Grafana も動かす
-SNMP_COMMUNITY=${GNMI_SNMP_COMMUNITY:-}   # 入れると snmp_exporter も動かし、ヴァルハラに SNMP(IF・CPU・OSPF)も貯める
+SNMP_COMMUNITY=${GNMI_SNMP_COMMUNITY:-}   # 入れると snmp_exporter も動かし、ヴァルハラに SNMP(IF・CPU・OSPF・BGP)も貯める
+PROBES=${GNMI_PROBES:-1}                  # 1 なら blackbox_exporter で能動監視(装置への ping と、下の DNS・URL)
+PROBE_DNS=${GNMI_PROBE_DNS:-}             # DNS の監視: サーバー=名前 をカンマ区切り(例 192.168.1.1=www.example.jp)
+PROBE_URLS=${GNMI_PROBE_URLS:-}           # 応答時間の監視: URL をカンマ区切り(https なら証明書の期限・検証も)
 INTERVAL=10
 GNMI_PORT=50052
 GNMIC_LISTEN=9804
 PROM_LISTEN=9090
 SNMPX_LISTEN=9116
+BBX_LISTEN=9115
 LOKI_LISTEN=3100
 LOKI_GRPC=9097
 GRAFANA_LISTEN=3000
@@ -56,6 +61,9 @@ usage() {
   --wait SEC            値が届くまで待つ秒数(既定 90)
   --snmp-community STR  SNMP の community(入れると snmp_exporter も動かし、IF の流量・CPU・OSPF をヴァルハラに貯める。
                         ニルヴァーナの再生・予測・CPU の推移が使えるようになる。GNMI_SNMP_COMMUNITY でも可)
+  --probe-dns S=N[,..]  DNS の監視(サーバー=問い合わせる名前。遅延と失敗を見る。GNMI_PROBE_DNS でも可)
+  --probe-url URL[,..]  Web の応答時間の監視(https なら証明書の残り日数と検証も。GNMI_PROBE_URLS でも可)
+  --no-probes           能動監視(blackbox_exporter :9115。既定で装置への ping)を動かさない
   --loki                Loki(:3100)と Grafana(:3000)も動かす。Grafana には Prometheus と Loki の
                         データソースと「Nirvana gNMI」ダッシュボードを自動で入れる(GNMI_LOKI=1 でも可)
 EOF
@@ -95,6 +103,9 @@ parse_args() {
       --wait) WAIT=$2; shift 2 ;;
       --snmp-community) SNMP_COMMUNITY=$2; shift 2 ;;
       --loki) LOKI=1; shift ;;
+      --probe-dns) PROBE_DNS=$2; shift 2 ;;
+      --probe-url) PROBE_URLS=$2; shift 2 ;;
+      --no-probes) PROBES=0; shift ;;
       -h|--help) usage; exit 0 ;;
       *) echo "知らないオプション: $1" >&2; usage; exit 2 ;;
     esac
@@ -156,6 +167,8 @@ write_configs() {
     cat <<EOF
 global:
   scrape_interval: ${INTERVAL}s
+  evaluation_interval: 15s
+$( [ "$PROBES" = 0 ] || printf 'rule_files:\n  - %s/active_rules.yml\n' "$DIR" )
 scrape_configs:
   - job_name: gnmic
     static_configs:
@@ -181,7 +194,9 @@ EOF
         replacement: 127.0.0.1:$SNMPX_LISTEN
 EOF
     fi
+    [ "$PROBES" = 0 ] || write_probe_jobs
   } > "$DIR/prometheus.yml"
+  [ "$PROBES" = 0 ] || write_blackbox
   # ニルヴァーナ単体版の設定(装置とポートだけ。つながり links は手で書く)
   {
     echo "title: gNMI"
@@ -210,9 +225,94 @@ EOF
       echo "    flavor: gnmic"
     fi
     echo "    gnmic_job: gnmic"
+    [ "$PROBES" = 0 ] || echo "    probe_job: blackbox    # 能動監視(ping・DNS・TLS・HTTP)"
   } > "$DIR/nirvana.yaml"
   [ -z "$LOKI" ] || write_loki_grafana
-  ok "設定を書きました: $DIR/gnmic.yaml, prometheus.yml, nirvana.yaml${SNMP_COMMUNITY:+, snmp-auth.yml, snmp-modules.yml}${LOKI:+, loki.yml, grafana/}"
+  ok "設定を書きました: $DIR/gnmic.yaml, prometheus.yml, nirvana.yaml${SNMP_COMMUNITY:+, snmp-auth.yml, snmp-modules.yml}$( [ "$PROBES" = 0 ] || printf ', blackbox.yml, active_rules.yml' )${LOKI:+, loki.yml, grafana/}"
+}
+
+# ── 能動監視(blackbox_exporter)。iac/nirvana-monitoring と同じ考え方 ──
+# 装置への ping は必ず、DNS(--probe-dns)と Web(--probe-url)は指定したものだけ
+probe_target() {  # probe_target <宛先> <module> <画面に出す名前> [device]
+  printf '      - targets: [%s]\n        labels: {module: %s, probe_name: %s%s}\n' \
+    "$(yq "$1")" "$2" "$(yq "$3")" "${4:+, device: $4}"
+}
+write_probe_jobs() {
+  local t n=0 i=0 e url hp
+  cat <<EOF
+  - job_name: blackbox
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    metrics_path: /probe
+    static_configs:
+EOF
+  for t in $(split_csv "$TARGET"); do n=$((n + 1)); probe_target "${t%%:*}" icmp "SW$n ping" "sw$n"; done
+  for e in $(split_csv "$PROBE_DNS"); do
+    i=$((i + 1)); probe_target "${e%%=*}" "dns_$i" "DNS ${e#*=}"
+  done
+  for url in $(split_csv "$PROBE_URLS"); do
+    probe_target "$url" http_2xx "$url"
+    case "$url" in https://*)
+      hp=${url#https://}; hp=${hp%%/*}; case "$hp" in *:*) ;; *) hp="$hp:443" ;; esac
+      probe_target "$hp" tls_expiry "$hp の証明書"
+      probe_target "$hp" tls_verify "$hp の証明書の検証" ;;
+    esac
+  done
+  cat <<EOF
+    relabel_configs:
+      - source_labels: [module]
+        target_label: __param_module
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:$BBX_LISTEN
+EOF
+}
+write_blackbox() {
+  local e i=0
+  {
+    cat <<'BBX'
+# blackbox_exporter の設定(gnmi-quickstart.sh が作成。iac/nirvana-monitoring/blackbox/blackbox.yml と同じモジュール)
+modules:
+  icmp:
+    prober: icmp
+    timeout: 5s
+    icmp:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+  tls_expiry:
+    prober: tcp
+    timeout: 5s
+    tcp:
+      tls: true
+      preferred_ip_protocol: ip4
+      tls_config:
+        insecure_skip_verify: true
+  tls_verify:
+    prober: tcp
+    timeout: 5s
+    tcp:
+      tls: true
+      preferred_ip_protocol: ip4
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+      follow_redirects: true
+      tls_config:
+        insecure_skip_verify: true
+BBX
+    for e in $(split_csv "$PROBE_DNS"); do
+      i=$((i + 1))
+      printf '  dns_%s:\n    prober: dns\n    timeout: 5s\n    dns:\n      query_name: %s\n      query_type: A\n      valid_rcodes: [NOERROR]\n      preferred_ip_protocol: ip4\n' \
+        "$i" "$(yq "${e#*=}")"
+    done
+  } > "$DIR/blackbox.yml"
+  write_active_rules
 }
 
 write_loki_grafana() {
@@ -366,9 +466,81 @@ write_dashboard() {
 DASHBOARD
 }
 
+write_active_rules() {
+  cat > "$DIR/active_rules.yml" <<'ACTIVERULES'
+# ヴァルハラの能動監視(blackbox_exporter)の警報。発報したものはニルヴァーナが取り込み、
+# 「警」(VALHALLA の花びら)で画面に出す。しきい値はラボ向けの目安。
+groups:
+  - name: valhalla-active
+    rules:
+      # 記録ルール: ping のロス率と揺らぎ(5 分)
+      - record: valhalla:probe_loss:ratio5m
+        expr: 1 - avg_over_time(probe_success{module="icmp"}[5m])
+      - record: valhalla:probe_jitter_seconds:5m
+        expr: stddev_over_time(probe_icmp_duration_seconds{phase="rtt"}[5m])
+      # DNS サーバーへの問い合わせにかかった時間(probe_dns_lookup_time_seconds は宛先の名前を引く時間で、別物)
+      - record: valhalla:probe_dns_seconds
+        expr: sum without (phase) (probe_dns_duration_seconds)
+      - record: valhalla:probe_http_seconds
+        expr: sum without (phase) (probe_http_duration_seconds)
+
+      - alert: ValhallaProbeFailed
+        expr: probe_success{module!="tls_verify"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.probe_name }} ({{ $labels.instance }}) の {{ $labels.module }} 監視が失敗"
+      - alert: ValhallaPingLoss
+        expr: valhalla:probe_loss:ratio5m > 0.2 and valhalla:probe_loss:ratio5m < 1
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} の ping ロスが {{ $value | humanizePercentage }}(5分)"
+      - alert: ValhallaPingJitter
+        expr: valhalla:probe_jitter_seconds:5m > 0.03
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} の揺らぎが {{ $value | humanizeDuration }}(5分の標準偏差)"
+      - alert: ValhallaDnsSlow
+        expr: valhalla:probe_dns_seconds > 0.5
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} の名前解決が遅い({{ $value | humanizeDuration }})"
+      - alert: ValhallaHttpSlow
+        expr: valhalla:probe_http_seconds > 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} の応答が遅い({{ $value | humanizeDuration }})"
+      - alert: ValhallaHttpStatus
+        expr: probe_http_status_code >= 400
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} が HTTP {{ $value }} を返している"
+      - alert: ValhallaCertExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 30 and (probe_ssl_earliest_cert_expiry - time()) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }} の証明書があと {{ $value | printf \"%.0f\" }} 日で切れる"
+      - alert: ValhallaCertExpired
+        expr: probe_ssl_earliest_cert_expiry - time() <= 0
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.probe_name }} の証明書の期限が切れている"
+      - alert: ValhallaTlsVerifyFailed
+        expr: probe_success{module="tls_verify"} == 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.probe_name }}: 証明書の検証に失敗(期限・名前・信頼できない CA のどれか)"
+ACTIVERULES
+}
+
 write_snmp_modules() {
   cat > "$DIR/snmp-modules.yml" <<'SNMPMOD'
-# snmp_exporter のモジュール(iac/cisco-traffic-monitoring/snmp_exporter/snmp.yml と同じ。IF・CPU・ICMP・OSPF)
+# snmp_exporter のモジュール(iac/cisco-traffic-monitoring/snmp_exporter/snmp.yml と同じ。IF・CPU・ICMP・OSPF・BGP)
 modules:
   cisco_if:
     walk:
@@ -384,9 +556,14 @@ modules:
       - 1.3.6.1.4.1.9.9.109.1.1.1.1.8  # cpmCPUTotal5minRev
       - 1.3.6.1.2.1.14.10.1.3        # ospfNbrRtrId  (lookup用)
       - 1.3.6.1.2.1.14.10.1.6        # ospfNbrState  (OSPF-MIB: 1=down … 8=full)
+      - 1.3.6.1.2.1.15.3.1.2         # bgpPeerState  (BGP4-MIB: 1=idle … 6=established)
+      - 1.3.6.1.2.1.15.3.1.9         # bgpPeerRemoteAs
+      - 1.3.6.1.2.1.15.3.1.15        # bgpPeerFsmEstablishedTransitions
+      - 1.3.6.1.2.1.15.3.1.16        # bgpPeerFsmEstablishedTime
     get:
       - 1.3.6.1.2.1.1.3.0            # sysUpTime
       - 1.3.6.1.2.1.14.1.1.0         # ospfRouterId
+      - 1.3.6.1.2.1.15.2.0           # bgpLocalAs
       - 1.3.6.1.2.1.5.7.0            # icmpInRedirects
       - 1.3.6.1.2.1.5.20.0           # icmpOutRedirects
     metrics:
@@ -530,6 +707,34 @@ modules:
             labelname: ospfNbrRtrId
             oid: 1.3.6.1.2.1.14.10.1.3
             type: InetAddressIPv4
+      # ── BGP4-MIB(RFC 4273)。隣接の状態と、Established になった回数(フラップの検知に使う)──
+      - name: bgpLocalAs
+        oid: 1.3.6.1.2.1.15.2
+        type: gauge
+        help: The local autonomous system number.
+      - name: bgpPeerState
+        oid: 1.3.6.1.2.1.15.3.1.2
+        type: gauge
+        help: BGP peer state (1=idle 2=connect 3=active 4=opensent 5=openconfirm 6=established)
+        indexes:
+          - {labelname: bgpPeerRemoteAddr, type: InetAddressIPv4}
+        lookups:
+          - labels: [bgpPeerRemoteAddr]
+            labelname: bgpPeerRemoteAs
+            oid: 1.3.6.1.2.1.15.3.1.9
+            type: gauge
+      - name: bgpPeerFsmEstablishedTransitions
+        oid: 1.3.6.1.2.1.15.3.1.15
+        type: counter
+        help: The total number of times the BGP FSM transitioned into the established state.
+        indexes:
+          - {labelname: bgpPeerRemoteAddr, type: InetAddressIPv4}
+      - name: bgpPeerFsmEstablishedTime
+        oid: 1.3.6.1.2.1.15.3.1.16
+        type: gauge
+        help: Seconds this peer has been in the established state (or since it last left it).
+        indexes:
+          - {labelname: bgpPeerRemoteAddr, type: InetAddressIPv4}
 SNMPMOD
 }
 
@@ -554,6 +759,7 @@ install_tools() {
     ok "Prometheus: $PROM_BIN"
   fi
   [ -z "$LOKI" ] || install_loki_grafana
+  [ "$PROBES" = 0 ] || install_blackbox
   [ -n "$SNMP_COMMUNITY" ] || return 0
   SNMPX_BIN="$DIR/snmp_exporter-$SNMPX_VERSION.linux-amd64/snmp_exporter"
   if [ -x "$SNMPX_BIN" ]; then
@@ -566,6 +772,21 @@ install_tools() {
     tar xzf "$DIR/snmpx.tgz" -C "$DIR" && rm -f "$DIR/snmpx.tgz"
     [ -x "$SNMPX_BIN" ] || { ng 'snmp_exporter を取ってこられませんでした'; exit 1; }
     ok "snmp_exporter: $SNMPX_BIN"
+  fi
+}
+
+install_blackbox() {
+  BBX_BIN="$DIR/blackbox_exporter-$BBX_VERSION.linux-amd64/blackbox_exporter"
+  if [ -x "$BBX_BIN" ]; then
+    ok "blackbox_exporter: $BBX_BIN"
+  else
+    say "blackbox_exporter $BBX_VERSION を取ってきます(能動監視)"
+    mkdir -p "$DIR"
+    curl -sL -o "$DIR/bbx.tgz" \
+      "https://github.com/prometheus/blackbox_exporter/releases/download/v$BBX_VERSION/blackbox_exporter-$BBX_VERSION.linux-amd64.tar.gz"
+    tar xzf "$DIR/bbx.tgz" -C "$DIR" && rm -f "$DIR/bbx.tgz" || true
+    [ -x "$BBX_BIN" ] || { ng 'blackbox_exporter を取ってこられませんでした(能動監視なしで続けます)'; PROBES=0; return 0; }
+    ok "blackbox_exporter: $BBX_BIN"
   fi
 }
 
@@ -599,7 +820,7 @@ pid_alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
 stop_all() {
   local f pid i
-  for f in gnmic prometheus snmp_exporter loki grafana; do
+  for f in gnmic prometheus snmp_exporter blackbox_exporter loki grafana; do
     if pid_alive "$DIR/$f.pid"; then
       pid=$(cat "$DIR/$f.pid")
       kill "$pid" 2>/dev/null || true
@@ -617,10 +838,12 @@ port_busy() { timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" 2>/dev/null; }
 
 start_all() {
   local p
-  for p in $GNMIC_LISTEN $PROM_LISTEN ${SNMP_COMMUNITY:+$SNMPX_LISTEN} ${LOKI:+$LOKI_LISTEN $GRAFANA_LISTEN}; do
+  local bbx_port=''
+  [ "$PROBES" = 0 ] || bbx_port=$BBX_LISTEN
+  for p in $GNMIC_LISTEN $PROM_LISTEN ${SNMP_COMMUNITY:+$SNMPX_LISTEN} $bbx_port ${LOKI:+$LOKI_LISTEN $GRAFANA_LISTEN}; do
     if port_busy "$p"; then
       ng "ポート $p はすでに使われています(前に手で起動した gnmic / Prometheus / snmp_exporter / Loki / Grafana?)"
-      hint "止めてからやり直してください: pkill gnmic; pkill prometheus; pkill snmp_exporter; pkill loki; pkill grafana"
+      hint "止めてからやり直してください: pkill gnmic; pkill prometheus; pkill snmp_exporter; pkill blackbox_exporter; pkill loki; pkill grafana"
       exit 1
     fi
   done
@@ -638,6 +861,11 @@ start_all() {
         --web.listen-address="127.0.0.1:$SNMPX_LISTEN" < /dev/null > "$DIR/snmp_exporter.log" 2>&1 &
     echo $! > "$DIR/snmp_exporter.pid"
   fi
+  if [ "$PROBES" != 0 ]; then
+    nohup "$BBX_BIN" --config.file="$DIR/blackbox.yml" --web.listen-address="127.0.0.1:$BBX_LISTEN" \
+        < /dev/null > "$DIR/blackbox_exporter.log" 2>&1 &
+    echo $! > "$DIR/blackbox_exporter.pid"
+  fi
   if [ -n "$LOKI" ]; then
     nohup "$LOKI_BIN" -config.file="$DIR/loki.yml" < /dev/null > "$DIR/loki.log" 2>&1 &
     echo $! > "$DIR/loki.pid"
@@ -646,7 +874,7 @@ start_all() {
     echo $! > "$DIR/grafana.pid"
   fi
   cd - > /dev/null
-  ok "gnmic(:$GNMIC_LISTEN)と Prometheus(:$PROM_LISTEN)${SNMP_COMMUNITY:+と snmp_exporter(:$SNMPX_LISTEN)}${LOKI:+と Loki(:$LOKI_LISTEN)・Grafana(:$GRAFANA_LISTEN)}を起動しました"
+  ok "gnmic(:$GNMIC_LISTEN)と Prometheus(:$PROM_LISTEN)${SNMP_COMMUNITY:+と snmp_exporter(:$SNMPX_LISTEN)}${bbx_port:+と blackbox_exporter(:$BBX_LISTEN)}${LOKI:+と Loki(:$LOKI_LISTEN)・Grafana(:$GRAFANA_LISTEN)}を起動しました"
 }
 
 # gnmic のログから、よくある失敗の原因を出す
@@ -688,6 +916,7 @@ check() {
   if [ "${n_gnmic:-0}" -gt 0 ]; then ok "gnmic が装置から受け取ったポート: $n_gnmic"; else ng 'gnmic が装置から値を受け取れていません'; diagnose; fi
   if [ "$up" = 1 ]; then ok 'Prometheus が gnmic から取れています(up=1)'; else ng "Prometheus が gnmic を取れていません(up=${up:-なし})"; hint "Prometheus のログ: tail -n 20 $DIR/prometheus.log"; fi
   [ -z "$SNMP_COMMUNITY" ] || check_snmp
+  [ "$PROBES" = 0 ] || check_probes
   [ -z "$LOKI" ] || check_loki_grafana
   if [ "${n_prom:-0}" -gt 0 ]; then
     ok "Prometheus に入ったポート: $n_prom"
@@ -714,6 +943,28 @@ check_snmp() {
     ng "ヴァルハラが SNMP を取れていません(up=${sup:-なし})。gNMI の表示はこのまま続けます"
     hint 'community の綴り・装置の snmp-server community・ACL(この PC の IP を許可しているか)を確かめてください'
     hint "snmp_exporter のログ: tail -n 20 $DIR/snmp_exporter.log"
+  fi
+}
+
+# 能動監視(blackbox_exporter → ヴァルハラ)。失敗しても gNMI の表示は続ける
+check_probes() {
+  local i n='' bad='' ping=''
+  for ((i = 0; i < 30; i += 5)); do
+    n=$(prom_query 'count(probe_success{job="blackbox"})' | grep -o '"value":\[[^]]*,"[0-9]*"' | grep -o '"[0-9]*"$' | tr -d '"' || true)
+    [ "${n:-0}" -gt 0 ] && break
+    sleep 5
+  done
+  if [ "${n:-0}" -gt 0 ]; then
+    bad=$(prom_query 'probe_success{job="blackbox"} == 0' | grep -o '"probe_name":"[^"]*"' | sed 's/"probe_name":"//; s/"$//' | paste -sd, - || true)
+    ok "能動監視: $n 件をヴァルハラが調べています${bad:+(失敗: $bad)}"
+    ping=$(prom_query 'probe_success{job="blackbox",module="icmp"} == 0' | grep -c '"module":"icmp"' || true)
+    if [ "${ping:-0}" -gt 0 ] && grep -q 'operation not permitted\|permission denied' "$DIR/blackbox_exporter.log" 2>/dev/null; then
+      hint "ping を打つ権限がありません。次のどちらかを 1 回だけ: sudo setcap cap_net_raw+ep $BBX_BIN"
+      hint "  または sudo sysctl -w net.ipv4.ping_group_range='0 2147483647'"
+    fi
+  else
+    ng '能動監視: ヴァルハラに probe_success が入っていません'
+    hint "blackbox_exporter のログ: tail -n 20 $DIR/blackbox_exporter.log"
   fi
 }
 
@@ -744,8 +995,10 @@ status() {
   local f
   [ ! -f "$DIR/snmp-auth.yml" ] || SNMP_COMMUNITY=on   # up で SNMP を入れていれば、その確認もする
   [ ! -f "$DIR/loki.pid" ] || LOKI=1
-  for f in gnmic prometheus snmp_exporter loki grafana; do
+  [ -f "$DIR/blackbox.yml" ] || PROBES=0
+  for f in gnmic prometheus snmp_exporter blackbox_exporter loki grafana; do
     [ "$f" != snmp_exporter ] || [ -f "$DIR/snmp-auth.yml" ] || continue
+    [ "$f" != blackbox_exporter ] || [ -f "$DIR/blackbox.yml" ] || continue
     case "$f" in loki|grafana) [ -n "$LOKI" ] || continue ;; esac
     if pid_alive "$DIR/$f.pid"; then ok "$f: 動いています(pid $(cat "$DIR/$f.pid"))"; else ng "$f: 止まっています"; fi
   done
@@ -758,6 +1011,7 @@ next_steps() {
 ここまでできました。続きは次のとおりです。
   Prometheus の画面:   http://localhost:$PROM_LISTEN/targets
   流量を見る(Graph):   rate(interfaces_interface_state_counters_in_octets[1m]) * 8
+  能動監視の結果:       probe_success{job="blackbox"}(警報: http://localhost:$PROM_LISTEN/alerts)
   ニルヴァーナの設定:   $DIR/nirvana.yaml(つながり links は手で足す)
 ${LOKI:+  Grafana:             http://localhost:$GRAFANA_LISTEN/d/nirvana-gnmi(編集は admin / admin)
   syslog を Loki へ:   nirvana.yaml の sources.syslog に loki_push: http://127.0.0.1:$LOKI_LISTEN
@@ -791,6 +1045,12 @@ case "$cmd" in
       SNMP_COMMUNITY=saved
       SNMPX_BIN="$DIR/snmp_exporter-$SNMPX_VERSION.linux-amd64/snmp_exporter"
       [ -x "$SNMPX_BIN" ] || SNMP_COMMUNITY=''
+    fi
+    PROBES=0
+    if [ -f "$DIR/blackbox.yml" ]; then
+      PROBES=1
+      BBX_BIN="$DIR/blackbox_exporter-$BBX_VERSION.linux-amd64/blackbox_exporter"
+      [ -x "$BBX_BIN" ] || PROBES=0
     fi
     if [ -f "$DIR/loki.yml" ]; then
       LOKI=1

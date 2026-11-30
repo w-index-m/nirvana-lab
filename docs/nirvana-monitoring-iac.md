@@ -207,6 +207,14 @@ $ snmpget -v3 ... --clientaddr=10.99.0.9 10.240.12.1 sysName.0            → Ti
 - **撮影の手順の誤り**: ACL で収集元を外した時間がニルヴァーナの判定の周期(10秒)より短く、「警」が出る前に戻していました。「警」が出たのを確かめてから戻すようにしました。
 
 
+## 能動監視と BGP(ヴァルハラの拡張)
+
+- blackbox_exporter(:9118)で ping・DNS・TLS・HTTP をこちらから調べます。宛先は `prometheus/probes/*.yml` に書きます。
+- snmp_exporter の BGP4-MIB で BGP の隣接と張り直しの回数を取ります。ラボは CR1(AS65001)⇄ CR2(AS65002)です。
+- `./deploy.sh check` は BGP の断と復旧、DNS の遅延・HTTP 500 の検知まで確かめます(19 項目)。
+
+詳細とライブ検証の記録は [valhalla-active-monitoring.md](valhalla-active-monitoring.md) にあります。
+
 ## テスト
 
 `tests/test_flow_export_and_nirvana_iac.py` で確かめていること:

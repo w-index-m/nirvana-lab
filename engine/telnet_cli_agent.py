@@ -91,7 +91,12 @@ class TelnetCliServer:
             except Exception:  # noqa: BLE001
                 pass
             from engine import login_guard as _lg
-            if _lg.is_quiet(self.device_id, self.state) or _lg.vty_denied(self.device_id, self.state, addr[0]):  # Quiet Mode / access-class
+            try:
+                _here = client.getsockname()
+            except OSError:
+                _here = (None, getattr(self, 'port', 23))
+            if _lg.is_quiet(self.device_id, self.state) or _lg.vty_denied(  # Quiet Mode / access-class
+                    self.device_id, self.state, addr[0], addr[1], _here[0], _here[1]):
                 try:
                     client.close()
                 except OSError:
