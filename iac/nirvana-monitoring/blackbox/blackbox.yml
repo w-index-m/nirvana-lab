@@ -1,0 +1,55 @@
+# blackbox_exporter の設定(ヴァルハラの能動監視)
+#
+# 実トラフィックを待たず、こちらから調べる(合成監視)。どの宛先をどのモジュールで調べるかは
+# ../prometheus/probes/*.yml に書く(module ラベルでここの名前を選ぶ)。
+#
+#   icmp        ping の疎通と往復時間(ロスと揺らぎはヴァルハラ側で avg/stddev_over_time から計算)
+#   dns_lab     名前解決の遅延と失敗(宛先は DNS サーバー。問い合わせる名前はモジュールに書く)
+#   tls_expiry  証明書の残り日数を読む(検証はしない。自己署名でも期限は読める)
+#   tls_verify  証明書をきちんと検証する(期限切れ・名前違い・信頼できない CA で失敗 = 設定ミスの検知)
+#   http_2xx    外から見た応答時間(DNS・接続・TLS・処理・転送の段階別)と状態コード
+modules:
+  icmp:
+    prober: icmp
+    timeout: 5s
+    icmp:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+
+  dns_lab:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: www.nirvana.lab        # 実機環境では監視したい名前に変える(名前ごとにモジュールを分ける)
+      query_type: A
+      valid_rcodes: [NOERROR]
+      preferred_ip_protocol: ip4
+      transport_protocol: udp
+      validate_answer_rrs:
+        fail_if_not_matches_regexp: [".*\tIN\tA\t.*"]
+
+  tls_expiry:
+    prober: tcp
+    timeout: 5s
+    tcp:
+      tls: true
+      preferred_ip_protocol: ip4
+      tls_config:
+        insecure_skip_verify: true
+
+  tls_verify:
+    prober: tcp
+    timeout: 5s
+    tcp:
+      tls: true
+      preferred_ip_protocol: ip4
+
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+      follow_redirects: true
+      tls_config:
+        insecure_skip_verify: true       # 証明書の正しさは tls_verify で見る。ここは応答時間だけ

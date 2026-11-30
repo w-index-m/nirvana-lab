@@ -24,6 +24,8 @@ RULES = {
     'valhalla': {'name': 'ヴァルハラ(Prometheus)の警報', 'severity': 'medium', 'cooldown': 0, 'source': 'VALHALLA'},
     'nirvana_rule': {'name': 'ニルヴァーナのアラートルール', 'severity': 'medium', 'cooldown': 0, 'source': 'RULE'},
     'cpu_high': {'name': 'CPU 高負荷', 'severity': 'warning', 'cooldown': 300, 'source': 'NET'},
+    'probe_fail': {'name': '能動監視の失敗', 'severity': 'medium', 'cooldown': 0, 'source': 'NET'},
+    'bgp_down': {'name': 'BGP 隣接断', 'severity': 'medium', 'cooldown': 0, 'source': 'NET'},
     'ext_sensor': {'name': 'セキュリティ製品のアラート', 'severity': 'medium', 'cooldown': 30, 'source': 'SENSOR'},
     'wan_slow': {'name': '回線の遅延', 'severity': 'warning', 'cooldown': 300, 'source': 'NET'},
     'wan_loss': {'name': '回線のパケットロス', 'severity': 'warning', 'cooldown': 300, 'source': 'NET'},

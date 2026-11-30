@@ -57,6 +57,22 @@ groups:
         annotations:
           summary: "{{ $labels.router }} の OSPF 隣接 {{ $labels.ospfNbrRtrId }} ({{ $labels.ospfNbrIpAddr }}) が Full でない"
 
+  # ── BGP の隣接(BGP4-MIB)──────────────────────────────────
+  # bgpPeerState は 6 が established。Established になった回数が短い間に増えるのはフラップ
+  - name: cisco-bgp
+    rules:
+      - alert: CiscoBgpPeerDown
+        expr: bgpPeerState != 6
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.router }} の BGP 隣接 {{ $labels.bgpPeerRemoteAddr }} (AS {{ $labels.bgpPeerRemoteAs }}) が Established でない"
+      - alert: CiscoBgpPeerFlapping
+        expr: increase(bgpPeerFsmEstablishedTransitions[15m]) >= 3
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.router }} の BGP 隣接 {{ $labels.bgpPeerRemoteAddr }} が 15 分で {{ $value | printf \"%.0f\" }} 回張り直し(フラップ)"
+
   # ── ヴァルハラ × ニルヴァーナ ──────────────────────────────
   # ニルヴァーナ(Cyber View)が /metrics で出す判断(netlab_*)を使う。発報した警報は
   # ニルヴァーナが取り込み、「警」の花に VALHALLA の花びらで出す(⑤)。

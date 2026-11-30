@@ -7,6 +7,7 @@ import asyncio
 import ipaddress
 import time
 import random
+import re
 from typing import Dict, List, Optional, Callable, Any
 from dataclasses import dataclass, field
 from collections import defaultdict
@@ -2633,6 +2634,7 @@ class BgpSession:
     graceful_restart: bool = False  # セッション断時に経路をすぐ消さず stale化
     llgr: bool = False               # stale化後、タイマーで消さず明示撤回まで保持
     restart_time: int = 120          # GR: この秒数以内に再確立しなければ本当に撤去
+    established_count: int = 0       # Established になった回数(BGP4-MIB bgpPeerFsmEstablishedTransitions)
 
 @dataclass
 class BgpRoute:
@@ -3034,6 +3036,7 @@ class BgpEngine:
 
         session.state = 'Established'
         session.uptime = time.time()
+        session.established_count += 1
         await vnet.send_to(device_id, {
             'type': 'bgp_state', 'neighbor_id': neighbor_id, 'state': 'Established',
             'message': f'%BGP-5-ADJCHANGE: neighbor {session.hostname} Up'
@@ -3043,6 +3046,7 @@ class BgpEngine:
         if nbr_session:
             nbr_session.state = 'Established'
             nbr_session.uptime = time.time()
+            nbr_session.established_count += 1
             await vnet.send_to(neighbor_id, {
                 'type': 'bgp_state', 'neighbor_id': device_id, 'state': 'Established',
                 'message': f'%BGP-5-ADJCHANGE: neighbor {n["hostname"]} Up'
@@ -7356,6 +7360,31 @@ class SnmpAgent:
                     mib.append((f'{nb_oid}.2.{idx}', 'INTEGER', '0'))               # ospfNbrAddressLessIndex
                     mib.append((f'{nb_oid}.3.{idx}', 'IpAddress', nb.router_id))    # ospfNbrRtrId
                     mib.append((f'{nb_oid}.6.{idx}', 'INTEGER', str(st_num.get(nb.state, 1))))  # ospfNbrState
+        # ── BGP4-MIB (RFC 4273, 1.3.6.1.2.1.15) ──
+        # 監視基盤(snmp_exporter → ヴァルハラ)から BGP の隣接を読めるようにする。
+        # bgpLocalAs と bgpPeerTable(index = 相手の IP)の bgpPeerState(1=idle … 6=established)・
+        # bgpPeerAdminStatus・bgpPeerRemoteAddr・bgpPeerRemoteAs・bgpPeerFsmEstablishedTransitions・
+        # bgpPeerFsmEstablishedTime(秒)
+        bn = bgp_engine.nodes.get(device_id)
+        if bn is not None and bn.get('enabled'):
+            mib.append(('1.3.6.1.2.1.15.2.0', 'INTEGER', str(int(bn.get('local_as') or 0))))
+            bst = {'Idle': 1, 'Connect': 2, 'Active': 3, 'OpenSent': 4, 'OpenConfirm': 5, 'Established': 6}
+            for nid, ses in sorted(list(bn.get('sessions', {}).items()), key=lambda kv: kv[1].neighbor_ip or kv[0]):
+                pip = ses.neighbor_ip
+                if not pip:
+                    pi = icmp_engine.device_ips.get(nid, {})
+                    pip = next(iter(pi.get('ips', {})), '') if isinstance(pi, dict) else ''
+                if not re.fullmatch(r'\d+\.\d+\.\d+\.\d+', pip or ''):
+                    continue
+                po = '1.3.6.1.2.1.15.3.1'
+                up = int(time.time() - ses.uptime) if ses.state == 'Established' and ses.uptime else 0
+                mib.append((f'{po}.1.{pip}', 'IpAddress', ses.neighbor_id if re.fullmatch(r'[\d.]+', ses.neighbor_id or '') else pip))  # bgpPeerIdentifier
+                mib.append((f'{po}.2.{pip}', 'INTEGER', str(bst.get(ses.state, 1))))         # bgpPeerState
+                mib.append((f'{po}.3.{pip}', 'INTEGER', '2'))                                 # bgpPeerAdminStatus start
+                mib.append((f'{po}.7.{pip}', 'IpAddress', pip))                               # bgpPeerRemoteAddr
+                mib.append((f'{po}.9.{pip}', 'INTEGER', str(int(ses.remote_as or 0))))       # bgpPeerRemoteAs
+                mib.append((f'{po}.15.{pip}', 'Counter32', str(ses.established_count)))      # bgpPeerFsmEstablishedTransitions
+                mib.append((f'{po}.16.{pip}', 'Gauge32', str(up)))                            # bgpPeerFsmEstablishedTime
         # ── IP-FORWARD-MIB(RFC 4292): 経路表 ──
         # 監視側(ニルヴァーナのスタンドアロン版など)が定期的に取り、経路の追加・削除・変更を「情」として出す。
         # 新しい inetCidrRouteTable(4.24.7)と、古い機種向けの ipCidrRouteTable(4.24.4)の両方を出す。

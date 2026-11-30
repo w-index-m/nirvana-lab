@@ -1,0 +1,22 @@
+# 能動監視の宛先(blackbox_exporter)。module で blackbox/blackbox.yml のモジュールを選ぶ。
+# device はニルヴァーナの devices[].id(画面でどの装置の上に出すか)。probe_name は画面に出す名前。
+# ラボの宛先は lab/probe_targets.py(DNS・HTTPS・HTTP の小さなサーバー)。実機なら書き換える。
+#
+# 注: ラボの装置 IP はホストの lo に載っているので、ping は装置を shutdown しても OS が返事をする
+#     (ラボで ping の失敗を見るには、どこにも無い IP を足す)。実機ではそのまま疎通の監視になる。
+- targets: [10.240.12.1]
+  labels: {module: icmp, device: cr1, probe_name: CR1 ping}
+- targets: [10.240.12.2]
+  labels: {module: icmp, device: cr2, probe_name: CR2 ping}
+- targets: [10.240.99.3]
+  labels: {module: icmp, device: nx1, probe_name: NX1 ping}
+- targets: [127.0.0.1:5353]
+  labels: {module: dns_lab, probe_name: 社内 DNS(www.nirvana.lab)}
+- targets: [127.0.0.1:8443]
+  labels: {module: tls_expiry, probe_name: ポータルの証明書}
+- targets: [127.0.0.1:8443]
+  labels: {module: tls_verify, probe_name: ポータルの証明書の検証}
+- targets: [http://127.0.0.1:8088/]
+  labels: {module: http_2xx, probe_name: ポータル(トップ)}
+- targets: [http://127.0.0.1:8088/slow]
+  labels: {module: http_2xx, probe_name: ポータル(検索)}

@@ -3,6 +3,7 @@
 #   Cisco / Nexus(エミュレータ, 実 SNMP UDP/161) <─ SNMP ─ snmp_exporter :9117
 #                                                            ^
 #                       ヴァルハラ(Prometheus) :9091 ─────────┘ (15秒ごと)
+#                              └─▶ blackbox_exporter :9118 ─ ping / DNS / TLS / HTTP をこちらから調べる(能動監視)
 #   装置の syslog ─UDP/5515─▶ syslog-bridge ─▶ Loki :3101
 #   装置の sFlow ─UDP/6343─┐
 #   装置の NetFlow ─UDP/2055┼─▶ ニルヴァーナ :8090(スタンドアロン版)
@@ -27,6 +28,19 @@ services:
       - ../cisco-traffic-monitoring/snmp_exporter/snmp.yml:/etc/snmp_exporter/snmp.yml:ro
     restart: unless-stopped
 
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.25.0
+    container_name: nvm-blackbox-exporter
+    network_mode: host
+    user: root                 # ICMP(ping)は raw ソケットが要る
+    cap_add: [NET_RAW]
+    command:
+      - --config.file=/etc/blackbox_exporter/blackbox.yml
+      - --web.listen-address=:9118
+    volumes:
+      - ./blackbox/blackbox.yml:/etc/blackbox_exporter/blackbox.yml:ro
+    restart: unless-stopped
+
   valhalla:
     image: prom/prometheus:v2.54.1
     container_name: nvm-valhalla
@@ -41,8 +55,10 @@ services:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../cisco-traffic-monitoring/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
       - ./prometheus/targets:/etc/prometheus/targets:ro
+      - ./prometheus/probes:/etc/prometheus/probes:ro
+      - ./prometheus/active_rules.yml:/etc/prometheus/active_rules.yml:ro
       - valhalla-data:/prometheus
-    depends_on: [snmp-exporter]
+    depends_on: [snmp-exporter, blackbox-exporter]
     restart: unless-stopped
 
   loki:

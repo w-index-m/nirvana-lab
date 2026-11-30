@@ -54,3 +54,6 @@ data/world/
 
 # 自律型ラボ検証の証跡
 autolab_runs/
+
+# 能動監視のラボ用サーバー(iac/nirvana-monitoring/lab/probe_targets.py)の状態
+iac/nirvana-monitoring/lab/.probe_*

@@ -425,7 +425,7 @@
   const RULE_CODE = { valhalla: 'VH', nirvana_rule: 'RULE', conn_scan: 'PSCAN', scan: 'SCAN', unreach_burst: 'UNRCH', flood: 'FLOOD', large_icmp: 'MTU', link_down: 'LINK', snmp_lost: 'SNMP', fw_shun: 'SHUN', syslog_error: 'ERR',
     if_flap: 'IF FLAP', ospf_flap: 'OSPF FLAP', bgp_flap: 'BGP FLAP', eigrp_flap: 'EIGRP FLAP', fhrp_flap: 'FHRP FLAP',
     stp_tc_flap: 'STP TC', stp_root_flap: 'STP ROOT', mac_flap: 'MAC FLAP', errdisable_flap: 'ERRDIS', route_flap: 'RT FLAP',
-    cpu_high: 'CPU HIGH', wan_slow: 'WAN SLOW', wan_loss: 'WAN LOSS' };
+    cpu_high: 'CPU HIGH', wan_slow: 'WAN SLOW', wan_loss: 'WAN LOSS', probe_fail: 'PROBE', bgp_down: 'BGP' };
   const SEV_COL = { high: '#ff3b4e', medium: '#ffab2e', warning: '#ffab2e', low: '#ffe14d' };
 
   // ── 表示状態: prefix = 選んだオクテット列 (長さ0〜3) / host = ホストビュー ──
@@ -738,7 +738,7 @@
   let health = null;
   const H_COL = { ok: '#3dff9a', warn: '#ffab2e', crit: '#ff3b4e' };
   const H_JA = { ok: '正常', warn: '注意', crit: '異常' };
-  const H_ICON = { network: 'NET', traffic: 'TRF', security: 'SEC', syslog: 'LOG' };
+  const H_ICON = { network: 'NET', traffic: 'TRF', security: 'SEC', syslog: 'LOG', active: 'PRB' };
   async function pollHealth() {
     try { health = await api('/api/traffic/health?window=300'); } catch (e) { /* 次の周期で再試行 */ }
   }
@@ -927,7 +927,7 @@
     AI: { label: 'AI', sub: 'AI のログ解析', col: '#9b4dff' },
   };
   const SOURCE_OF = { conn_scan: 'IDS', scan: 'IDS', unreach_burst: 'IDS', flood: 'IDS', large_icmp: 'IDS',
-    fw_shun: 'FW', syslog_error: 'SYSLOG', link_down: 'NET', route_flap: 'NET', valhalla: 'VALHALLA', nirvana_rule: 'RULE',
+    fw_shun: 'FW', syslog_error: 'SYSLOG', link_down: 'NET', route_flap: 'NET', probe_fail: 'NET', bgp_down: 'NET', valhalla: 'VALHALLA', nirvana_rule: 'RULE',
     darknet_scan: 'DARKNET', darknet_backscatter: 'DARKNET', darknet_misconfig: 'DARKNET', darknet_reflection: 'DARKNET',
     login_brute: 'IDS', login_after_fail: 'IDS', exfil: 'IDS', nexus_finding: 'NEXUS', ext_sensor: 'SENSOR', l2_loop: 'LOOP',
     ihr_outage: 'WORLD', ihr_delay: 'WORLD', radar_anomaly: 'WORLD', ai_finding: 'AI' };
@@ -4056,7 +4056,8 @@
   let routeSeq = -1;
   const ROUTE_STYLE = { add: ['#33d6ff', 'INFO ROUTE ADD'], del: ['#9aa4b8', 'INFO ROUTE DEL'], change: ['#7fb2ff', 'INFO ROUTE CHG'],
     cpu_up: ['#ffab2e', 'INFO CPU UP'], cpu_ok: ['#3dff9a', 'INFO CPU OK'],
-    link_up: ['#3dff9a', 'INFO LINK UP'], snmp_ok: ['#3dff9a', 'INFO SNMP OK'], zbx_ok: ['#3dff9a', 'INFO RESOLVED'] };
+    link_up: ['#3dff9a', 'INFO LINK UP'], snmp_ok: ['#3dff9a', 'INFO SNMP OK'], zbx_ok: ['#3dff9a', 'INFO RESOLVED'],
+    probe_ok: ['#3dff9a', 'INFO PROBE OK'], bgp_up: ['#3dff9a', 'INFO BGP UP'] };
   async function pollRoutes() {
     try {
       const d = await api(`/api/traffic/routes?since=${Math.max(0, routeSeq)}&limit=200`);

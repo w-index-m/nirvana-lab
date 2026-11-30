@@ -1,10 +1,12 @@
-# ヴァルハラ(Prometheus): snmp_exporter 経由で装置の IF-MIB・CPU・OSPF-MIB を読む
+# ヴァルハラ(Prometheus): snmp_exporter 経由で装置の IF-MIB・CPU・OSPF-MIB・BGP4-MIB を読み、
+# blackbox_exporter で ping・DNS・TLS・HTTP をこちらから調べる(能動監視)
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
 rule_files:
   - /etc/prometheus/alert_rules.yml
+  - /etc/prometheus/active_rules.yml
 
 scrape_configs:
   - job_name: cisco-snmp          # ニルヴァーナの sources.prometheus.job と同じ名前
@@ -24,6 +26,27 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: 127.0.0.1:9117
+
+  - job_name: blackbox            # 能動監視。ニルヴァーナの sources.prometheus.probe_job と同じ名前
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    metrics_path: /probe
+    file_sd_configs:
+      - files: [/etc/prometheus/probes/*.yml]
+        refresh_interval: 30s
+    relabel_configs:
+      - source_labels: [module]
+        target_label: __param_module
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9118
+
+  - job_name: blackbox-exporter
+    static_configs:
+      - targets: [127.0.0.1:9118]
 
   - job_name: snmp-exporter
     static_configs:

@@ -78,6 +78,9 @@ class Collector:
         self._zbx_hosts = {}
         self._prev_down = {}
         self._prev_lost = set()
+        self.active = {'probes': [], 'bgp': [], 't': 0}   # ヴァルハラの能動監視(blackbox)と BGP の隣接
+        self._prev_probe = {}                # {(instance, module): 成功したか}
+        self._prev_bgp = {}                  # {(instance, peer): established か}
         self.notes = {}                      # エラーではないが知らせたいこと(Cacti の DB から何本対応づけたか 等)
         self.hist = defaultdict(lambda: deque(maxlen=400))
         self.valhalla_alerts = AlertImporter()
@@ -436,15 +439,101 @@ class Collector:
         if not self.prom:
             return
         try:
-            self.valhalla_alerts.run(V.firing_alerts(self.prom.url), self.analytics, self.dev_of)
+            skip = set()
+            if self.active.get('probes'):
+                skip.add('ValhallaProbeFailed')      # 能動監視の失敗は poll_active が「警」にする
+            if self.active.get('bgp'):
+                skip.add('CiscoBgpPeerDown')         # BGP 隣接断も同じ
+            self.valhalla_alerts.run(V.firing_alerts(self.prom.url), self.analytics, self.dev_of, skip=skip)
             self.errors.pop('valhalla_alerts', None)
         except Exception as e:  # noqa: BLE001
             self.errors['valhalla_alerts'] = str(e)[:200]
+
+    # ── 能動監視と BGP(ヴァルハラから) ──
+    ACTIVE_WARN = {'loss': 0.2, 'jitter_ms': 30, 'dns_ms': 500, 'http_ms': 1000, 'cert_days': 30}
+    MODULE_JA = {'icmp': 'ping', 'dns': 'DNS', 'tls_expiry': '証明書', 'tls_verify': '証明書の検証',
+                 'http': 'HTTP', 'tcp': 'TCP'}
+
+    @classmethod
+    def module_ja(cls, m):
+        for k, v in cls.MODULE_JA.items():
+            if m == k or m.startswith(k + '_') or m.startswith(k):
+                return v
+        return m
+
+    @classmethod
+    def probe_issues(cls, p):
+        """1 行の能動監視の結果から、気になる点を返す([('crit'|'warn', 文)])"""
+        w = cls.ACTIVE_WARN
+        out = []
+        if not p.get('success'):
+            if p['module'].startswith('tls_verify'):
+                out.append(('warn', '証明書の検証に失敗(期限・名前・信頼できない CA のどれか)'))
+            else:
+                out.append(('crit', f"{cls.module_ja(p['module'])} が失敗"))
+        if p.get('loss') is not None and w['loss'] < p['loss'] < 1:
+            out.append(('warn', f"ロス {p['loss'] * 100:.0f}%(5分)"))
+        if p.get('jitter_ms') is not None and p['jitter_ms'] > w['jitter_ms']:
+            out.append(('warn', f"揺らぎ {p['jitter_ms']:.0f}ms"))
+        if p.get('dns_ms') is not None and p['dns_ms'] > w['dns_ms']:
+            out.append(('warn', f"名前解決 {p['dns_ms']:.0f}ms"))
+        if p.get('http_ms') is not None and p['http_ms'] > w['http_ms']:
+            out.append(('warn', f"応答 {p['http_ms'] / 1000:.1f}秒"))
+        if p.get('http_code') and p['http_code'] >= 400:
+            out.append(('warn', f"HTTP {int(p['http_code'])}"))
+        if p.get('cert_days') is not None and p['module'].startswith('tls_expiry'):
+            if p['cert_days'] <= 0:
+                out.append(('crit', '証明書の期限切れ'))
+            elif p['cert_days'] < w['cert_days']:
+                out.append(('warn', f"証明書の残り {p['cert_days']:.0f} 日"))
+        return out
+
+    def poll_active(self, now=None):
+        """ヴァルハラから能動監視(blackbox)と BGP の隣接を読み、変化を「警」「情」にする"""
+        if not self.prom:
+            return
+        now = time.time() if now is None else now
+        try:
+            probes = self.prom.probes()
+            bgp = self.prom.bgp_peers()
+            self.errors.pop('active', None)
+        except Exception as e:  # noqa: BLE001
+            self.errors['active'] = str(e)[:200]
+            return
+        self.active = {'probes': probes, 'bgp': bgp, 't': now}
+        H = lambda d: (self.devs.get(d) or {}).get('hostname', d)  # noqa: E731
+        for p in probes:
+            if p['module'].startswith('tls_verify'):
+                continue                    # 検証の失敗は「注」(状態ボード)で見せる。ヴァルハラの警報も来る
+            k = (p['instance'], p['module'])
+            dev = self.dev_of(p.get('device'), p['instance']) or p.get('device') or None
+            was = self._prev_probe.get(k)
+            if was is not None and was and not p['success']:
+                self.analytics.fire('probe_fail', '|'.join(k), dev, None,
+                                    f"{p['name']} ({p['instance']}) の {self.module_ja(p['module'])} 監視が失敗", now=now)
+            elif was is False and p['success']:
+                self.snmp.watch.note(dev or p['instance'], H(dev) if dev else p['name'], 'probe_ok',
+                                     f"{p['name']} の {self.module_ja(p['module'])} が戻った", code='PROBE', now=now)
+            self._prev_probe[k] = p['success']
+        for b in bgp:
+            k = (b['instance'], b['peer'])
+            dev = self.dev_of(b['router'], b['instance'])
+            peer = self.dev_of(b['peer'])
+            was = self._prev_bgp.get(k)
+            if was and not b['established']:
+                self.analytics.fire('bgp_down', '|'.join(k), dev, peer,
+                                    f"{b['router'] or b['instance']} の BGP 隣接 {b['peer']} (AS {b['remote_as']}) が "
+                                    f"Established でない(state {b['state']})", now=now)
+            elif was is False and b['established']:
+                self.snmp.watch.note(dev or b['instance'], H(dev) if dev else b['router'], 'bgp_up',
+                                     f"BGP 隣接 {b['peer']} (AS {b['remote_as']}) が Established に戻った", code='BGP', now=now)
+            self._prev_bgp[k] = b['established']
 
     def tick(self):
         self.poll_logs()
         self.poll_zabbix_problems()
         self.poll_zabbix_logs()
+        self.poll_active()
         self.poll_valhalla_alerts()
         snap = self.snapshot(60)
         now = snap['now']
@@ -559,8 +648,16 @@ class Collector:
         zp = [{'severity': S.ZBX_SEVERITY.get(p['severity'], 'warning'), 'src': p['dev'] or p['host'], 'detail': p['name']}
               for p in sorted(self._zbx_open.values(), key=lambda p: p['clock'])]
         down = [f"{x['host_a']} ⇄ {x['host_b']}" for x in links if x['down']]
-        st = 'crit' if down or unreachable or any(a['severity'] == 'high' for a in zp) else 'warn' if zp else 'ok'
+        bgp = self.active.get('bgp') or []
+        bgp_bad = [b for b in bgp if not b['established']]
+        bgp_flap = [b for b in bgp if b['established'] and b.get('flaps', 0) >= 3]
+        st = ('crit' if down or unreachable or bgp_bad or any(a['severity'] == 'high' for a in zp)
+              else 'warn' if zp or bgp_flap else 'ok')
         summ = []
+        if bgp_bad:
+            summ.append(f'BGP 断 {len(bgp_bad)}')
+        if bgp_flap:
+            summ.append(f'BGP フラップ {len(bgp_flap)}')
         if down:
             summ.append(f'リンク断 {len(down)}本')
         if unreachable:
@@ -568,13 +665,19 @@ class Collector:
         if zp:
             summ.append(f'Zabbix の問題 {len(zp)}件')
         cats.append({'key': 'network', 'label': 'ネットワーク', 'state': st,
-                     'summary': ' ・ '.join(summ) if summ else f'リンク {len(links)}本 すべて up',
+                     'summary': ' ・ '.join(summ) if summ else (f'リンク {len(links)}本 すべて up'
+                                                              + (f' ・ BGP {len(bgp)} 隣接' if bgp else '')),
                      'unreachable': unreachable,
                      'details': ([f"応答なし: {u['hostname']} ({u['instance']})" for u in unreachable]
                                  + [f'断: {x}' for x in down][:5]
                                  + [f"検知: {x['host_a']} ⇄ {x['host_b']} = {' / '.join(x['down_sources'])}"
                                     for x in links if x['down']][:3]
-                                 + [f"Zabbix: {H(a['src'])} {a['detail'][:60]}" for a in zp[-3:]])[:6]})
+                                 + [f"BGP 断: {b['router'] or b['instance']} → {b['peer']} (AS {b['remote_as']}) state {b['state']}"
+                                    for b in bgp_bad][:3]
+                                 + [f"BGP フラップ: {b['router'] or b['instance']} → {b['peer']} 15分で {b['flaps']} 回"
+                                    for b in bgp_flap][:2]
+                                 + [f"Zabbix: {H(a['src'])} {a['detail'][:60]}" for a in zp[-3:]])[:6],
+                     'bgp': {'peers': len(bgp), 'down': len(bgp_bad), 'flapping': len(bgp_flap)}})
         peak = max(links, key=lambda x: x['util'], default=None)
         pu = peak['util'] if peak else 0.0
         st = 'crit' if pu >= UTIL_CRIT else 'warn' if pu >= UTIL_WARN else 'ok'
@@ -600,6 +703,15 @@ class Collector:
                      'details': ([f"フラップ {H(a['src'])}: {a['name']} ({a['detail'][:60]})" for a in flaps[-3:]]
                                  + [f"{x['host']}: {x['msg'][:90]}" for x in (err + warn)[-4:]])[:5],
                      'flaps': len(flaps)})
+        probes = self.active.get('probes') or []
+        if probes:                  # 能動監視(ヴァルハラの blackbox)。無ければ観点ごと出さない
+            iss = [(p, lv, t) for p in probes for lv, t in self.probe_issues(p)]
+            st = 'crit' if any(lv == 'crit' for _p, lv, _t in iss) else 'warn' if iss else 'ok'
+            ok_n = sum(1 for p in probes if not self.probe_issues(p))
+            cats.append({'key': 'active', 'label': '能動監視', 'state': st, 'source': 'valhalla',
+                         'summary': f'{ok_n}/{len(probes)} 正常' + (f' ・ 問題 {len(iss)}件' if iss else ''),
+                         'details': [f"{p['name']}: {t}" for p, _lv, t in
+                                     sorted(iss, key=lambda x: x[1] != 'crit')][:5]})
         overall = max((c['state'] for c in cats), key=lambda v: rank[v])
         metrics = '+'.join(snap['sources_used']) or ('prometheus' if self.prom else 'zabbix' if self.zbx else 'none')
         return {'overall': overall, 'categories': cats, 'window': window, 'now': now, 'mode': self.mode(),
