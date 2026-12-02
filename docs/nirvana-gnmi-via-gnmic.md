@@ -263,7 +263,15 @@ SNMP で取れない装置は出さない)。ラボの模擬 Cisco を設定画�
 3650 の設定が再起動で消えるとき: パスワードリカバリの後は `SWITCH_IGNORE_STARTUP_CFG="1"` のまま残る(`show romvar | include IGNORE`)。
 `no system ignore startupconfig switch all` → `write memory` で `"0"` に戻る(実機で確認)。
 - 「停止」で全部止まります。前に手で起動した gnmic・Prometheus があるときは、「手で起動したものを止める」を押します。
-- 見るポートとユーザーは「詳しい設定」で変えられます。前回の IP・ポート・ユーザーは覚えますが、パスワードは保存しません。
+- 見るポートとユーザーは「詳しい設定」で変えられます。前回の IP・ポート・ユーザーは覚えます(`last.json`、パスワードは書かない)。
+- **ログイン情報の保存・読み込み・削除**(版 17): パスワード欄の下の 3 つのボタン。
+  - 「ログイン情報を保存」: 入れたユーザー・パスワード・SNMP community を `~/.nirvana-gnmi/nirvana.env`(本人だけ読める 600、鍵・トークンと同じ場所)に保存。空の欄は前の値のまま(パスワードだけ変える、もできる)。
+  - 「保存したものを読み込む」: ユーザーと community を欄に戻す。パスワードは画面に出さず、欄の薄い文字が「保存済み(ユーザー …)を使うなら空のまま」になる。画面を開いたときにも自動で状態を出し、community を戻す。
+  - 「保存したものを削除」: 3 つとも消す。次の「開始」ではパスワードの入力が要る。動いている gnmic の設定(`~/nirvana-gnmi/gnmic.yaml`)はそのままなので、止めるには「停止」。
+  - 保存したパスワードは、同じユーザーで「開始」したときだけ使う(別のユーザーなら入力が要る)。ニルヴァーナ本体には渡さない。鍵・トークンの一覧にも出さない。
+  - `gnmi-quickstart.sh` を手で動かすときは、パスワードを省くと前回の `gnmic.yaml` の同じユーザーのものを使う(設定画面からは使わない。削除したものが使われないように)。
+
+![ログイン情報の保存・読み込み・削除](images/nirvana-setup-login-info.jpg)
 - 設定画面はこの PC の中(127.0.0.1)からしか開けません。入力した値は確かめてから渡します(IP の形・ポート名の形)。
 - 必要なもの: Windows の Python(ニルヴァーナの部品は .bat が初回に入れる)と、WSL の Ubuntu(gnmic を入れるとき sudo のパスワードを聞かれるため、gnmic だけは最初に一度 WSL で入れておくと確実)。
 
@@ -286,7 +294,7 @@ cd nirvana-lab/cyber-view-standalone && ./gnmi-quickstart.sh up --target 192.168
 
 | コマンド | 何をするか |
 |---|---|
-| `./gnmi-quickstart.sh up --target <IP>[,<IP>...] --ports <ポート>[,...]` | 用意して起動し、確かめる。ユーザー・パスワードは聞かれる(`--user`・`--password` や `GNMI_PASSWORD` でも渡せる) |
+| `./gnmi-quickstart.sh up --target <IP>[,<IP>...] --ports <ポート>[,...]` | 用意して起動し、確かめる。ユーザー・パスワードは聞かれる(`--user`・`--password` や `GNMI_PASSWORD` でも渡せる。省くと前回の `gnmic.yaml` の同じユーザーのものを使う) |
 | `./gnmi-quickstart.sh status` | 動いているかと、値が届いているか |
 | `./gnmi-quickstart.sh down` | 止める |
 | `./gnmi-quickstart.sh config ...` | 設定ファイルだけ書く(起動しない) |

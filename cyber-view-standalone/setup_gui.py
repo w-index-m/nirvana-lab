@@ -35,7 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 QUICKSTART = HERE / 'gnmi-quickstart.sh'
 STATE_DIR = Path(os.environ.get('NIRVANA_SETUP_DIR', Path.home() / '.nirvana-gnmi'))
-GUI_VERSION = '15'
+GUI_VERSION = '17'
 NETFLOW_PORT = 2055
 SFLOW_PORT = 6343
 SYSLOG_PORT = int(os.environ.get('NIRVANA_SYSLOG_PORT', '514'))
@@ -54,8 +54,10 @@ _lock_launch = threading.Lock()
 
 
 # ── 入力の確かめ ───────────────────────────────────────
-def parse_form(d):
-    """{'target','ports','user','password'} を確かめて返す。おかしければ ValueError(日本語)"""
+def parse_form(d, saved_user=None):
+    """{'target','ports','user','password'} を確かめて返す。おかしければ ValueError(日本語)。
+    saved_user: 前回ネイティブで起動したときのユーザー。同じユーザーならパスワードは空でよい
+    (gnmi-quickstart.sh が前回の gnmic.yaml に保存したものを使う)"""
     targets = [t.strip() for t in str(d.get('target', '')).split(',') if t.strip()]
     if not targets:
         raise ValueError('装置の IP を入れてください')
@@ -78,7 +80,7 @@ def parse_form(d):
     if mode not in MODES:
         raise ValueError(f'モードがおかしいです: {mode}')
     password = str(d.get('password') or '')
-    if not password and mode != 'zabbix':      # Zabbix アドオンモードは装置に gNMI でつながないので要らない
+    if not password and mode != 'zabbix' and user != saved_user:   # Zabbix アドオンモードは gNMI を使わないので要らない
         raise ValueError('パスワードを入れてください')
     community = str(d.get('community', 'public') or '').strip()
     if community and not re.match(r'^[!-~]{1,64}$', community):
@@ -103,7 +105,8 @@ def quickstart_cmd(action, form=None):
     if form:
         args += ['--target', ','.join(form['targets']), '--ports', ','.join(form['ports']),
                  '--user', form['user'], '--wait', '90']
-        env['GNMI_PASSWORD'] = form['password']
+        if form['password']:
+            env['GNMI_PASSWORD'] = form['password']           # 空なら前回保存したもの(gnmic.yaml)を使う
         if form.get('community'):
             env['GNMI_SNMP_COMMUNITY'] = form['community']   # snmp_exporter も動かし、ヴァルハラに SNMP を貯める
         if form.get('loki'):
@@ -283,7 +286,8 @@ def secrets_status():
     have = load_secrets()
     known = [k for k, _ in KNOWN_SECRETS]
     return {'known': [{'key': k, 'label': lb, 'set': bool(have.get(k))} for k, lb in KNOWN_SECRETS],
-            'others': sorted(k for k in have if k not in known), 'path': str(STATE_DIR / SECRETS_FILE)}
+            'others': sorted(k for k in have if k not in known and k not in _NOT_FOR_NIRVANA),
+            'path': str(STATE_DIR / SECRETS_FILE)}
 
 
 def save_secrets(updates=None, remove=()):
@@ -320,6 +324,59 @@ def save_secrets(updates=None, remove=()):
     except OSError:
         pass
     return secrets_status()
+
+
+# ── 装置のログイン情報(gNMI のユーザー・パスワードと SNMP community)──
+# nirvana.env(本人だけ読める)に置く。パスワードは画面に返さない(「保存済み」だけ)。
+# community は入力欄に戻すため読み込みで返す(設定画面は 127.0.0.1 でしか待ち受けない)
+CRED_KEYS = {'user': 'GNMI_USER', 'password': 'GNMI_PASSWORD', 'community': 'NIRVANA_SNMP_COMMUNITY'}
+_NOT_FOR_NIRVANA = ('GNMI_USER', 'GNMI_PASSWORD')   # ニルヴァーナ本体には渡さない
+
+
+def secrets_for_nirvana():
+    """ニルヴァーナ本体に環境変数で渡す秘密(装置のパスワードは除く)"""
+    return {k: v for k, v in load_secrets().items() if k not in _NOT_FOR_NIRVANA}
+
+
+def creds_status():
+    s = load_secrets()
+    return {'user': s.get('GNMI_USER', ''), 'has_password': bool(s.get('GNMI_PASSWORD')),
+            'community': s.get('NIRVANA_SNMP_COMMUNITY', ''),
+            'saved': any(s.get(k) for k in CRED_KEYS.values())}
+
+
+def creds_action(body):
+    """save / load / delete。(ok, ログ, 状態)"""
+    action = str(body.get('action') or '')
+    if action == 'load':
+        st = creds_status()
+        if not st['saved']:
+            return False, '保存されたログイン情報はありません', st
+        return True, '保存したものを読み込みました(パスワードは画面に出さず、空のまま「開始」すると使います)', st
+    if action == 'delete':
+        save_secrets(remove=list(CRED_KEYS.values()))
+        return True, ('保存したログイン情報を消しました。次の「開始」ではパスワードの入力が要ります'
+                      '(動いている gnmic の設定 gnmic.yaml はそのままです。止めるには「停止」)'), creds_status()
+    if action != 'save':
+        return False, 'action は save / load / delete です', creds_status()
+    user = str(body.get('user') or '').strip()
+    password = str(body.get('password') or '')
+    community = str(body.get('community') or '').strip()
+    if user and not re.match(r'^[\w.@-]{1,64}$', user):
+        return False, 'ユーザー名に使えない文字があります', creds_status()
+    if community and not re.match(r'^[!-~]{1,64}$', community):
+        return False, 'SNMP community に使えない文字があります(空白・日本語は不可)', creds_status()
+    if any(c in password for c in '\r\n'):
+        return False, 'パスワードに改行は入れられません', creds_status()
+    if password != password.strip():
+        return False, 'パスワードの前後に空白は保存できません', creds_status()
+    if not (user or password or community):
+        return False, '保存する値がありません(ユーザー・パスワード・community のどれかを入れてください)', creds_status()
+    save_secrets({'GNMI_USER': user, 'GNMI_PASSWORD': password, 'NIRVANA_SNMP_COMMUNITY': community})
+    st = creds_status()
+    return True, ('保存しました: ユーザー ' + (st['user'] or '(なし)') + ' ・ パスワード ' +
+                  ('あり' if st['has_password'] else 'なし') + ' ・ community ' + ('あり' if st['community'] else 'なし')
+                  + '(空の欄は前の値のまま)'), st
 
 
 def zabbix_check():
@@ -492,7 +549,7 @@ def service_action(name, action):
     cfg = STATE_DIR / f"{'nirvana-native' if name == 'nirvana' else 'nirvana-zabbix'}.yaml"
     if not cfg.exists():
         return launch_mode('native' if name == 'nirvana' else 'zabbix', tools=False, zabbix_server=False)
-    env = dict(os.environ, **load_secrets())
+    env = dict(os.environ, **secrets_for_nirvana())
     if name == 'nirvana' and not env.get('NIRVANA_SNMP_COMMUNITY'):
         env['NIRVANA_SNMP_COMMUNITY'] = SN.snmp_community_from_wsl()
     SN._capture = out = []
@@ -595,7 +652,7 @@ def start_nirvana(form):
     """nirvana.yaml(全部入り)を書き、選んだモードのニルヴァーナを起動する。
     native → 8091(Zabbix を外す)、zabbix → 8093(Zabbix だけ、WSL の Zabbix も起こす)、both → 両方"""
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    secrets = load_secrets()
+    secrets = secrets_for_nirvana()
     (STATE_DIR / 'nirvana.yaml').write_text(nirvana_config(form, secrets), encoding='utf-8')
     env = dict(os.environ, **secrets, NIRVANA_SNMP_COMMUNITY=form.get('community', ''))
     return launch_mode(form.get('mode', 'native'), env, tools=False)
@@ -605,7 +662,7 @@ def launch_mode(mode, env=None, tools=True, zabbix_server=True):
     """start_nirvana.py と同じ手順で起動する(自動起動・「前回の設定で起動」・稼働状況の「起動」から使う)。(ok, ログ)"""
     import start_nirvana as SN
     if env is None:
-        env = dict(os.environ, **load_secrets())
+        env = dict(os.environ, **secrets_for_nirvana())
     with _lock_launch:
         SN._capture = out = []
         try:
@@ -724,7 +781,7 @@ h2{font-size:16px;margin:0 0 6px}td button{padding:4px 10px;font-size:13px;margi
 .set{color:var(--ok)}.unset{color:var(--mute)}
 </style></head><body><main>
 <h1>gNMI で装置を見る <small style="font-size:12px;opacity:.5">版 __VER__</small></h1>
-<p class="sub">装置の IP を入れて、モードを選んで「開始」を押すだけです。2 回目からは「前回の設定で起動」でパスワードも要りません。</p>
+<p class="sub">装置の IP を入れて、モードを選んで「開始」を押すだけです。ユーザー・パスワード・community は「ログイン情報を保存」で保存すると、次から空のまま「開始」できます。</p>
 <div class="card">
 <label for="target">装置の IP(複数はカンマ区切り)</label>
 <input id="target" class="big" placeholder="192.168.1.1" value="__TARGET__" autofocus>
@@ -740,6 +797,12 @@ Grafana と Loki も動かす(syslog を Grafana でも見る。初回は約 150
 <label><input type="radio" name="mode" value="zabbix" __M_ZABBIX__>Zabbix アドオン(8093: 既存の Zabbix を読むだけ。パスワード不要)</label>
 <label><input type="radio" name="mode" value="both" __M_BOTH__>両方を並べる(8091 と 8093)</label>
 </div>
+<div class="row" style="margin-top:6px">
+<button id="c_save" title="入力したユーザー・パスワード・community をこの PC に保存します(空の欄は前の値のまま)">ログイン情報を保存</button>
+<button id="c_load" title="保存したユーザー・community を欄に戻します(パスワードは画面に出しません)">保存したものを読み込む</button>
+<button id="c_del" title="保存したユーザー・パスワード・community を消します">保存したものを削除</button>
+</div>
+<p class="sub" id="c_note" style="margin:4px 0 0"></p>
 <details><summary>詳しい設定(ふつうは変えなくてよい)</summary>
 <label for="ports">見るポート(カンマ区切り)</label><input id="ports" value="__PORTS__">
 <label for="user">ユーザー</label><input id="user" value="__USER__">
@@ -824,6 +887,17 @@ $('sk').onclick=async e=>{const k=e.target.dataset&&e.target.dataset.rm;if(!k)re
   const r=await post('/api/secrets',{remove:[k]});say(r.ok?k+' を消しました':r.log);refresh()};
 $('zcheck').onclick=async()=>{say('Zabbix につないでいます…');const r=await post('/api/zabbix_check');say((r.ok?'':'うまくいきませんでした\\n')+r.log)};
 $('as_logon').onchange=async()=>{const r=await post('/api/autostart',{what:'logon',on:$('as_logon').checked});say(r.log);refresh()};
+function credNote(c){
+  $('c_note').textContent=c&&c.saved?('保存済み: ユーザー '+(c.user||'(なし)')+' ・ パスワード '+(c.has_password?'あり':'なし')+' ・ community '+(c.community?'あり':'なし')):'ログイン情報は保存されていません';
+  $('password').placeholder=c&&c.has_password?'保存済み(ユーザー '+(c.user||$('user').value)+')を使うなら空のまま。変えるときだけ入力':'';
+}
+$('c_save').onclick=async()=>{const r=await post('/api/creds',{action:'save',user:$('user').value,password:$('password').value,community:$('community').value});
+  say(r.log);if(r.ok)$('password').value='';credNote(r.creds)};
+$('c_load').onclick=async()=>{const r=await post('/api/creds',{action:'load'});say(r.log);
+  if(r.ok){if(r.creds.user)$('user').value=r.creds.user;if(r.creds.community)$('community').value=r.creds.community;$('password').value=''}credNote(r.creds)};
+$('c_del').onclick=async()=>{if(!confirm('保存したユーザー・パスワード・community を消しますか?'))return;
+  const r=await post('/api/creds',{action:'delete'});say(r.log);credNote(r.creds)};
+post('/api/creds',{action:'load'}).then(r=>{credNote(r.creds);if(r.ok&&r.creds.community)$('community').value=r.creds.community}).catch(()=>{});
 $('as_docker').onclick=async()=>{const r=await post('/api/autostart',{what:'wsl_docker'});say(r.log)};
 refresh();setInterval(refresh,10000);
 fetch('/api/result').then(r=>r.json()).then(j=>{if(j.running){busy(true);waitResult(false).then(()=>{busy(false);refresh()})}});
@@ -848,11 +922,21 @@ def load_defaults():
         return {}
 
 
+def saved_password_user():
+    """保存したパスワードがあれば、そのユーザー(ユーザーを保存していなければ前回のユーザー)。無ければ None"""
+    s = load_secrets()
+    if not s.get('GNMI_PASSWORD'):
+        return None
+    return s.get('GNMI_USER') or load_defaults().get('user') or 'admin'
+
+
 def do_up(body):
     try:
-        form = parse_form(body)
+        form = parse_form(body, saved_user=saved_password_user())
     except ValueError as e:
         return {'ok': False, 'log': str(e)}
+    if not form['password'] and form['mode'] != 'zabbix':
+        form['password'] = load_secrets().get('GNMI_PASSWORD', '')    # 保存したもの(同じユーザーのときだけここに来る)
     with _lock:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         (STATE_DIR / 'last.json').write_text(json.dumps(
@@ -965,6 +1049,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/relaunch':
             ok, log = launch_saved()
             return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
+        if self.path == '/api/creds':
+            ok, log, st = creds_action(body)
+            return self._send(200, json.dumps({'ok': ok, 'log': log, 'creds': st}, ensure_ascii=False))
         if self.path == '/api/autostart':
             what, on = body.get('what'), bool(body.get('on'))
             ok, log = set_wsl_docker_boot() if what == 'wsl_docker' else set_logon_autostart(on)

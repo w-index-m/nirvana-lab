@@ -9,6 +9,8 @@ gNMI 設定画面(cyber-view-standalone/setup_gui.py)
 """
 import json
 import os
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -235,3 +237,66 @@ def test_run_quickstart_maps_exit_3(monkeypatch):
     assert G.run_quickstart('up', G.parse_form({'target': '192.168.1.1', 'password': 'x'}))[0] == 'no_values'
     P.returncode = 1
     assert G.run_quickstart('up', G.parse_form({'target': '192.168.1.1', 'password': 'x'}))[0] is False
+
+
+def test_login_info_save_load_delete(tmp_path, monkeypatch):
+    """「ログイン情報を保存 / 読み込む / 削除」: nirvana.env(600)に置き、パスワードは画面に返さない"""
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    ok, log, st = G.creds_action({'action': 'load'})
+    assert not ok and not st['saved']
+    ok, log, st = G.creds_action({'action': 'save', 'user': 'netops', 'password': 'S3cret!', 'community': 'my-ro'})
+    assert ok and st == {'user': 'netops', 'has_password': True, 'community': 'my-ro', 'saved': True}
+    assert 'S3cret!' not in json.dumps(st) + log                       # 値は返さない
+    assert oct((tmp_path / 'nirvana.env').stat().st_mode & 0o777) == '0o600'
+    ok, _, st = G.creds_action({'action': 'save', 'password': 'N3w!'})   # 空の欄は前の値のまま
+    assert ok and st['user'] == 'netops' and st['community'] == 'my-ro' and G.load_secrets()['GNMI_PASSWORD'] == 'N3w!'
+    for bad in ({'user': 'a b'}, {'community': 'x y'}, {'password': 'a\nb'}, {'password': ' p '}, {}):
+        assert not G.creds_action({'action': 'save', **bad})[0]
+    # 鍵・トークンの一覧にも、ニルヴァーナ本体に渡す環境にも出さない
+    assert 'GNMI_PASSWORD' not in G.secrets_status()['others'] and 'GNMI_PASSWORD' not in G.secrets_for_nirvana()
+    assert G.secrets_for_nirvana()['NIRVANA_SNMP_COMMUNITY'] == 'my-ro'
+    ok, log, st = G.creds_action({'action': 'delete'})
+    assert ok and not st['saved'] and 'GNMI' not in (tmp_path / 'nirvana.env').read_text()
+
+
+def test_start_uses_the_saved_password_for_the_same_user(tmp_path, monkeypatch):
+    """パスワード欄が空でも、保存したユーザーと同じなら保存したパスワードで「開始」する。別ユーザー・削除後は要る"""
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    seen = []
+    monkeypatch.setattr(G, 'run_quickstart', lambda a, form=None, **k: (seen.append(form), (False, 'stop here'))[1])
+    body = {'target': '192.168.1.1', 'user': 'netops', 'mode': 'native'}
+    assert 'パスワード' in G.do_up(body)['log']                         # 保存なし
+    G.creds_action({'action': 'save', 'user': 'netops', 'password': 'S3cret!'})
+    assert G.do_up(body)['log'] == 'stop here' and seen[-1]['password'] == 'S3cret!'
+    assert 'S3cret!' not in (tmp_path / 'last.json').read_text()        # last.json にはパスワードを書かない
+    assert 'パスワード' in G.do_up({**body, 'user': 'other'})['log']      # 別ユーザー
+    G.creds_action({'action': 'delete'})
+    assert 'パスワード' in G.do_up(body)['log']
+    assert 'ログイン情報を保存' in G.page({}) and 'c_del' in G.page({})
+
+
+@pytest.mark.skipif(os.name == 'nt' or not shutil.which('bash') or not shutil.which('python3'), reason='bash と python3 が要る')
+def test_quickstart_config_keeps_the_saved_password(tmp_path):
+    """gnmi-quickstart.sh を手で動かすとき: 2 回目にパスワードを省くと前回の gnmic.yaml のもの(同じユーザー)を使う。特殊文字もそのまま"""
+    sh = os.path.join(ROOT, 'cyber-view-standalone', 'gnmi-quickstart.sh')
+    base = {**os.environ, 'GNMI_DIR': str(tmp_path)}
+    base.pop('GNMI_PASSWORD', None)
+    base.pop('GNMI_FROM_GUI', None)
+    args = ['bash', sh, 'config', '--target', '192.0.2.1', '--user', 'admin']
+    r = subprocess.run(args + ['--ports', 'Gi1/0/1'], env={**base, 'GNMI_PASSWORD': 'p@ss "x\\y'},
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    first = [ln for ln in (tmp_path / 'gnmic.yaml').read_text().splitlines() if ln.startswith('password')]
+    assert oct((tmp_path / 'gnmic.yaml').stat().st_mode & 0o777) == '0o600'
+    r = subprocess.run(args + ['--ports', 'Gi1/0/2'], env=base, capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0 and '前回保存したもの' in r.stdout
+    text = (tmp_path / 'gnmic.yaml').read_text()
+    assert [ln for ln in text.splitlines() if ln.startswith('password')] == first and 'GigabitEthernet1/0/2' in text
+    r = subprocess.run(['bash', sh, 'config', '--target', '192.0.2.1', '--user', 'other', '--ports', 'Gi1/0/2'],
+                       env=base, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    assert r.returncode == 2 and '保存されたパスワードがありません' in r.stderr
+    # 設定画面から(GNMI_FROM_GUI)は gnmic.yaml を読まない(削除したログイン情報を使わないため)
+    r = subprocess.run(args + ['--ports', 'Gi1/0/2'], env={**base, 'GNMI_FROM_GUI': '1'}, capture_output=True,
+                       text=True, timeout=60, stdin=subprocess.DEVNULL)
+    assert r.returncode == 2 and '前回保存したもの' not in r.stdout

@@ -282,7 +282,7 @@ def main(argv=None, inp=input):
         say(f'{gui.STATE_DIR / "nirvana.yaml"} がありません。先に start-nirvana.bat(設定画面)で 1 回「開始」を押してください')
         return 1
     mode = a.mode or ask_mode(inp)
-    started = prepare_and_launch(mode, dict(os.environ, **gui.load_secrets()),
+    started = prepare_and_launch(mode, dict(os.environ, **gui.secrets_for_nirvana()),
                                  zabbix_server=not a.no_zabbix_server, tools=not a.no_tools)
     procs = [p for *_, p in started if p]
     if not procs:
