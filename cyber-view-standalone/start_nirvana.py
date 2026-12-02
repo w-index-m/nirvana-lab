@@ -120,21 +120,27 @@ MODES = {
 
 
 def zabbix_config(cfg):
-    """Zabbix アドオンモードの設定: Zabbix だけを読む(無ければ None)。syslog・フローの受け口は外す"""
+    """アドオンモードの設定: 既存の監視(Zabbix・LibreNMS)だけを読む(どちらも無ければ None)。
+    syslog・フローの受け口は外す"""
     src = (cfg or {}).get('sources') or {}
-    if 'zabbix' not in src:
+    keep = {k: src[k] for k in ('zabbix', 'librenms') if src.get(k)}
+    if not keep:
         return None
+    if src.get('rate_order'):
+        keep['rate_order'] = src['rate_order']
     out = dict(cfg)
-    out['sources'] = {'zabbix': src['zabbix']}
-    out['title'] = 'ZABBIX ADD-ON'
+    out['sources'] = keep
+    out['title'] = 'ADD-ON' if 'librenms' in keep else 'ZABBIX ADD-ON'
     out['mode'] = 'zabbix'
     return out
 
 
 def native_config(cfg):
-    """ネイティブモードの設定: Zabbix を外す(Zabbix 以外のデータ元が無ければ None)"""
+    """ネイティブモードの設定: Zabbix・LibreNMS を外す(ほかのデータ元が無ければ None)"""
     src = dict((cfg or {}).get('sources') or {})
     src.pop('zabbix', None)
+    src.pop('librenms', None)
+    src.pop('rate_order', None)
     if not src:
         return None
     out = dict(cfg)

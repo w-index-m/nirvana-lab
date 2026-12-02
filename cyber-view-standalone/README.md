@@ -12,6 +12,7 @@ network-lab-emulator の `/cyber-view`(NIRVANA 改風の 3D 監視画面)を、*
 | Prometheus + snmp_exporter | `rate(ifHCIn/OutOctets)`・`ifOperStatus`・`up` | リンクの流量と流れのアニメ、LINK DOWN の検知経路「POLL」、「NO RESPONSE 消失」 |
 | Loki(syslog) | ログ行 | 装置の上に浮かぶログ、LINK DOWN の検知経路「SYSLOG」、error 以上の警報、フラップの警告(注) |
 | Zabbix(API) | `Interface …: Bits received / Bits sent / Operational status`、未解決の問題、ホストの到達性、ログ型アイテム・SNMP トラップのアイテム(機器のホストと `log_hosts`) | 流量(Prometheus が無い場合)、「POLL」、Zabbix の問題を警報として表示、ログ(「SYSLOG」・error 以上の警報) |
+| LibreNMS(REST API、読むだけ) | 装置の状態、ポートの `ifIn/OutOctets_rate`・`ifOperStatus`・速度、CPU(processor)、発報中の警報、イベントログ | 流量(優先順は `sources.rate_order`)、「POLL」、装置の down を「応答なし」、警報を「警」・解決を「情」、ログ。Zabbix と同時に使える(詳しくは docs/nirvana-librenms-addon.md) |
 | SNMP trap(任意) | linkDown / linkUp | LINK DOWN の検知経路「TRAP」 |
 
 装置とつながり(トポロジ)は設定ファイルに手書きする。
