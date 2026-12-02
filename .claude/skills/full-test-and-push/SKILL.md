@@ -37,6 +37,7 @@ grep -E "^FAILED|^ERROR| passed| failed" <scratchpad>/full.log
 ## 4. コミットと push
 
 - 秘密(鍵・トークン・`extra-ca/` の証明書・`.env`)をコミットしない。`git status --short` で確かめる。
+- `git commit` の前にフック(`.claude/hooks/check-secrets.sh`)が秘密を検査し、見つかれば止める。止まったらそのファイルを外すか .gitignore に入れる。フックを外して通さない。
 - コミットメッセージの末尾には、会話で指定された帰属の行(Co-Authored-By など)を付ける。
 - push は今の作業ブランチへ: `git push -u origin <ブランチ>`。通信エラーは間隔を空けて最大 4 回まで再試行。
 - 拒否されたら強制 push しない。`git fetch origin <ブランチ> && git merge --no-edit FETCH_HEAD` してから push し直し、そのことを報告する。
