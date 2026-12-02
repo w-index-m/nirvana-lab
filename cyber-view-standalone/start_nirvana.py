@@ -1,6 +1,6 @@
 """ニルヴァーナを、モードを選んで起動する(PC の再起動の後にそのまま使える)。
 
-  start-nirvana.bat をダブルクリック(Windows)→ 番号でモードを選ぶ
+  start-nirvana-cli.bat をダブルクリック(Windows)→ 番号でモードを選ぶ
   python start_nirvana.py --mode native|zabbix|both
 
 モード:
@@ -16,7 +16,7 @@
   3. nirvana.env の秘密(ZABBIX_TOKEN など)を環境変数にして起動し、ブラウザで開く
   4. Ctrl+C で止める(WSL の道具・Zabbix は動かしたまま)
 
-前提: 設定画面(start-nirvana-gnmi.bat)で 1 回「開始」して nirvana.yaml を作ってあること。Zabbix アドオンモードは
+前提: 設定画面(start-nirvana.bat)で 1 回「開始」して nirvana.yaml を作ってあること。Zabbix アドオンモードは
 nirvana.env に ZABBIX_TOKEN が要る。SNMP の community は nirvana.env の NIRVANA_SNMP_COMMUNITY、無ければ WSL の
 ~/nirvana-gnmi/snmp-auth.yml から取る。
 """
@@ -235,7 +235,7 @@ def prepare_and_launch(mode, env, zabbix_server=True, tools=True):
     """nirvana.yaml からモードの設定を作り、要るものを起動する。[(設定ファイル, ポート, 名前, Popen or None)]"""
     main_cfg = gui.STATE_DIR / 'nirvana.yaml'
     if not main_cfg.exists():
-        say(f'{main_cfg} がありません。先に設定画面(start-nirvana-gnmi.bat)で 1 回「開始」を押してください')
+        say(f'{main_cfg} がありません。先に設定画面(start-nirvana.bat)で 1 回「開始」を押してください')
         return []
     cfg = yaml.safe_load(main_cfg.read_text(encoding='utf-8')) or {}
     ncfg, zcfg, why = mode_configs(mode, cfg)
@@ -279,7 +279,7 @@ def main(argv=None, inp=input):
     a = ap.parse_args(argv)
 
     if not (gui.STATE_DIR / 'nirvana.yaml').exists():
-        say(f'{gui.STATE_DIR / "nirvana.yaml"} がありません。先に start-nirvana-gnmi.bat(設定画面)で 1 回「開始」を押してください')
+        say(f'{gui.STATE_DIR / "nirvana.yaml"} がありません。先に start-nirvana.bat(設定画面)で 1 回「開始」を押してください')
         return 1
     mode = a.mode or ask_mode(inp)
     started = prepare_and_launch(mode, dict(os.environ, **gui.load_secrets()),

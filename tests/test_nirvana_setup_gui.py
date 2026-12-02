@@ -92,8 +92,11 @@ def test_do_up_flow(monkeypatch, tmp_path):
 def test_page_and_launcher(tmp_path):
     html = G.page({'target': '192.168.1.1"><script>', 'ports': 'Gi1/0/1'})
     assert 'id="target"' in html and 'type="password"' in html and '<script>"' not in html
-    bat = open(os.path.join(ROOT, 'cyber-view-standalone', 'start-nirvana-gnmi.bat'), 'rb').read()
-    assert b'\r\n' in bat and b'python setup_gui.py' in bat and bat.isascii()
+    bat = open(os.path.join(ROOT, 'cyber-view-standalone', 'start-nirvana.bat'), 'rb').read()
+    assert b'\r\n' in bat and b'python setup_gui.py' in bat and bat.isascii() and b'>nul' in bat
+    # 古い名前(start-nirvana-gnmi.bat)も同じ設定画面を開く
+    old = open(os.path.join(ROOT, 'cyber-view-standalone', 'start-nirvana-gnmi.bat'), 'rb').read()
+    assert b'\r\n' in old and b'start-nirvana.bat' in old and old.isascii()
     ga = open(os.path.join(ROOT, '.gitattributes'), encoding='utf-8').read()
     assert '*.sh text eol=lf' in ga
 

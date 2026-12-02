@@ -2,7 +2,7 @@
 gNMI で装置を見るための設定画面(コマンドを打たずに使う)
 
   python setup_gui.py            → http://localhost:8092/ を開く
-  (Windows は start-nirvana-gnmi.bat をダブルクリック)
+  (Windows は start-nirvana.bat をダブルクリック)
 
 画面で入れるのは装置の IP(と必要ならポート・ユーザー・パスワード)だけ。ボタンを押すと:
   1. gnmi-quickstart.sh up(gnmic と Prometheus の用意・設定・起動・確認)

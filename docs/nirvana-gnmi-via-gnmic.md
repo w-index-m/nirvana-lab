@@ -16,7 +16,7 @@ snmp_exporter と並べて使えます(`flavor: both` では同じ装置・IF �
 
 ## コマンドを打たない方法: 設定画面(`setup_gui.py`)
 
-装置の設定(下の 1)を済ませたら、Windows では `cyber-view-standalone\start-nirvana-gnmi.bat` をダブルクリックします。
+装置の設定(下の 1)を済ませたら、Windows では `cyber-view-standalone\start-nirvana.bat` をダブルクリックします。
 ブラウザで設定画面(http://localhost:8092/)が開くので、**装置の IP とパスワードを入れて「開始」を押すだけ**です。
 
 ![gNMI 設定画面](images/nirvana-gnmi-setup-gui.jpg)
@@ -24,7 +24,7 @@ snmp_exporter と並べて使えます(`flavor: both` では同じ装置・IF �
 - 裏で `gnmi-quickstart.sh up` を動かします。Windows では WSL の中で動かし、gnmic・Prometheus の用意・設定・起動・確認まで行います。
 - 続けてニルヴァーナを 8091 番で起動し、画面を開きます。選んだポートの先に「相手」を置いて、リンクとして表示します。
 - うまくいかないときは、原因の目安を画面に出します(装置に届かない / パスワード / ポートの取り合い など)。
-- PowerShell から起動するときは `.\start-nirvana-gnmi.bat`(先頭の `.\` が要る)。タイトル横の「版」で新しい画面か確かめられる。
+- PowerShell から起動するときは `.\start-nirvana.bat`(先頭の `.\` が要る)。タイトル横の「版」で新しい画面か確かめられる。
   前の設定画面が残っていると二重起動になるので、そのときは黒いウィンドウを閉じる(残っていたら `taskkill /F /IM python.exe`)。
 
 実機(WS-C3650-24TD、IOS XE 16.12.11)+ Windows 11 + WSL で「開始」を押した結果。gnmic・Prometheus・ニルヴァーナが上がり、
@@ -211,7 +211,7 @@ SYSLOG 経路・AI ログ解析がそのまま使える。RFC 3164 / 5424 の見
 - **自動起動(Windows)**: 「Windows にサインインしたら…」を入れると、スタートアップに `nirvana-autostart.cmd` を置き、
   サインイン時に窓を出さず(`pythonw`)設定画面を裏で起動して「前回の設定で起動」を行う。デスクトップに「ニルヴァーナ設定」
   (http://localhost:8092/)のショートカットも置く。管理者権限は要らない(スタートアップのフォルダに置くだけ)。
-  設定画面が裏で動いているときに `start-nirvana-gnmi.bat` を開くと、二重には起動せず画面を開くだけにする。
+  設定画面が裏で動いているときに `start-nirvana.bat` を開くと、二重には起動せず画面を開くだけにする。
 - **WSL を起こしたら docker も起動**: `/etc/wsl.conf` の `[boot]` に `command = service docker start` を足す(WSL の root で
   書くのでパスワード不要。すでにあれば何もしない、別の command があれば書き換えずに知らせる)。Zabbix の docker の起動でも、
   docker が止まっていれば WSL の root で `service docker start` を試す(以前の `sudo -n` はパスワードで止まっていた)。

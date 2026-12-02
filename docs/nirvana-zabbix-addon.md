@@ -4,7 +4,7 @@ Zabbix でトラフィックやログを見ている環境に、ニルヴァー�
 同じデータを `/cyber-view` の画面で見る。ニルヴァーナは Zabbix の API を読むだけで、Zabbix の設定は変えない。
 
 この使い方を **Zabbix アドオンモード** と呼ぶ。対して、gNMI・SNMP をヴァルハラ(Prometheus)に貯め、syslog・TRAP・
-フローを直接受ける使い方を **ネイティブモード** と呼ぶ。起動するとき(`start-nirvana.bat`)に選べ、画面の
+フローを直接受ける使い方を **ネイティブモード** と呼ぶ。起動するとき(`start-nirvana-cli.bat`)に選べ、画面の
 SYSTEM STATUS の板の上に `MODE ZABBIX ADD-ON` / `MODE NATIVE` と出る。
 
 | | ネイティブモード(既定 8091) | Zabbix アドオンモード(既定 8093) |
@@ -63,7 +63,7 @@ Zabbix は syslog を直接受けないので、ネットワーク機器の sysl
 
    常に動かすなら `./install.sh --service`(systemd)。画面は `http://<このホスト>:8090/`。
 
-## 設定画面(`start-nirvana-gnmi.bat`)で起動している場合
+## 設定画面(`start-nirvana.bat`)で起動している場合
 
 設定画面は「開始」のたびに `~/.nirvana-gnmi/nirvana.yaml` を書き直すので、手で足した Zabbix の設定は消える。
 代わりに `~/.nirvana-gnmi/nirvana.env`(Windows は `C:\Users\<ユーザー名>\.nirvana-gnmi\nirvana.env`)に書く:
@@ -80,9 +80,9 @@ ZABBIX_TOKEN=<Zabbix で作った API トークン>
 WSL に Zabbix を立てる例(docker compose、PostgreSQL)は、Ubuntu の版に左右されない。Ubuntu 26.04 では
 Zabbix 公式の Ubuntu 24.04 用パッケージが依存(libmysqlclient21 等)で入らなかった。
 
-### 起動するときにモードを選ぶ(`start-nirvana.bat`)
+### 起動するときにモードを選ぶ(`start-nirvana-cli.bat`)
 
-`cyber-view-standalone\start-nirvana.bat` をダブルクリックすると、番号でモードを聞く(Enter だけなら 3)。
+`cyber-view-standalone\start-nirvana-cli.bat` をダブルクリックすると、番号でモードを聞く(Enter だけなら 3)。
 中身は `start_nirvana.py`(`python3 start_nirvana.py --mode native|zabbix|both` でも可)。
 
 ```
