@@ -51,6 +51,26 @@ sources:
 
 本物の LibreNMS 26.11.0 で確かめた結果(2026-12-05): 未設定 → 「入れて保存してください」、届かない URL → 「つながりません: Connection refused」、違うトークン → 「LIBRENMS_TOKEN が違うか権限がありません」、正しいトークン → 上の画面。LibreNMS だけの設定で「開始」→ 8093 が `addons: [librenms]` で起動し、ROUTER LINKS の流量(約 4.9 Mbps)と CPU が LibreNMS から出ることを確認。
 
+## 検証用の LibreNMS をボタンで立てる(設定画面 版 22)
+
+LibreNMS をまだ持っていなくても、操作パネルの「つなぎ先」タブ →「LibreNMS をまだ持っていないとき: 検証用をこの PC に立てる」で、コマンドを打たずに試せます。
+
+1. 登録する装置の IP と SNMP community を入れて「**検証用の LibreNMS を立てる**」(初回は 10 分ほど)。
+2. 中では `iac/librenms-lab` の compose と `up.sh` を WSL(Linux ならこの PC)の `~/nirvana-librenms` に写して動かし、管理ユーザー・読み取り専用トークン・装置の登録まで済ませます。
+3. できたトークンは画面に出さず、`nirvana.env` の `LIBRENMS_URL`(`http://127.0.0.1:8000`)と `LIBRENMS_TOKEN` に入れます。admin のパスワードは結果の欄に出します(`~/nirvana-librenms/.admin_password` にもある)。
+4. 「稼働状況」タブの「検証用の LibreNMS」の行で起動・停止・再起動・ログ。「検証用の LibreNMS を消す」でコンテナとデータを消し、検証用の URL・トークンもつなぎ先から外します。
+
+ポート 8000 を LibreNMS ではないもの(エミュレータ等)が使っていれば、立てずに理由を出します。
+
+![検証用の LibreNMS を立てる](images/nirvana-setup-librenms-lab.png)
+
+本物で確かめた結果(2026-12-05、エミュレータの CR1/CR2): ボタンだけで「立てる」→ 装置 2 台登録・トークン保存 →「つながるか試す」で装置 2 台・ポート 6 個、→「稼働状況」の停止・起動・ログ →「消す」でコンテナ・ボリューム・つなぎ先の値が消える、までを確認。
+
+このとき見つけて直した `iac/librenms-lab` の不具合 2 つ(手で `up.sh` を使う場合も直っています):
+
+- **初めての起動で待ちきれずに失敗**: 管理ユーザーがまだ無い LibreNMS は `/login` を `/install` へ 302 で飛ばすので、200 を待つ `up.sh` が 5 分で諦めていた。`/install` への 302 も「動いている」とみなすようにした。
+- **登録した後、二度とポーリングされない**: LibreNMS は時刻を TZ(Asia/Tokyo)のまま DB に書くが、MariaDB だけ UTC だったため、DB から見ると「最後に取ったのは 9 時間後」になり、いつまでも順番が来なかった(登録時の 1 回だけ値が入る)。DB にも同じ `TZ` を渡し(`LIBRENMS_TZ` で変えられる)、ポーリングの担当を dispatcher(`schedule_type.poller` 等)にした。
+
 ## 装置の IP を入れずに取り込む(設定画面 版 19)
 
 Zabbix(または LibreNMS)に装置が登録済みなら、ニルヴァーナ側で装置を書く必要はありません。コマンドも要りません。

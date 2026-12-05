@@ -35,7 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 QUICKSTART = HERE / 'gnmi-quickstart.sh'
 STATE_DIR = Path(os.environ.get('NIRVANA_SETUP_DIR', Path.home() / '.nirvana-gnmi'))
-GUI_VERSION = '21'
+GUI_VERSION = '22'
 NETFLOW_PORT = 2055
 SFLOW_PORT = 6343
 SYSLOG_PORT = int(os.environ.get('NIRVANA_SYSLOG_PORT', '514'))
@@ -587,6 +587,7 @@ def _wsl(cmd, timeout=120, root=False):
 SERVICES = [
     # 名前, 表示名, ポート(動いているかの目安), 種類
     ('zabbix', 'Zabbix(WSL の docker)', ZABBIX_WEB_PORT, 'zabbix'),
+    ('librenms', '検証用の LibreNMS(docker)', 8000, 'librenms'),
     ('gnmic', 'gnmic', 9804, 'tools'),
     ('prometheus', 'Prometheus(ヴァルハラ)', 9090, 'tools'),
     ('snmp_exporter', 'snmp_exporter', 9116, 'tools'),
@@ -665,7 +666,7 @@ def services():
     for name, label, port, kind in SERVICES:
         up = port_open(port)
         url = {'zabbix': f'http://localhost:{port}/', 'prometheus': f'http://localhost:{port}/targets',
-               'grafana': f'http://localhost:{port}/d/nirvana-gnmi',
+               'grafana': f'http://localhost:{port}/d/nirvana-gnmi', 'librenms': f'http://localhost:{port}/',
                'nirvana': f'http://localhost:{port}/?view=links',
                'nirvana-zabbix': f'http://localhost:{port}/?view=links'}.get(name)
         rows.append({'name': name, 'label': label, 'port': port, 'kind': kind, 'up': up, 'url': url if up else None})
@@ -695,6 +696,11 @@ def service_action(name, action):
         finally:
             SN._capture = None
         return True, '\n'.join(out)
+    if kind == 'librenms':
+        if action == 'restart':
+            librenms_lab('down')
+            action = 'start'
+        return librenms_lab('down' if action == 'stop' else action)
     if kind == 'tools':
         if action == 'log':
             code, out = _wsl(f'for f in {name} gnmic prometheus; do [ -f ~/nirvana-gnmi/$f.log ] || continue; '
@@ -729,6 +735,147 @@ def service_action(name, action):
     if p:
         _procs[name] = p
     return bool(p), '\n'.join(out)
+
+
+# ── 検証用の LibreNMS(iac/librenms-lab をボタンで立てる)──────────────
+# compose と up.sh を WSL(Linux ならこの PC)の ~/nirvana-librenms に写して動かす。
+# できたトークンは画面に出さず nirvana.env の LIBRENMS_URL / LIBRENMS_TOKEN に入れる
+LIBRENMS_LAB_SRC = HERE.parent / 'iac' / 'librenms-lab'
+LIBRENMS_LAB_DIR = '~/nirvana-librenms'
+LIBRENMS_LAB_PORT = 8000
+LIBRENMS_LAB_URL = f'http://127.0.0.1:{LIBRENMS_LAB_PORT}'
+_IP_RE = re.compile(r'^\d{1,3}(\.\d{1,3}){3}$')
+_lnms_job = {'running': False, 'result': None, 'started': None, 'action': None}
+
+
+def _sh_quote(v):
+    return "'" + str(v).replace("'", "'\\''") + "'"
+
+
+def librenms_lab_script(action, ips=(), community=''):
+    """WSL / bash に標準入力で渡す本文(LF)。action は up / down / destroy / start / status / log / secret"""
+    import base64
+    d = LIBRENMS_LAB_DIR
+    lines = ['set -e', f'mkdir -p {d}', f'cd {d}']
+    if action == 'up':
+        for name in ('docker-compose.yml', 'up.sh'):
+            b = (LIBRENMS_LAB_SRC / name).read_bytes().replace(b'\r\n', b'\n')
+            lines.append(f"printf '%s' {base64.b64encode(b).decode()} | base64 -d > {name}")
+        lines.append('chmod +x up.sh')
+        env = 'LIBRENMS_DIR="$PWD" LIBRENMS_NO_DEFAULT_DEVICES=1'
+        if community:
+            env += f' LIBRENMS_SNMP_COMMUNITY={_sh_quote(community)}'
+        lines.append(f'{env} ./up.sh ' + ' '.join(_sh_quote(i) for i in ips))
+    else:
+        lines.append('[ -f docker-compose.yml ] || { echo "NOT_CREATED"; exit 9; }')
+        lines.append({'down': 'docker compose stop 2>&1 | tail -n 8',
+                      'destroy': 'docker compose down -v 2>&1 | tail -n 8; rm -f .nirvana_token .admin_password',
+                      'start': 'docker compose up -d 2>&1 | tail -n 8',
+                      'log': 'docker compose logs --tail 30 librenms 2>&1 | tail -n 60',
+                      'secret': 'printf "TOKEN=%s\\n" "$(cat .nirvana_token 2>/dev/null)"; '
+                                'printf "ADMIN=%s\\n" "$(cat .admin_password 2>/dev/null)"'}[action])
+    return ('\n'.join(lines) + '\n').encode('utf-8')
+
+
+def _run_bash_stdin(script, timeout):
+    argv = WSL + ['bash', '-s'] if on_windows() else ['bash', '-s']
+    try:
+        p = subprocess.run(argv, input=script, capture_output=True, timeout=timeout)
+    except FileNotFoundError:
+        return 127, ('WSL が見つかりません。PowerShell で「wsl --install」を実行して Ubuntu を入れてください'
+                     if on_windows() else 'bash が見つかりません')
+    except subprocess.TimeoutExpired:
+        return 124, f'{timeout} 秒たっても終わりませんでした'
+    out = (p.stdout or b'').decode('utf-8', 'replace') + (p.stderr or b'').decode('utf-8', 'replace')
+    return p.returncode, ANSI.sub('', out).strip()
+
+
+def _port_is_other_than_librenms(port=LIBRENMS_LAB_PORT):
+    """ポートが開いていて、LibreNMS ではないもの(エミュレータ等)が使っているか"""
+    if not port_open(port):
+        return False
+    try:
+        req = urllib.request.Request(f'http://127.0.0.1:{port}/login')
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=5) as r:
+            return 'librenms' not in r.read(200000).decode('utf-8', 'replace').lower()
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def librenms_lab(action, ips=None, community='', run=None):
+    """(ok, ログ)。up は数分かかる(初回はイメージの取得)。トークンは nirvana.env に入れ、表示しない"""
+    run = run or _run_bash_stdin
+    ips = [i.strip() for i in re.split(r'[,\s]+', ips or '') if i.strip()] if isinstance(ips, str) else list(ips or [])
+    bad = [i for i in ips if not _IP_RE.match(i)]
+    if bad:
+        return False, '装置の IP の書き方が違います: ' + ', '.join(bad)
+    if action == 'up':
+        if not (LIBRENMS_LAB_SRC / 'docker-compose.yml').exists():
+            return False, f'{LIBRENMS_LAB_SRC} が見つかりません(リポジトリを丸ごと取ってきてください)'
+        if _port_is_other_than_librenms():
+            return False, (f'ポート {LIBRENMS_LAB_PORT} を LibreNMS ではないものが使っています。'
+                           '止めてからもう一度押してください(「稼働状況」タブで確かめられます)')
+        import start_nirvana as SN
+        SN._capture = cap = []
+        try:
+            docker_ok = SN.ensure_docker()
+        finally:
+            SN._capture = None
+        if docker_ok is False:
+            return False, ('docker が動いていません。\n' + '\n'.join(cap) +
+                           '\nZabbix を使っている PC なら docker は入っています。「自動起動」タブの'
+                           '「WSL を起こしたら docker も起動するようにする」も使えます')
+        code, out = run(librenms_lab_script('up', ips, community), 1200)
+        if code != 0:
+            return False, out[-3000:] + '\n\nLibreNMS を立てられませんでした'
+        code2, sec = run(librenms_lab_script('secret'), 60)
+        vals = dict(line.split('=', 1) for line in sec.splitlines() if '=' in line)
+        tok, admin = vals.get('TOKEN', '').strip(), vals.get('ADMIN', '').strip()
+        if not tok:
+            return False, out[-2000:] + '\n\nトークンを読めませんでした'
+        save_secrets({'LIBRENMS_URL': LIBRENMS_LAB_URL, 'LIBRENMS_TOKEN': tok})
+        out = re.sub(r'(?s)\n?画面: .*', '', out).strip()
+        msg = [out, '', '検証用の LibreNMS ができました。',
+               f'・つなぎ先の LIBRENMS_URL({LIBRENMS_LAB_URL})と LIBRENMS_TOKEN を保存しました(トークンは表示しません)',
+               f'・LibreNMS の画面: {LIBRENMS_LAB_URL}/ (ユーザー admin)']
+        if admin:
+            msg.append(f'  admin のパスワード: {admin}(この PC の {LIBRENMS_LAB_DIR}/.admin_password にもあります)')
+        msg += ['・装置の値が LibreNMS に入るまで 5 分ほどかかります。そのあと「LibreNMS につながるか試す」で確かめ、',
+                '  「はじめる」タブでアドオンを選んで「開始」してください']
+        return True, '\n'.join(msg)
+    if action in ('down', 'destroy', 'start', 'log'):
+        code, out = run(librenms_lab_script(action), 300)
+        if 'NOT_CREATED' in out:
+            return False, '検証用の LibreNMS はまだ作っていません(「つなぎ先」タブの「検証用の LibreNMS を立てる」)'
+        if action == 'destroy' and code == 0:
+            sec = load_secrets()
+            if sec.get('LIBRENMS_URL') == LIBRENMS_LAB_URL:
+                save_secrets(remove=['LIBRENMS_URL', 'LIBRENMS_TOKEN'])
+                out += '\nつなぎ先の LIBRENMS_URL・LIBRENMS_TOKEN(検証用のもの)も消しました'
+        done = {'down': '止めました(データは残っています。「起動」で戻せます)',
+                'destroy': '消しました(データも消えます)', 'start': '起動しました', 'log': ''}[action]
+        return code == 0, (out + ('\n' + done if done else '')).strip()
+    return False, '知らない操作です'
+
+
+def start_librenms_lab(body):
+    """裏で動かす(画面は /api/librenms_lab_result を取りに来る)"""
+    action = str(body.get('action', 'up'))
+    with _lock:
+        if _lnms_job['running']:
+            return {'started': False, 'running': True}
+        _lnms_job.update(running=True, result=None, started=time.time(), action=action)
+
+    def work():
+        try:
+            ok, log = librenms_lab(action, body.get('ips', ''), str(body.get('community', '') or '') or
+                                   load_secrets().get('NIRVANA_SNMP_COMMUNITY', ''))
+        except Exception as e:  # noqa: BLE001
+            ok, log = False, f'途中で失敗しました: {e}'
+        _lnms_job.update(running=False, result={'ok': ok, 'log': log})
+    threading.Thread(target=work, daemon=True).start()
+    return {'started': True, 'running': True}
 
 
 # ── 自動起動(Windows のログオン時・WSL の docker) ──────────────
@@ -1133,9 +1280,14 @@ const NL=String.fromCharCode(10);
 const TEXT_KEYS=['ZABBIX_URL','LIBRENMS_URL','NIRVANA_AI_PROVIDER'];
 const KEY_GROUPS=[
  {id:'zbx',title:'Zabbix',hint:'今の Zabbix を読む(アドオン)。トークンは Zabbix の「ユーザー設定 → API トークン」で作ります',keys:['ZABBIX_URL','ZABBIX_TOKEN'],check:'zcheck',checkLabel:'Zabbix につながるか試す'},
- {id:'lnms',title:'LibreNMS',hint:'今の LibreNMS を読む(アドオン)。トークンは LibreNMS の「API Settings」で作ります(読み取りだけの利用者で可)',keys:['LIBRENMS_URL','LIBRENMS_TOKEN'],check:'lcheck',checkLabel:'LibreNMS につながるか試す'},
+ {id:'lnms',title:'LibreNMS',hint:'今の LibreNMS を読む(アドオン)。トークンは LibreNMS の「API Settings」で作ります(読み取りだけの利用者で可)',keys:['LIBRENMS_URL','LIBRENMS_TOKEN'],check:'lcheck',checkLabel:'LibreNMS につながるか試す',lab:true},
  {id:'ai',title:'AI ログ解析',hint:'ログを AI でまとめる。使うものを 1 つ(ollama ならキーは要りません)',keys:['NIRVANA_AI_PROVIDER','ANTHROPIC_API_KEY','GROQ_API_KEY']},
  {id:'etc',title:'そのほか',hint:'',keys:['NIRVANA_SNMP_COMMUNITY','CLOUDFLARE_API_TOKEN']}];
+const LAB_HTML=`<details class="lab" id="lab"><summary>LibreNMS をまだ持っていないとき: 検証用をこの PC に立てる</summary>
+<p class="hint">WSL の docker で LibreNMS を動かし(初回は 10 分ほど)、装置を登録して、上の URL とトークンを自動で入れます。画面は http://localhost:8000/</p>
+<div class="sk"><label for="lab_ips">登録する装置の IP(カンマ区切り。空なら登録しない)</label><input id="lab_ips" type="text" autocomplete="off" placeholder="例 192.168.1.1, 192.168.1.2">
+<label for="lab_comm">装置の SNMP community(空なら「ログイン情報」で保存したもの)</label><input id="lab_comm" type="password" autocomplete="off"></div>
+<div class="row" style="margin-top:8px"><button data-act="labup">検証用の LibreNMS を立てる</button><button data-act="labdel" title="コンテナとデータを消します">検証用の LibreNMS を消す</button></div></details>`;
 function showTab(n){for(const b of document.querySelectorAll('.tab'))b.classList.toggle('cur',b.dataset.t===n);
   for(const p of document.querySelectorAll('.pane'))p.classList.toggle('cur',p.id==='p_'+n);
   try{localStorage.setItem('nirvanaTab',n)}catch(e){}}
@@ -1147,7 +1299,7 @@ const modeVal=()=>(document.querySelector('input[name=mode]:checked')||{}).value
 let skDrawn=false;
 async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return r.json()}
 async function refresh(){
-  const s=await (await fetch('/api/status')).json();
+  const s=await (await fetch('/api/status')).json();lastStatus=s;
   const b=(n,v)=>`<span class="badge ${v?'on':'off'}">${n} ${v?'動作中':'停止'}</span>`;
   $('badges').innerHTML=`<span class="chip ${s.nirvana?'on':''}">ネイティブ ${s.nirvana?'動作中':'停止'}</span><span class="chip ${s.nirvana_zbx?'on':''}">アドオン ${s.nirvana_zbx?'動作中':'停止'}</span>`;
   $('grafana').href=s.grafana_url;$('grafana').classList.toggle('hide',!s.grafana);
@@ -1164,11 +1316,11 @@ async function refresh(){
       <input id="sk_${k.key}" type="${TEXT_KEYS.includes(k.key)?'text':'password'}" autocomplete="off" placeholder="変えないなら空のまま"><button class="small" data-rm="${k.key}" title="この値を消す">消す</button>`};
     const grp=g=>{const ks=g.keys.map(x=>byKey[x]).filter(Boolean);if(!ks.length)return'';
       return `<div class="grp" data-g="${g.id}"><h3>${g.title}</h3><p class="hint">${g.hint}</p><div class="sk">${ks.map(field).join('')}</div>
-      <div class="row" style="margin-top:8px"><button data-act="save">保存</button>${g.check?`<button data-act="${g.check}">${g.checkLabel}</button>`:''}${g.id==='addon'?'':''}</div></div>`};
+      <div class="row" style="margin-top:8px"><button data-act="save">保存</button>${g.check?`<button data-act="${g.check}">${g.checkLabel}</button>`:''}</div>${g.lab?LAB_HTML:''}</div>`};
     let h=KEY_GROUPS.map(grp).join('');const rest=s.secrets.known.filter(k=>!done.has(k.key));
     if(rest.length)h+=grp({id:'etc2',title:'そのほか',hint:'',keys:rest.map(k=>k.key)});
     if(s.secrets.others.length)h+=`<p class="hint">ほかに入っているもの: ${s.secrets.others.map(esc).join(', ')}</p>`;
-    $('sk').innerHTML=h;}
+    $('sk').innerHTML=h;if($('lab_ips')&&!$('lab_ips').value)$('lab_ips').value=$('target').value;}
   for(const k of s.secrets.known){const e=$('st_'+k.key);if(e)e.innerHTML=k.set?'<span class="set">設定済み</span>':'<span class="unset">未設定</span>'}
   $('as_logon').checked=s.autostart.logon;$('as_logon').disabled=!s.autostart.windows;$('as_docker').disabled=!s.autostart.windows;
   $('as_note').textContent=s.autostart.windows?(s.autostart.logon?'自動起動: 有効(前回のモード: '+s.mode+')':'自動起動: 無効'):'自動起動の設定は Windows のときだけ使えます';
@@ -1212,7 +1364,22 @@ $('sk').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
     const r=await post('/api/secrets',{remove:[k]});say(r.ok?k+' を消しました':r.log);refresh();return}
   const act=b.dataset.act;if(!act)return;
   if(act==='save'){await saveKeys(b.closest('.grp'));return}
+  if(act==='labup'||act==='labdel'){await labRun(act==='labup'?'up':'destroy',b);return}
   const c=CHECKS[act];if(c){say(c[0]);b.disabled=true;const r=await post(c[1]);b.disabled=false;say((r.ok?'':'うまくいきませんでした'+NL)+r.log)}};
+let lastStatus=null;
+async function labRun(action,b){
+  const urlSet=lastStatus&&lastStatus.secrets.known.some(k=>k.key==='LIBRENMS_URL'&&k.set);
+  if(action==='up'&&urlSet&&!confirm('LIBRENMS_URL・LIBRENMS_TOKEN は設定済みです。検証用の LibreNMS のものに置き換えます。よろしいですか?'))return;
+  if(action==='destroy'&&!confirm('検証用の LibreNMS のコンテナとデータを消します。よろしいですか?'))return;
+  const body={action};if(action==='up'){body.ips=$('lab_ips').value;body.community=$('lab_comm').value}
+  b.disabled=true;say(action==='up'?'検証用の LibreNMS を立てています…':'消しています…');
+  const r0=await post('/api/librenms_lab',body);if(!r0.started)say('前の操作がまだ終わっていません。少し待ってください…');
+  await waitLab(Date.now());b.disabled=false;$('lab_comm').value='';refresh()}
+async function waitLab(t0){
+  for(;;){let j;try{j=await (await fetch('/api/librenms_lab_result')).json()}catch(e){await new Promise(r=>setTimeout(r,3000));continue}
+    if(!j.running){if(j.result)say((j.result.ok?'':'うまくいきませんでした'+NL+NL)+j.result.log);return}
+    say((j.action==='up'?'検証用の LibreNMS を立てています… ':'実行しています… ')+Math.round((Date.now()-t0)/1000)+' 秒(初回はイメージの取得で 10 分ほどかかります)');
+    await new Promise(r=>setTimeout(r,3000))}}
 $('apreview').onclick=async()=>{say('Zabbix・LibreNMS から装置を読んでいます…');const r=await post('/api/addon_preview');say((r.ok?'':'うまくいきませんでした\\n')+r.log)};
 $('upd').onclick=async()=>{if(!confirm('新しい版を取ってきて、設定画面を開き直します。よろしいですか?'))return;
   let v0=null;try{v0=(await (await fetch('/api/status')).json()).pid}catch(e){}
@@ -1243,6 +1410,7 @@ let t0='start';try{t0=localStorage.getItem('nirvanaTab')||'start'}catch(e){}
 showTab($('p_'+t0)?t0:'start');applyMode();
 refresh();setInterval(refresh,10000);
 fetch('/api/result').then(r=>r.json()).then(j=>{if(j.running){busy(true);waitResult(false).then(()=>{busy(false);refresh()})}});
+fetch('/api/librenms_lab_result').then(r=>r.json()).then(j=>{if(j.running)waitLab(j.started*1000)});
 </script></body></html>"""
 
 
@@ -1368,6 +1536,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(status(), ensure_ascii=False))
         if self.path == '/api/result':
             return self._send(200, json.dumps(dict(_job), ensure_ascii=False))
+        if self.path == '/api/librenms_lab_result':
+            return self._send(200, json.dumps(dict(_lnms_job), ensure_ascii=False))
         self._send(404, '{}')
 
     def do_POST(self):
@@ -1402,6 +1572,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/librenms_check':
             ok, log = librenms_check()
             return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
+        if self.path == '/api/librenms_lab':
+            return self._send(200, json.dumps(start_librenms_lab(body), ensure_ascii=False))
         if self.path == '/api/zabbix_check':
             ok, log = zabbix_check()
             return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))

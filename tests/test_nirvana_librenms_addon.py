@@ -468,3 +468,58 @@ def test_addon_preview_without_tokens(tmp_path, monkeypatch):
     monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
     ok, log = G.addon_preview()
     assert not ok and 'ZABBIX_TOKEN' in log
+
+
+# ── 検証用の LibreNMS をボタンで立てる(設定画面 版 22)──
+def test_lab_script_copies_compose_and_passes_ips_and_community_safely():
+    sc = G.librenms_lab_script('up', ['10.0.0.1', '10.0.0.2'], "co'm").decode()
+    assert '\r' not in sc and 'mkdir -p ~/nirvana-librenms' in sc
+    assert 'base64 -d > docker-compose.yml' in sc and 'base64 -d > up.sh' in sc
+    assert "LIBRENMS_SNMP_COMMUNITY='co'\\''m'" in sc
+    assert "LIBRENMS_NO_DEFAULT_DEVICES=1" in sc and "./up.sh '10.0.0.1' '10.0.0.2'" in sc
+    assert 'NOT_CREATED' in G.librenms_lab_script('down').decode()
+
+
+def test_lab_up_saves_url_and_token_without_showing_token(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    monkeypatch.setattr(G, '_port_is_other_than_librenms', lambda port=8000: False)
+    monkeypatch.setattr(SN, 'ensure_docker', lambda: True)
+    calls = []
+
+    def run(script, timeout):
+        s = script.decode()
+        calls.append(s)
+        if 'up.sh' in s:
+            return 0, '登録: 10.0.0.1\n\n画面: http://127.0.0.1:8000(admin / .admin_password)\n起動例: ...'
+        return 0, 'TOKEN=secret-token-123\nADMIN=adminpw'
+    ok, log = G.librenms_lab('up', '10.0.0.1, 10.0.0.2', 'netlab-ro', run=run)
+    assert ok and 'secret-token-123' not in log and '起動例' not in log
+    assert 'admin のパスワード: adminpw' in log
+    sec = G.load_secrets()
+    assert sec['LIBRENMS_URL'] == 'http://127.0.0.1:8000' and sec['LIBRENMS_TOKEN'] == 'secret-token-123'
+    # 消すと、検証用の URL・トークンも外す
+    ok, log = G.librenms_lab('destroy', run=lambda s, t: (0, 'removed'))
+    assert ok and 'LIBRENMS_TOKEN' not in G.load_secrets()
+
+
+def test_lab_rejects_bad_ip_other_service_on_port_and_not_created(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    assert G.librenms_lab('up', '10.0.0.1; rm -rf /')[0] is False
+    monkeypatch.setattr(G, '_port_is_other_than_librenms', lambda port=8000: True)
+    ok, log = G.librenms_lab('up', '10.0.0.1')
+    assert not ok and 'LibreNMS ではないもの' in log
+    ok, log = G.librenms_lab('down', run=lambda s, t: (9, 'NOT_CREATED'))
+    assert not ok and 'まだ作っていません' in log
+    # 稼働状況の行
+    assert any(r[0] == 'librenms' for r in G.SERVICES)
+
+
+def test_lab_buttons_on_page():
+    h = G.page(G.load_defaults())
+    for s in ('labup', 'labdel', 'lab_ips', 'lab_comm', '/api/librenms_lab', '/api/librenms_lab_result'):
+        assert s in h
+
+
+def test_up_sh_treats_install_redirect_as_running_and_skips_default_devices():
+    s = open(os.path.join(ROOT, 'iac', 'librenms-lab', 'up.sh'), encoding='utf-8').read()
+    assert '*/install' in s and 'LIBRENMS_NO_DEFAULT_DEVICES' in s and 'LIBRENMS_DIR' in s

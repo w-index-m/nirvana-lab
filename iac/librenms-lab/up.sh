@@ -9,8 +9,10 @@
 #   3. ニルヴァーナ用の読み取り専用ユーザー(nirvana-ro、global-read)と API トークン
 #      トークンは画面に出さず ./.nirvana_token(600)に書く。ニルヴァーナには LIBRENMS_TOKEN として渡す
 #   4. 装置を SNMP v2c(community は LIBRENMS_SNMP_COMMUNITY、既定 netlab-ro)で登録し、すぐ 1 回ポーリング
+# 環境変数: LIBRENMS_DIR(compose とトークンを置くフォルダ。既定はこのファイルの場所。設定画面は ~/nirvana-librenms)
+#           LIBRENMS_NO_DEFAULT_DEVICES=1(IP を渡さなければ装置を登録しない)
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "${LIBRENMS_DIR:-$(dirname "$0")}"
 COMMUNITY="${LIBRENMS_SNMP_COMMUNITY:-netlab-ro}"
 URL="${LIBRENMS_URL:-http://127.0.0.1:8000}"
 
@@ -23,9 +25,11 @@ esac
 
 docker compose up -d
 echo "LibreNMS の起動を待っています($URL)..."
-for _ in $(seq 1 60); do
-  code=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "$URL/login" || true)
-  [ "$code" = 200 ] && break
+# 初めての起動では管理ユーザーがまだ無いので /login は /install へ 302 で飛ばす(それも「動いている」とみなす)
+for _ in $(seq 1 120); do
+  r=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code} %{redirect_url}' "$URL/login" || true)
+  code=${r%% *}
+  case "$r" in "200 "*|"302 "*/install) code=200; break ;; esac
   sleep 5
 done
 [ "$code" = 200 ] || { echo "LibreNMS が応答しません(HTTP $code)。docker compose logs librenms を見てください" >&2; exit 1; }
@@ -46,9 +50,14 @@ if [ ! -s .nirvana_token ]; then
   echo "ニルヴァーナ用の読み取り専用トークンを .nirvana_token に書きました(表示はしません)"
 fi
 
+# ポーリングは dispatcher(サイドカー)に任せる(既定の legacy だと cron が要り、このコンテナでは誰も取りに行かない)
+for k in poller discovery services; do
+  lnms config:set "schedule_type.$k" dispatcher >/dev/null 2>&1 || true
+done
+
 # 装置の登録
-[ $# -gt 0 ] || set -- 10.240.12.1 10.240.12.2
-for ip in "$@"; do
+if [ $# -eq 0 ] && [ "${LIBRENMS_NO_DEFAULT_DEVICES:-}" != 1 ]; then set -- 10.240.12.1 10.240.12.2; fi
+for ip in ${1+"$@"}; do
   if lnms device:add --v2c -c "$COMMUNITY" "$ip" >/dev/null 2>&1; then
     echo "登録: $ip"
   else

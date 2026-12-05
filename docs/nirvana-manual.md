@@ -184,6 +184,20 @@ snmp-server community <community> RO
 
 保存先は、この PC の `C:\Users\<ユーザー>\.nirvana-gnmi\nirvana.env` です。本人だけが読める場所で、git には載りません。
 
+### LibreNMS をまだ持っていないとき(検証用をこの PC に立てる)
+
+LibreNMS のまとまりの下の「**LibreNMS をまだ持っていないとき: 検証用をこの PC に立てる**」を開くと、コマンドを打たずに試し用の LibreNMS を作れます。WSL の docker を使います(Zabbix を WSL の docker で動かしていれば、そのまま使えます)。
+
+![検証用の LibreNMS を立てる](images/nirvana-setup-librenms-lab.png)
+
+1. 「登録する装置の IP」に装置の IP をカンマ区切りで入れます(「はじめる」タブの装置の IP が最初から入っています)。
+2. 「装置の SNMP community」を入れます。空なら「ログイン情報」で保存した community を使います。
+3. 「**検証用の LibreNMS を立てる**」を押します。初回はダウンロードで 10 分ほどかかります。結果の欄に経過が出ます。
+4. 終わると、LibreNMS の URL とトークンが自動で入ります(トークンは表示しません)。LibreNMS の画面(`http://localhost:8000/`)のユーザー `admin` のパスワードも結果の欄に出ます。
+5. 装置の値が LibreNMS に入るまで 5 分ほど待ってから「**LibreNMS につながるか試す**」で確かめ、「はじめる」タブでアドオンを選んで「開始」します。
+
+止める・起こすは「稼働状況」タブの「検証用の LibreNMS」の行のボタンで、消すときは「**検証用の LibreNMS を消す**」です(データも消え、検証用の URL・トークンもつなぎ先から外します)。ポート 8000 をほかのものが使っていると立てられません。そのときは結果の欄に出ます。
+
 ---
 
 ## 7. 動いているものを見る・止める(稼働状況タブ)
@@ -198,7 +212,7 @@ snmp-server community <community> RO
 | ログ | その部品の最近のログを、表の下に出します。うまく動かないときの手がかりに |
 | 手で起動したものを止める | 以前にコマンドで起動した部品が残っていて「すでに使われています」と出るときに押します |
 
-gnmic・Prometheus・snmp_exporter・Loki・Grafana は、まとめて動きます(gnmic の行のボタンで全部)。
+gnmic・Prometheus・snmp_exporter・Loki・Grafana は、まとめて動きます(gnmic の行のボタンで全部)。「検証用の LibreNMS」の行は、つなぎ先タブで作った試し用の LibreNMS です(作っていなければ停止のまま)。
 
 ---
 
