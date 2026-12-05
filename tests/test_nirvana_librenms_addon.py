@@ -80,6 +80,8 @@ class FakeLibreNMS:
 
     def handle(self, path, q):
         ok = {'status': 'ok'}
+        if path == 'system':
+            return 200, {**ok, 'system': [{'local_ver': '26.11.0'}]}
         if path == 'devices':
             return 200, {**ok, 'devices': self.devices}
         if path == 'ports':
@@ -95,6 +97,10 @@ class FakeLibreNMS:
         if path.startswith('logs/eventlog/'):
             host = urllib.parse.unquote(path.split('/', 2)[2])
             return 200, {**ok, 'logs': self.events.get(host, [])}
+        if path == 'resources/ip/addresses':
+            return 200, {**ok, 'ip_addresses': [
+                {'ipv4_address': '10.9.12.1', 'ipv4_prefixlen': 30, 'port_id': 11},
+                {'ipv4_address': '10.9.12.2', 'ipv4_prefixlen': 30, 'port_id': 21}]}
         if path == 'resources/links':
             return 404, {'status': 'error', 'message': 'Links do not exist'}
         return 404, {'status': 'error', 'message': 'not found'}
@@ -349,3 +355,116 @@ def test_zabbix_keeps_working_when_librenms_is_unreachable(zbx):
     assert 'librenms' not in h['sources']['logs']      # 届かない LibreNMS はログの取得元に数えない
     net = [x for x in h['categories'] if x['key'] == 'network'][0]
     assert net['state'] != 'crit'                       # 届かないだけで「異常」にはしない
+
+
+# ── 設定画面(setup_gui): 鍵・トークン、「LibreNMS につながるか試す」、「開始」 ──
+import setup_gui as G  # noqa: E402
+
+
+def _gui_env(tmp_path, monkeypatch, lnms, token=TOKEN):
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    G.save_secrets({'LIBRENMS_URL': lnms.url, 'LIBRENMS_TOKEN': token})
+
+
+def test_setup_gui_librenms_check_reports_what_can_be_read(tmp_path, monkeypatch, lnms):
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    ok, log = G.librenms_check()
+    assert not ok and 'LIBRENMS_URL' in log                                # 未設定
+    _gui_env(tmp_path, monkeypatch, lnms, token='wrong')
+    ok, log = G.librenms_check()
+    assert not ok and 'LIBRENMS_TOKEN が違うか権限がありません' in log and 'wrong' not in log
+    _gui_env(tmp_path, monkeypatch, lnms)
+    lnms.devices[1]['status'] = 0
+    lnms.alerts = [{'id': 1, 'rule_id': 1, 'device_id': 2, 'hostname': '10.9.0.2', 'severity': 'critical',
+                    'state': 1, 'timestamp': _ts(time.time()), 'name': 'Devices up/down'}]
+    form = G.parse_form({'target': '10.9.0.1,10.77.0.1', 'password': 'x'})
+    (tmp_path / 'nirvana.yaml').write_text(G.nirvana_config(form, G.load_secrets()), encoding='utf-8')
+    ok, log = G.librenms_check()
+    assert ok and 'LibreNMS 26.11.0' in log and '装置 3 台' in log and '応答なし 1 台' in log
+    assert 'ポート 2 個(流量の値があるもの 2 個)' in log and '発報中の警報 1 件' in log
+    assert 'リンク情報(LLDP/CDP)なし' in log
+    assert '2 台のうち 1 台が LibreNMS と結び付きます(結び付かない: SW2)' in log   # 管理 IP で結び付く
+    assert TOKEN not in log
+
+
+def test_setup_gui_writes_librenms_source_and_allows_addon_mode_without_zabbix(tmp_path, monkeypatch, lnms):
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    assert not G.has_addon()
+    form = G.parse_form({'target': '10.9.0.1', 'mode': 'zabbix'})
+    assert 'アドオンモードには' in G.do_up({'target': '10.9.0.1', 'mode': 'zabbix'})['log']
+    G.save_secrets({'LIBRENMS_URL': lnms.url, 'LIBRENMS_TOKEN': TOKEN})
+    assert G.has_addon()
+    cfg = G.nirvana_config(form, G.load_secrets())
+    assert f'  librenms:\n    url: {lnms.url}\n    token: ${{LIBRENMS_TOKEN}}' in cfg and TOKEN not in cfg
+    assert 'zabbix:' not in cfg
+    started = []
+    monkeypatch.setattr(G, 'launch_mode', lambda mode, env=None, **k: (started.append((mode, env)), (True, 'ok'))[1])
+    r = G.do_up({'target': '10.9.0.1', 'mode': 'zabbix'})
+    assert r['ok'] and started[-1][0] == 'zabbix' and started[-1][1]['LIBRENMS_TOKEN'] == TOKEN
+    st = G.secrets_status()
+    assert {k['key'] for k in st['known'] if k['set']} >= {'LIBRENMS_URL', 'LIBRENMS_TOKEN'}
+
+
+def test_launcher_does_not_start_zabbix_server_for_librenms_only(tmp_path, monkeypatch):
+    import yaml
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    (tmp_path / 'nirvana.yaml').write_text(yaml.safe_dump({'devices': [{'id': 'r1'}], 'sources': {
+        'librenms': {'url': 'http://l', 'token': '${LIBRENMS_TOKEN}'}}}), encoding='utf-8')
+    called = []
+    monkeypatch.setattr(SN, 'start_zabbix', lambda: called.append('zabbix'))
+    monkeypatch.setattr(SN, 'launch', lambda c, port, name, env: object())
+    got = SN.prepare_and_launch('zabbix', {}, tools=False)
+    assert got and got[0][2] == 'nirvana-zabbix' and called == []
+
+
+# ── アドオンモード: IP を入れずに Zabbix・LibreNMS から装置を取り込む ──
+from cvs import installer as INST  # noqa: E402
+
+
+def test_infer_links_ignores_duplicate_ips():
+    devs = {'a': {'interfaces': [{'name': 'Gi0/0/1', 'ip': '10.0.0.1'}]},
+            'b': {'interfaces': [{'name': 'Gi0/0/1', 'ip': '10.0.0.1'}]}}
+    assert INST.infer_links(devs) == []                       # 同じ IP は重複で、向かい合うリンクではない
+
+
+def test_librenms_inventory_builds_devices_ips_and_type(lnms):
+    lnms.devices[0].update(os='iosxe', hardware='WS-C3650-24TS')
+    inv = INST.librenms_inventory(S.LibreNMS(lnms.url, TOKEN))
+    assert inv['10.9.0.1']['type'] == 'catalyst' and inv['10.9.0.1']['hostname'] == 'r1'
+    assert inv['10.9.0.1']['ifs']['gi0/0/0'] == {'name': 'Gi0/0/0', 'ip': '10.9.12.1', 'prefix': 30}
+    assert inv['other']['ifs'] == {}
+
+
+def test_addon_inventory_merges_zabbix_and_librenms_and_starts_without_ip(tmp_path, monkeypatch, lnms, zbx):
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    zbx.hosts = [{'hostid': '1', 'host': 'R1', 'name': 'R1', 'interfaces': [{'ip': '10.9.0.1', 'type': '2', 'main': '1'}]},
+                 {'hostid': '2', 'host': 'R2', 'name': 'R2', 'interfaces': [{'ip': '10.9.0.2', 'type': '2', 'main': '1'}]}]
+    zbx.items = [{'hostid': h, 'itemid': h + '1', 'name': 'Interface Gi0/0/0(): Bits received', 'key_': 'k',
+                  'value_type': '3', 'status': '0'} for h in ('1', '2')]
+    lnms.devices = lnms.devices[:2]
+    G.save_secrets({'ZABBIX_URL': zbx.url, 'ZABBIX_TOKEN': 'x', 'LIBRENMS_URL': lnms.url, 'LIBRENMS_TOKEN': TOKEN})
+    cfg, notes = G.addon_inventory(probe=False)
+    assert len(cfg['devices']) == 2                                  # 同じ管理 IP は 1 台にまとめる
+    r1 = next(d for d in cfg['devices'] if d['mgmt_ip'] == '10.9.0.1')
+    assert r1['librenms_host'] == '10.9.0.1' and any(i.get('ip') == '10.9.12.1' for i in r1['interfaces'])
+    assert len(cfg['links']) == 1 and set(cfg['sources']) == {'zabbix', 'librenms'}
+    assert cfg['sources']['librenms']['token'] == '${LIBRENMS_TOKEN}' and TOKEN not in json.dumps(cfg)
+    assert any('装置 2 台・リンク 1 本' in n for n in notes)
+    ok, log = G.addon_preview()
+    assert ok and 'リンク: ' in log
+    # IP を空のまま「開始」(アドオン)→ 取り込んだ装置で起動する
+    started = []
+    monkeypatch.setattr(G, 'addon_inventory', lambda: (cfg, notes))
+    monkeypatch.setattr(G, 'launch_mode', lambda mode, env=None, **k: (started.append(mode), (True, 'ok'))[1])
+    r = G.do_up({'target': '', 'mode': 'zabbix'})
+    assert r['ok'] and started == ['zabbix'] and '取り込み:' in r['log']
+    written = (tmp_path / 'nirvana.yaml').read_text(encoding='utf-8')
+    assert 'librenms_host' in written and 'sw1' not in written
+    with pytest.raises(ValueError):
+        G.parse_form({'target': '', 'mode': 'native', 'password': 'x'})   # ネイティブは IP が要る
+
+
+def test_addon_preview_without_tokens(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    ok, log = G.addon_preview()
+    assert not ok and 'ZABBIX_TOKEN' in log

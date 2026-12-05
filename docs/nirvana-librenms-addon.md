@@ -38,6 +38,42 @@ sources:
 - モード表示: `MODE ADD-ON (ZABBIX + LIBRENMS)`。ネイティブのデータ元(gNMI・syslog 等)もあれば `NATIVE + ZABBIX + LIBRENMS`。データ元の札は LibreNMS が紫。
 - `start_nirvana.py` のアドオンモード(2)は Zabbix と LibreNMS を残し、ネイティブモード(1)は両方を外します。
 
+## 設定画面から使う(`start-nirvana.bat`、版 18)
+
+1. 「鍵・トークン」に `LIBRENMS_URL`(例 `http://192.168.1.50`)と `LIBRENMS_TOKEN` を入れて「保存」。値は画面に出さず「設定済み」とだけ表示します。
+2. 「**LibreNMS につながるか試す**」を押すと、つながるかと、何を持ってこられるかを表示します。
+   - つながらない・トークンが違う(「LIBRENMS_TOKEN が違うか権限がありません」)・URL に届かない、を分けて案内(トークンの値は出さない)
+   - LibreNMS の版、装置の数(応答なしの台数と名前)、ポートの数と流量の値があるポートの数、発報中の警報、直近 1 時間のイベントログの件数、リンク情報(LLDP/CDP)の有無
+   - 前回「開始」したニルヴァーナの装置のうち、LibreNMS と結び付く台数と、結び付かない装置の名前(ホスト名・sysName・管理 IP・IF の IP で照合)
+3. モードで「アドオン」(8093)か「両方」を選んで「開始」。Zabbix のトークンが無くても、LibreNMS だけで起動できます(このとき WSL の Zabbix の docker は起こしません)。Zabbix のトークンもあれば両方を読みます。
+
+![LibreNMS につながるか試す](images/nirvana-setup-librenms-check.png)
+
+本物の LibreNMS 26.11.0 で確かめた結果(2026-12-05): 未設定 → 「入れて保存してください」、届かない URL → 「つながりません: Connection refused」、違うトークン → 「LIBRENMS_TOKEN が違うか権限がありません」、正しいトークン → 上の画面。LibreNMS だけの設定で「開始」→ 8093 が `addons: [librenms]` で起動し、ROUTER LINKS の流量(約 4.9 Mbps)と CPU が LibreNMS から出ることを確認。
+
+## 装置の IP を入れずに取り込む(設定画面 版 19)
+
+Zabbix(または LibreNMS)に装置が登録済みなら、ニルヴァーナ側で装置を書く必要はありません。コマンドも要りません。
+
+1. 「鍵・トークン」に `ZABBIX_TOKEN`(Zabbix が別の PC なら `ZABBIX_URL` も)を入れて「保存」。LibreNMS も使うなら `LIBRENMS_URL`・`LIBRENMS_TOKEN` も。
+2. 「**取り込める装置を確かめる**」を押すと、取り込む装置(名前・管理 IP・種類・IF の数・IP のある IF の数)とリンクを表示します。起動はしません。
+3. モードで「アドオン」を選び、**装置の IP は空のまま**「開始」。表示した内容で 8093 が起動します。
+
+何をもとに作るか:
+
+| 項目 | Zabbix | LibreNMS |
+|---|---|---|
+| 装置 | 「Interface …: Bits received」のアイテムがあるホスト(サーバー等は除く)。種類はテンプレート名から | 有効な装置。種類は os(iosxe・nxos・junos 等)と機種名から |
+| IF | 「Interface …」のアイテム名 | ポート(ifName) |
+| IF の IP | SNMP で装置の ipAddrTable を読む(community は Zabbix のホストの設定・マクロ、または「ログイン情報」の community) | `resources/ip/addresses` |
+| リンク | 同じ /30・/31 の IP が向かい合う 2 台(同じ IP どうしは重複として外す) | 同じく /30・/31 と、LLDP/CDP(`resources/links`) |
+
+両方に同じ装置があれば、管理 IP(無ければホスト名)で 1 台にまとめ、IF と IP を足し合わせます。「開始」のたびに作り直すので、Zabbix・LibreNMS に装置を足したら「開始」を押し直せば反映されます。装置の IP を入れた場合は、これまでどおり入れた IP の装置だけを見ます。
+
+![取り込める装置を確かめる](images/nirvana-setup-addon-preview.png)
+
+本物の Zabbix 7.0 + LibreNMS 26.11.0(両方にエミュレータの CR1/CR2 を登録)で確認(2026-12-05): 「取り込める装置を確かめる」→ 装置 2 台・リンク 1 本(CR1 Gi0/0/0 ⇄ CR2 Gi0/0/0)。IP を空のまま「開始」→ 8093 が `addons: [zabbix, librenms]` で起動し、そのリンクに Zabbix の流量(約 4.4〜4.8 Mbps)が出た。途中で見つけて直したこと: エミュレータの初期設定では両方の Gi0/0/1 が同じ 10.0.0.1 で、/30 の推定が存在しないリンクを作っていた(同じ IP どうしは外すようにした。実際のネットワークでも重複 IP をリンクと見なさない)。
+
 ## 片方が止まっていても動く
 
 LibreNMS(または Zabbix)に届かないときは、そのデータ元だけを飛ばして、残りで画面を作ります。

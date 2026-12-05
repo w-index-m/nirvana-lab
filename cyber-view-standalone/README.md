@@ -2,6 +2,8 @@
 
 > 🇯🇵 日本語はこのすぐ下 / 🇬🇧 English is at the [end of this page](#english)
 
+> 📘 **使い方(ボタン操作)は [操作マニュアル](../docs/nirvana-manual.md) にまとめています。** このページは仕組みと設定ファイルの説明です。
+
 ![スタンドアロン版 + Prometheus / Loki](../docs/images/standalone-prom-loki-fault.png)
 
 network-lab-emulator の `/cyber-view`(NIRVANA 改風の 3D 監視画面)を、**実機の監視環境**で使うための単体版。
@@ -108,6 +110,7 @@ ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbi
 zabbix、Zabbix と他の元があれば both、Zabbix が無ければ native)。SYSTEM STATUS の板の上に `MODE …` と出る。
 
 設定画面(`start-nirvana.bat`、版 15)でもモードを選んで「開始」でき、2 回目からは「前回の設定で起動」(パスワード不要)。
+新しい版にするときは、設定画面の右上の「更新」を押すだけです(`git pull` と開き直しをまとめて行います)。
 (以前の名前 `start-nirvana-gnmi.bat` も同じ設定画面を開きます。gNMI を使わない Zabbix アドオンモードもこの画面から起動できます。以前 `start-nirvana.bat` だった黒い画面で番号を選ぶ起動は `start-nirvana-cli.bat` に改名しました)
 同じ画面で鍵・トークン(`nirvana.env`)の保存、稼働状況の一覧と項目ごとの起動・停止・ログ、Windows のサインイン時の自動起動
 (スタートアップに `nirvana-autostart.cmd`、窓なし)と WSL の docker の自動起動(`/etc/wsl.conf` の `[boot]`)ができる。

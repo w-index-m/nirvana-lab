@@ -300,3 +300,61 @@ def test_quickstart_config_keeps_the_saved_password(tmp_path):
     r = subprocess.run(args + ['--ports', 'Gi1/0/2'], env={**base, 'GNMI_FROM_GUI': '1'}, capture_output=True,
                        text=True, timeout=60, stdin=subprocess.DEVNULL)
     assert r.returncode == 2 and '前回保存したもの' not in r.stdout
+
+
+# ── 「更新」ボタン: git pull して設定画面を開き直す ──
+def _git(cwd, *a):
+    return subprocess.run(['git', '-c', 'user.email=t@t', '-c', 'user.name=t', *a], cwd=cwd, check=True,
+                          capture_output=True, text=True)
+
+
+@pytest.mark.skipif(not shutil.which('git'), reason='git が要る')
+def test_update_button_pulls_and_reports(tmp_path, monkeypatch):
+    origin, seed, a = tmp_path / 'origin.git', tmp_path / 'seed', tmp_path / 'a'
+    _git(tmp_path, 'init', '-q', '--bare', '-b', 'main', str(origin))
+    seed.mkdir()
+    (seed / 'f.txt').write_text('1\n')
+    _git(seed, 'init', '-q', '-b', 'main')
+    _git(seed, 'add', '-A')
+    _git(seed, 'commit', '-qm', 'v1')
+    _git(seed, 'push', '-q', str(origin), 'main')
+    _git(tmp_path, 'clone', '-q', str(origin), str(a))
+    monkeypatch.setattr(G, 'REPO', a)
+    assert G.update_app() == ('latest', 'もう最新です')
+    assert G.do_update()['restarting'] is False
+    (seed / 'f.txt').write_text('2\n')
+    _git(seed, 'commit', '-qam', '新しい版')
+    _git(seed, 'push', '-q', str(origin), 'main')
+    (a / 'f.txt').write_text('local\n')                         # 手元で書き換えていたら上書きしない
+    r, log = G.update_app()
+    assert r is False and 'f.txt' in log and (a / 'f.txt').read_text() == 'local\n'
+    _git(a, 'checkout', '--', 'f.txt')
+    restarted = []
+    monkeypatch.setattr(G, 'restart_self', lambda relaunch: restarted.append(relaunch))
+    monkeypatch.setattr(G.threading, 'Timer', lambda s, f, args=(): type('T', (), {'start': lambda self: f(*args)})())
+    monkeypatch.setattr(G, 'port_open', lambda port, host='127.0.0.1': port == G.NIRVANA_PORT)
+    res = G.do_update()
+    assert res['ok'] and res['restarting'] and '新しい版' in res['log'] and (a / 'f.txt').read_text() == '2\n'
+    assert restarted == [True]                                  # 動いていたニルヴァーナも開き直す
+
+
+def test_update_button_outside_git_checkout(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, 'REPO', tmp_path)
+    r, log = G.update_app()
+    assert r is False and 'git で取ったフォルダではない' in log
+    assert 'id="upd"' in G.page({}) and "'/api/update'" in G.PAGE
+    assert G.status.__code__  # status は version と pid を返す(画面が切り替わりを待つのに使う)
+
+
+def test_panel_layout_tabs_result_panel_and_key_groups():
+    """操作パネル(版 21): タブ・モードで出し分ける装置の欄・下に常に見える結果・つなぎ先のまとまり"""
+    html = G.page({})
+    for tab in ('start', 'conn', 'svc', 'auto'):
+        assert f'data-t="{tab}"' in html and f'id="p_{tab}"' in html
+    assert 'id="dev_native"' in html and 'id="dev_addon"' in html and 'function applyMode()' in html
+    assert 'id="panel"' in html and "document.body.classList.add('pan')" in html     # 結果は画面の下に出す
+    for key in ('ZABBIX_URL', 'LIBRENMS_TOKEN', 'ANTHROPIC_API_KEY', 'CLOUDFLARE_API_TOKEN'):
+        assert f"'{key}'" in html                                              # どのまとまりに出すか
+    assert "check:'zcheck'" in html and "check:'lcheck'" in html             # つながるか試すボタンはまとまりの中
+    assert 'id="apreview"' in html and 'data-goto="conn"' in html            # アドオンの欄から「つなぎ先」へ
+    assert '鍵・トークン」に' not in G.PAGE and 'ニルヴァーナ 操作パネル' in html

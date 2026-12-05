@@ -114,7 +114,7 @@ def restart_tools():
 
 MODES = {
     'native': 'ネイティブモード(gNMI・SNMP → ヴァルハラ、syslog・フローを直接受ける)',
-    'zabbix': 'Zabbix アドオンモード(既存の Zabbix を読むだけ)',
+    'zabbix': 'アドオンモード(既存の Zabbix・LibreNMS を読むだけ)',
     'both': '両方を並べる(8091 ネイティブ / 8093 Zabbix アドオン)',
 }
 
@@ -224,8 +224,9 @@ def mode_configs(mode, cfg):
     zcfg = zabbix_config(cfg) if want_zbx else None
     why = []
     if want_zbx and not zcfg:
-        why.append('Zabbix アドオンモードには Zabbix の設定が要ります: nirvana.env に ZABBIX_TOKEN=... を書き'
-                   '(設定画面の「鍵・トークン」でも可)、設定画面で「開始」を押し直してください')
+        why.append('アドオンモードには Zabbix か LibreNMS の設定が要ります: nirvana.env に ZABBIX_TOKEN=...'
+                   '(または LIBRENMS_URL=... と LIBRENMS_TOKEN=...)を書き(設定画面の「つなぎ先」タブでも可)、'
+                   '設定画面で「開始」を押し直してください')
     if want_native and not ncfg:
         why.append('ネイティブモードのデータ元がありません(設定画面で「開始」を押し直してください)')
     return ncfg, zcfg, why
@@ -245,7 +246,7 @@ def prepare_and_launch(mode, env, zabbix_server=True, tools=True):
         return []
     say(f'モード: {MODES[mode]}')
     say('[1/3] WSL の道具を起動します')
-    if zcfg and zabbix_server:
+    if zcfg and zabbix_server and 'zabbix' in (zcfg.get('sources') or {}):   # LibreNMS だけなら WSL の Zabbix は起こさない
         start_zabbix()
     if ncfg and tools:
         restart_tools()

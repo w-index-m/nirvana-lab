@@ -490,7 +490,8 @@ class LibreNMS:
             out.append({'device_id': d['device_id'], 'hostname': d.get('hostname'), 'sysName': d.get('sysName'),
                         'ip': d.get('ip') or d.get('overwrite_ip'),
                         'up': True if str(st) == '1' else False if str(st) == '0' else None,
-                        'reason': d.get('status_reason') or ''})
+                        'reason': d.get('status_reason') or '',
+                        'os': d.get('os') or '', 'hardware': d.get('hardware') or ''})
         return out
 
     def ports(self):
@@ -555,6 +556,15 @@ class LibreNMS:
                         'level': librenms_log_level(r.get('message'), int(r.get('severity') or 2)),
                         'port_id': r.get('reference') if r.get('type') == 'interface' else None})
         out.sort(key=lambda x: x['t'])
+        return out
+
+    def ip_addresses(self):
+        """IF の IPv4 [{'port_id','ip','prefix'}](resources/ip/addresses。無ければ空)"""
+        out = []
+        for r in self.get('resources/ip/addresses').get('ip_addresses', []):
+            ip = r.get('ipv4_address')
+            if ip and r.get('port_id'):
+                out.append({'port_id': r['port_id'], 'ip': ip, 'prefix': int(r.get('ipv4_prefixlen') or 24)})
         return out
 
     def links(self):
