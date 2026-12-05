@@ -21,6 +21,7 @@ devices:
   # snmp       : false にすると SNMP の問い合わせ対象から外す(監視用の PC など、SNMP に応答しない装置。
   #              画面のアドレス空間・リンクには載る。リンクの流量は相手側の装置のカウンタを使う)
   # zabbix_host: Zabbix 上のホスト名(省略時は hostname)
+  # librenms_host: LibreNMS 上のホスト名(省略時は hostname・sysName・mgmt_ip で照合)
   # interfaces : IPアドレス空間の画面に置くためのIF(name は ifName/ifDescr と同じ表記で。短縮形でも可)
   - id: cr1
     hostname: CR1
@@ -77,6 +78,20 @@ sources:
   #   log_hosts: [syslog-srv]
   #   # logs: false
   #   # write_back: true   # 画面の「Zabbix にコメントを書く」で、判断を問題にコメントとして付ける(トークンに書き込み権限が要る)
+
+  # LibreNMS(既存の LibreNMS を REST API で読むだけ。書き換えない)。Zabbix と同時に書ける(1 つの画面に両方)。
+  # 装置の状態(up/down)・ポートの流量(ifIn/OutOctets_rate)と ifOperStatus・CPU(processor)・発報中の警報・
+  # イベントログ(IF の状態変化、装置のダウン 等)を読む。トークンは LibreNMS の「API Settings」で作る(読み取りだけでよい)
+  # 照合: LibreNMS のホスト名・sysName・IP を devices の hostname / mgmt_ip / librenms_host と合わせる
+  # tz: LibreNMS の時刻(サーバーの時間帯)。省略時はこのマシンの時間帯
+  # librenms:
+  #   url: http://librenms.example.local
+  #   token: ${LIBRENMS_TOKEN}
+  #   # tz: Asia/Tokyo
+  #   # logs: false
+
+  # 同じ装置・IF の流量が複数のデータ元にあるときの優先順(既定は下の順)。例: LibreNMS の値を優先するなら librenms を先頭に
+  # rate_order: [prometheus, zabbix, librenms, snmp, legacy]
 
   # MRTG(cfgmaker が作った mrtg.cfg を読み、Target の装置・IF とこの設定の devices を自動で対応づける)。
   # LogFormat が rrdtool なら .rrd を rrdtool fetch で読む(rrdtool コマンドが要る)

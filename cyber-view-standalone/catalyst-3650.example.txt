@@ -1,4 +1,4 @@
-! ニルヴァーナ(設定画面 start-nirvana-gnmi.bat)で Catalyst 3650 / IOS XE 16.12 を見るための設定サンプル
+! ニルヴァーナ(設定画面 start-nirvana.bat)で Catalyst 3650 / IOS XE 16.12 を見るための設定サンプル
 ! <PC_IP> はニルヴァーナを動かしている Windows の PC の IP(PowerShell の ipconfig)、<PASSWORD> は gNMI 用のパスワード。
 ! 管理 IP は Vlan1 の 192.168.1.1 の例。最後の write memory を忘れると再起動で消える。
 ! 再起動のたびに設定が消える場合は show romvar | include IGNORE を見る(SWITCH_IGNORE_STARTUP_CFG="1" なら

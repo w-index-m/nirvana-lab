@@ -762,7 +762,7 @@
     return text + '…';
   }
   // データ元の札(どこから読んだ値か)。白い太字で、取得元ごとに枠の色を変える
-  const SRC_COL = { prometheus: '#33d6ff', mixed: '#33d6ff', gnmic: '#33d6ff', snmp: '#33d6ff', zabbix: '#ff6b6b',
+  const SRC_COL = { prometheus: '#33d6ff', mixed: '#33d6ff', gnmic: '#33d6ff', snmp: '#33d6ff', zabbix: '#ff6b6b', librenms: '#c08bff',
                     loki: '#3dff9a', syslog: '#3dff9a', mrtg: '#ffab2e', cacti: '#ffab2e', internal: '#9fc6dd' };
   function drawSourceTags(x, y, maxW, items) {
     let cx = x;
@@ -820,7 +820,16 @@
     // 単体版のモード(ネイティブ / Zabbix アドオン / 両方)。板の上に小さく出す。ラボ版は mode を返さないので出さない
     const MODE_TXT = { native: ['NATIVE', 'ネイティブモード', '#33d6ff'], zabbix: ['ZABBIX ADD-ON', 'Zabbix アドオンモード', '#ff6b6b'],
                        both: ['NATIVE + ZABBIX', 'ネイティブ + Zabbix', '#ffab2e'] };
-    const md = MODE_TXT[health.mode];
+    let md = MODE_TXT[health.mode];
+    // アドオン(既存の監視を読むだけ)が Zabbix 以外・複数のときは名前を並べる(例: ADD-ON (ZABBIX + LIBRENMS))
+    const ADDON_JA = { zabbix: 'Zabbix', librenms: 'LibreNMS' }, ad = health.addons || [];
+    if (md && ad.length && !(ad.length === 1 && ad[0] === 'zabbix' && !(health.addons_down || []).length)) {
+      const dn = health.addons_down || [];
+      const up = ad.map(a => a.toUpperCase() + (dn.includes(a) ? ' ✕' : '')).join(' + ');
+      const ja = ad.map(a => (ADDON_JA[a] || a) + (dn.includes(a) ? '(未接続)' : '')).join(' + ');
+      md = health.mode === 'both' ? ['NATIVE + ' + up, 'ネイティブ + ' + ja, '#ffab2e']
+         : health.mode === 'zabbix' ? ['ADD-ON (' + up + ')', ja + ' アドオンモード', ad[0] === 'librenms' && ad.length === 1 ? '#c08bff' : '#ff6b6b'] : md;
+    }
     if (md) {
       ctx.font = '700 12px monospace'; const mw = ctx.measureText('MODE ' + md[0]).width;
       ctx.font = '11px sans-serif'; const jw = ctx.measureText(md[1]).width;
@@ -4056,7 +4065,7 @@
   let routeSeq = -1;
   const ROUTE_STYLE = { add: ['#33d6ff', 'INFO ROUTE ADD'], del: ['#9aa4b8', 'INFO ROUTE DEL'], change: ['#7fb2ff', 'INFO ROUTE CHG'],
     cpu_up: ['#ffab2e', 'INFO CPU UP'], cpu_ok: ['#3dff9a', 'INFO CPU OK'],
-    link_up: ['#3dff9a', 'INFO LINK UP'], snmp_ok: ['#3dff9a', 'INFO SNMP OK'], zbx_ok: ['#3dff9a', 'INFO RESOLVED'],
+    link_up: ['#3dff9a', 'INFO LINK UP'], snmp_ok: ['#3dff9a', 'INFO SNMP OK'], zbx_ok: ['#3dff9a', 'INFO RESOLVED'], lnms_ok: ['#3dff9a', 'INFO RESOLVED'],
     probe_ok: ['#3dff9a', 'INFO PROBE OK'], bgp_up: ['#3dff9a', 'INFO BGP UP'] };
   async function pollRoutes() {
     try {

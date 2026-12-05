@@ -187,7 +187,7 @@ def test_setup_screen_zabbix_check(zbx, tmp_path, monkeypatch):
     assert ok and 'Zabbix 7.0.32' in msg and 'ホスト 3 台' in msg
     G.save_secrets({'ZABBIX_URL': 'http://127.0.0.1:9/api_jsonrpc.php'})
     assert G.zabbix_check()[0] is False
-    assert "id=\"zcheck\"" in G.page({})
+    assert "check:'zcheck'" in G.page({}) and "'/api/zabbix_check'" in G.page({})   # つなぎ先タブの Zabbix のまとまりに出す
 
 
 def test_screen_has_zabbix_judge_section():

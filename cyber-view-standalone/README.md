@@ -2,6 +2,8 @@
 
 > 🇯🇵 日本語はこのすぐ下 / 🇬🇧 English is at the [end of this page](#english)
 
+> 📘 **使い方(ボタン操作)は [操作マニュアル](../docs/nirvana-manual.md) にまとめています。** このページは仕組みと設定ファイルの説明です。
+
 ![スタンドアロン版 + Prometheus / Loki](../docs/images/standalone-prom-loki-fault.png)
 
 network-lab-emulator の `/cyber-view`(NIRVANA 改風の 3D 監視画面)を、**実機の監視環境**で使うための単体版。
@@ -12,6 +14,7 @@ network-lab-emulator の `/cyber-view`(NIRVANA 改風の 3D 監視画面)を、*
 | Prometheus + snmp_exporter | `rate(ifHCIn/OutOctets)`・`ifOperStatus`・`up` | リンクの流量と流れのアニメ、LINK DOWN の検知経路「POLL」、「NO RESPONSE 消失」 |
 | Loki(syslog) | ログ行 | 装置の上に浮かぶログ、LINK DOWN の検知経路「SYSLOG」、error 以上の警報、フラップの警告(注) |
 | Zabbix(API) | `Interface …: Bits received / Bits sent / Operational status`、未解決の問題、ホストの到達性、ログ型アイテム・SNMP トラップのアイテム(機器のホストと `log_hosts`) | 流量(Prometheus が無い場合)、「POLL」、Zabbix の問題を警報として表示、ログ(「SYSLOG」・error 以上の警報) |
+| LibreNMS(REST API、読むだけ) | 装置の状態、ポートの `ifIn/OutOctets_rate`・`ifOperStatus`・速度、CPU(processor)、発報中の警報、イベントログ | 流量(優先順は `sources.rate_order`)、「POLL」、装置の down を「応答なし」、警報を「警」・解決を「情」、ログ。Zabbix と同時に使える(詳しくは docs/nirvana-librenms-addon.md) |
 | SNMP trap(任意) | linkDown / linkUp | LINK DOWN の検知経路「TRAP」 |
 
 装置とつながり(トポロジ)は設定ファイルに手書きする。
@@ -91,7 +94,7 @@ ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbi
 - ログ型アイテムを持つ機器以外のホスト(syslog サーバー等)は `sources.zabbix.log_hosts` に入れる
 - API トークンは読み取りだけの権限で足りる(ニルヴァーナは Zabbix に何も書かない)
 
-設定画面(`start-nirvana-gnmi.bat`)を使っている場合は、インストーラーの代わりに `~/.nirvana-gnmi/nirvana.env` に
+設定画面(`start-nirvana.bat`)を使っている場合は、インストーラーの代わりに `~/.nirvana-gnmi/nirvana.env` に
 `ZABBIX_TOKEN=...`(Zabbix が別の場所なら `ZABBIX_URL=...` も)を書いて「開始」する。装置は管理 IP で Zabbix の
 ホストと結び付く。実機の Catalyst 3650 + Zabbix 7.0 で、流量・Gi1/0/24 の shutdown(Zabbix の問題)まで確認済み。
 
@@ -106,11 +109,13 @@ ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbi
 モードは設定ファイルの `mode: native | zabbix | both` で決まる(書かなければデータ元から決める: Zabbix だけなら
 zabbix、Zabbix と他の元があれば both、Zabbix が無ければ native)。SYSTEM STATUS の板の上に `MODE …` と出る。
 
-設定画面(`start-nirvana-gnmi.bat`、版 15)でもモードを選んで「開始」でき、2 回目からは「前回の設定で起動」(パスワード不要)。
+設定画面(`start-nirvana.bat`、版 15)でもモードを選んで「開始」でき、2 回目からは「前回の設定で起動」(パスワード不要)。
+新しい版にするときは、設定画面の右上の「更新」を押すだけです(`git pull` と開き直しをまとめて行います)。
+(以前の名前 `start-nirvana-gnmi.bat` も同じ設定画面を開きます。gNMI を使わない Zabbix アドオンモードもこの画面から起動できます。以前 `start-nirvana.bat` だった黒い画面で番号を選ぶ起動は `start-nirvana-cli.bat` に改名しました)
 同じ画面で鍵・トークン(`nirvana.env`)の保存、稼働状況の一覧と項目ごとの起動・停止・ログ、Windows のサインイン時の自動起動
 (スタートアップに `nirvana-autostart.cmd`、窓なし)と WSL の docker の自動起動(`/etc/wsl.conf` の `[boot]`)ができる。
 
-起動するときに選ぶ: `start-nirvana.bat` をダブルクリックして `1` ネイティブ / `2` Zabbix アドオン / `3` 両方
+起動するときに選ぶ: `start-nirvana-cli.bat` をダブルクリックして `1` ネイティブ / `2` Zabbix アドオン / `3` 両方
 (`python start_nirvana.py --mode native|zabbix|both` でも可)。設定画面が書いた `~/.nirvana-gnmi/nirvana.yaml` から
 `nirvana-native.yaml`(Zabbix を外す)/ `nirvana-zabbix.yaml`(Zabbix だけ、syslog・フローの受け口も外す)を作り、
 選んだモードに要るものだけを起動する(Zabbix アドオンは WSL の `~/zabbix/compose.yaml` の docker、ネイティブは
@@ -306,7 +311,7 @@ The first SNMP poll after a restart only takes a baseline, so it produces no inf
 `ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbix-group Network]` drafts devices from
 hosts that have "Interface …: Bits received" items, fills in interface IPs over SNMP v1/v2c (ipAddrTable) to guess
 links, and puts non-device hosts with log items (e.g. a syslog server) into `sources.zabbix.log_hosts`. A read-only
-API token is enough. With the setup screen (`start-nirvana-gnmi.bat`), write `ZABBIX_TOKEN=...` into
+API token is enough. With the setup screen (`start-nirvana.bat`), write `ZABBIX_TOKEN=...` into
 `~/.nirvana-gnmi/nirvana.env` and press Start instead. Tested with a real Catalyst 3650 and Zabbix 7.0.
 Details (Japanese): `../docs/nirvana-zabbix-addon.md`
 
@@ -316,7 +321,7 @@ Native mode (default port 8091) collects data itself (gNMI and SNMP into VALHALL
 received directly) and notices a link outage within seconds. Zabbix add-on mode (default port 8093) only reads an
 existing Zabbix and notices outages through Zabbix problems and polling (about a minute). The mode comes from
 `mode: native | zabbix | both` in the config (otherwise it is derived from the sources) and is shown as `MODE …` above
-the status board. Choose it when starting: double-click `start-nirvana.bat` and enter `1` native / `2` Zabbix add-on /
+the status board. Choose it when starting: double-click `start-nirvana-cli.bat` and enter `1` native / `2` Zabbix add-on /
 `3` both, or run `python start_nirvana.py --mode native|zabbix|both`. It writes `nirvana-native.yaml` (Zabbix removed)
 and `nirvana-zabbix.yaml` (Zabbix only) from the setup screen's `nirvana.yaml` and starts only what the mode needs.
 
