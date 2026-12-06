@@ -26,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -35,7 +36,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 QUICKSTART = HERE / 'gnmi-quickstart.sh'
 STATE_DIR = Path(os.environ.get('NIRVANA_SETUP_DIR', Path.home() / '.nirvana-gnmi'))
-GUI_VERSION = '25'
+GUI_VERSION = '26'
 NETFLOW_PORT = 2055
 SFLOW_PORT = 6343
 SYSLOG_PORT = int(os.environ.get('NIRVANA_SYSLOG_PORT', '514'))
@@ -1038,6 +1039,214 @@ def start_librenms_lab(body):
     return {'started': True, 'running': True}
 
 
+# ── 点検(今の状態を確かめ、おかしいところと押すボタンを並べる) ──────
+# state: ok / warn(注意) / ng(要対処) / skip(使っていない・確かめていない)
+_last_checkup = {'t': 0, 'items': []}
+
+
+def _needs(mode, secrets):
+    """このモード・設定で使うもの"""
+    native = mode in ('native', 'both')
+    zbx_local = bool(secrets.get('ZABBIX_TOKEN')) and (secrets.get('ZABBIX_URL') or ZABBIX_URL).startswith(
+        ('http://127.0.0.1:8080', 'http://localhost:8080'))
+    lnms_lab = secrets.get('LIBRENMS_URL') == LIBRENMS_LAB_URL
+    return {'native': native, 'addon': mode in ('zabbix', 'both') and has_addon(secrets),
+            'zbx_local': zbx_local and mode in ('zabbix', 'both'), 'lnms_lab': lnms_lab,
+            'docker': (zbx_local and mode in ('zabbix', 'both')) or lnms_lab}
+
+
+def _docker_state():
+    """'ok' / 'stopped' / 'none'(入っていない)"""
+    code, out = _wsl('if docker info >/dev/null 2>&1; then echo DOCKER_OK; '
+                     'elif command -v docker >/dev/null 2>&1; then echo DOCKER_STOP; else echo DOCKER_NONE; fi', timeout=30)
+    return 'ok' if 'DOCKER_OK' in out else 'stopped' if 'DOCKER_STOP' in out else 'none'
+
+
+def _http_reach(url, timeout=4):
+    """HTTP の答えが返れば True(401 等でも届いてはいる)"""
+    try:
+        req = urllib.request.Request(url, headers={'User-Agent': 'nirvana-setup'})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout):
+            return True
+    except urllib.error.HTTPError:
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _nirvana_health(port, timeout=5):
+    try:
+        req = urllib.request.Request(f'http://127.0.0.1:{port}/api/traffic/health')
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def checkup(env=None):
+    """→ [{'id','label','state','detail','action','action_label'}]"""
+    sec = load_secrets()
+    env = {**os.environ, **sec, **(env or {})}
+    mode = saved_mode()
+    need = _needs(mode, sec)
+    items = []
+
+    def add(id_, label, state, detail, action='', action_label=''):
+        items.append({'id': id_, 'label': label, 'state': state, 'detail': detail,
+                      'action': action, 'action_label': action_label})
+
+    wsl_up = True
+    uses_wsl = need['native'] or need['docker']
+    if on_windows():
+        w = wsl_info()
+        wsl_up = w['running']
+        if not w['installed']:
+            add('wsl', 'WSL', 'ng' if uses_wsl else 'skip',
+                'WSL(Ubuntu)が入っていません。PowerShell で「wsl --install」を実行して入れてください')
+        elif not w['running']:
+            add('wsl', 'WSL', 'ng' if uses_wsl else 'skip',
+                f"WSL({w['distro']})が止まっています" + ('' if uses_wsl else '(今のモードでは使いません)'),
+                'wsl_start', 'WSL を起こす')
+        else:
+            add('wsl', 'WSL', 'ok', f"WSL({w['distro']}、WSL{w['version']})は動いています")
+    if need['docker']:
+        if not wsl_up:
+            add('docker', 'docker', 'skip', 'WSL が止まっているので確かめていません(WSL を起こしてから、もう一度点検)')
+        else:
+            d = _docker_state()
+            if d == 'ok':
+                add('docker', 'docker', 'ok', 'docker は動いています')
+            elif d == 'stopped':
+                add('docker', 'docker', 'ng', 'docker が止まっています(Zabbix・検証用の LibreNMS が動きません)',
+                    'docker_start', 'docker を起動する')
+            else:
+                add('docker', 'docker', 'ng', 'docker が入っていません', 'install_docker', 'docker を入れる')
+    if need['native']:
+        for name, port in (('gnmic', 9804), ('prometheus', 9090)):
+            label = dict((n, lb) for n, lb, _, _ in SERVICES)[name]
+            if port_open(port):
+                add(name, label, 'ok', f'動いています(ポート {port})')
+            else:
+                add(name, label, 'ng' if wsl_up else 'skip',
+                    f'止まっています(ポート {port})' if wsl_up else 'WSL が止まっているので動いていません',
+                    'svc:gnmic:restart' if wsl_up else '', 'gnmic・Prometheus を起動し直す' if wsl_up else '')
+    if need['zbx_local'] and wsl_up:
+        if port_open(ZABBIX_WEB_PORT):
+            add('zabbix', 'Zabbix(WSL の docker)', 'ok', f'動いています(ポート {ZABBIX_WEB_PORT})', 'zcheck', 'つながるか試す')
+        else:
+            add('zabbix', 'Zabbix(WSL の docker)', 'ng', '止まっています', 'svc:zabbix:start', 'Zabbix を起動する')
+    elif sec.get('ZABBIX_TOKEN') and mode in ('zabbix', 'both'):
+        url = sec.get('ZABBIX_URL') or ZABBIX_URL
+        ok = _http_reach(url)
+        add('zabbix', 'Zabbix', 'ok' if ok else 'ng', f'{url} に' + ('届きます' if ok else '届きません'),
+            'zcheck', 'Zabbix につながるか試す')
+    if sec.get('LIBRENMS_URL') and mode in ('zabbix', 'both'):
+        url = sec['LIBRENMS_URL']
+        if need['lnms_lab'] and not port_open(LIBRENMS_LAB_PORT):
+            add('librenms', '検証用の LibreNMS', 'ng' if wsl_up else 'skip', '止まっています',
+                'svc:librenms:start' if wsl_up else '', '検証用の LibreNMS を起動する' if wsl_up else '')
+        else:
+            ok = _http_reach(url.rstrip('/') + '/api/v0')
+            add('librenms', 'LibreNMS', 'ok' if ok else 'ng', f'{url} に' + ('届きます' if ok else '届きません'),
+                'lcheck', 'LibreNMS につながるか試す')
+    for name, port, want in (('nirvana', NIRVANA_PORT, mode in ('native', 'both')),
+                             ('nirvana-zabbix', NIRVANA_ZBX_PORT, mode in ('zabbix', 'both'))):
+        label = dict((n, lb) for n, lb, _, _ in SERVICES)[name]
+        launched = (STATE_DIR / f'{name}.pid').exists()
+        if not port_open(port):
+            if want or launched:
+                add(name, label, 'ng' if launched else 'warn',
+                    '起動したはずが止まっています' if launched else '止まっています(まだ「開始」していなければ正常です)',
+                    'goto_start', '「はじめる」タブを開く')
+            continue
+        h = _nirvana_health(port)
+        if h is None:
+            add(name, label, 'warn', f'動いていますが、状態を読めませんでした(ポート {port})')
+            continue
+        probs = []
+        if h.get('addons_down'):
+            probs.append('つながらないアドオン: ' + ', '.join(h['addons_down']))
+        if (h.get('sources') or {}).get('metrics') in (None, 'none'):
+            probs.append('流量の取得元がありません(装置から値が来ていません)')
+        errs = [k for k in (h.get('errors') or {}) if k not in (h.get('addons_down') or [])]
+        if errs:
+            probs.append('取得で失敗しているもの: ' + ', '.join(sorted(errs))[:120])
+        if probs:
+            add(name, label, 'ng' if h.get('addons_down') else 'warn', ' / '.join(probs),
+                'goto_conn' if h.get('addons_down') else 'goto_svc',
+                '「つなぎ先」タブを開く' if h.get('addons_down') else '「稼働状況」タブを開く')
+        else:
+            src = (h.get('sources') or {}).get('metrics', '')
+            add(name, label, 'ok', f'動いていて、値も来ています(取得元 {src})')
+    try:
+        from cvs import panel_ai
+        base, model = panel_ai.ollama_target(env)
+        have = panel_ai.get_models(base, timeout=3)
+        if not have:
+            add('ollama', 'AI(ローカル)', 'warn', 'Ollama は動いていますが、モデルがありません', 'aiprep', 'AI(ローカル)の準備')
+        else:
+            m = model if (model in have or f'{model}:latest' in have) else have[0]
+            add('ollama', 'AI(ローカル)', 'ok', f'Ollama が動いています(モデル {m})')
+    except Exception:  # noqa: BLE001
+        add('ollama', 'AI(ローカル)', 'skip', 'Ollama に届きません(AI を使わないなら問題ありません)',
+            'aiprep', 'AI(ローカル)の準備')
+    try:
+        free = shutil.disk_usage(str(Path.home())).free
+        gb = free / 1e9
+        add('disk', 'ディスクの空き', 'ng' if gb < 1 else 'warn' if gb < 3 else 'ok', f'{gb:.1f} GB 空いています'
+            + ('(少なくなっています)' if gb < 3 else ''), 'prune' if gb < 3 and need['docker'] else '',
+            '使っていない docker のデータを片付ける' if gb < 3 and need['docker'] else '')
+    except OSError:
+        pass
+    _last_checkup.update(t=time.time(), items=items)
+    return items
+
+
+def checkup_text(items):
+    mark = {'ok': '○', 'warn': '△', 'ng': '×', 'skip': '－'}
+    bad = [i for i in items if i['state'] == 'ng']
+    head = ('点検: 対処が要るものが ' + str(len(bad)) + ' 件あります' if bad
+            else '点検: 対処が要るものはありません')
+    return head + '\n\n' + '\n'.join(f"{mark[i['state']]} {i['label']}: {i['detail']}" for i in items) + (
+        '\n\n×=対処が要る △=注意 －=使っていない・確かめていない。下のボタンで対処できます' if bad else '')
+
+
+def checkup_action(action):
+    """点検のボタン(画面のタブ移動などは画面側で処理)"""
+    if action == 'wsl_start':
+        return wsl_action('start')
+    if action == 'docker_start':
+        import start_nirvana as SN
+        SN._capture = cap = []
+        try:
+            ok = SN.ensure_docker()
+        finally:
+            SN._capture = None
+        return bool(ok), ('docker を起動しました' if ok else 'docker を起動できませんでした\n' + '\n'.join(cap)
+                          + '\n「自動起動」タブの「WSL を起こしたら docker も起動するようにする」も試してください')
+    m = re.match(r'^svc:([\w-]+):(start|restart)$', action or '')
+    if m:
+        return service_action(m.group(1), m.group(2))
+    return False, '知らない操作です'
+
+
+def quick_alerts(st):
+    """画面の上に出す注意(軽いものだけ。WSL を起こさない)"""
+    out = []
+    mode = st.get('mode', 'native')
+    sec = load_secrets()
+    need = _needs(mode, sec)
+    w = next((r for r in st.get('services', []) if r['name'] == 'wsl'), None)
+    if w and w.get('installed') and not w['up'] and (need['native'] or need['docker']):
+        out.append({'text': 'WSL が止まっています。gnmic・Prometheus・Zabbix などが動きません', 'action': 'wsl_start',
+                    'action_label': 'WSL を起こす'})
+    for name, port, key in (('nirvana', NIRVANA_PORT, 'nirvana'), ('nirvana-zabbix', NIRVANA_ZBX_PORT, 'nirvana_zbx')):
+        if (STATE_DIR / f'{name}.pid').exists() and not st.get(key) and not st.get('launching'):
+            out.append({'text': ('ニルヴァーナ(' + ('ネイティブ' if name == 'nirvana' else 'アドオン')
+                                 + ')が止まっています'), 'action': 'checkup', 'action_label': '点検する'})
+    return out
+
+
 # ── AI(ローカル)に次の手を聞く ─────────────────
 _ai_job = {'running': False, 'result': None, 'started': None, 'action': None, 'stage': ''}
 
@@ -1051,7 +1260,9 @@ def ai_help_context(tab=''):
     sec = secrets_status()
     return {'version': GUI_VERSION, 'os': 'windows(WSL を使う)' if on_windows() else 'linux', 'tab': tab,
             'mode': saved_mode(), 'services': svc,
-            'keys_set': [k['key'] for k in sec['known'] if k['set']]}
+            'keys_set': [k['key'] for k in sec['known'] if k['set']],
+            'checkup': [f"{i['label']}={i['state']}:{i['detail'][:60]}" for i in _last_checkup['items']
+                        if i['state'] in ('ng', 'warn')] if time.time() - _last_checkup['t'] < 900 else []}
 
 
 def ai_help(log, tab='', ask=None, models=None):
@@ -1361,6 +1572,10 @@ def status():
          'mode': saved_mode(), 'launching': _lock_launch.locked(),
          'ports': [], 'nirvana_url': f'http://localhost:{NIRVANA_PORT}/?view=links',
          'grafana_url': f'http://localhost:{GRAFANA_PORT}/d/nirvana-gnmi'}
+    try:
+        s['alerts'] = quick_alerts(s)
+    except Exception:  # noqa: BLE001
+        s['alerts'] = []
     if s['prometheus']:
         try:
             for r in prom_query('max by (source, interface_name, oper_status) '
@@ -1427,10 +1642,14 @@ h2{font-size:16px;margin:0 0 6px}td button{padding:4px 10px;font-size:13px;margi
 #pact{max-width:760px;margin:0 auto;padding:0 16px 10px;display:flex;gap:8px;flex-wrap:wrap}#pact:empty{display:none}
 #msg{white-space:pre-wrap;font-family:Consolas,monospace;font-size:12.5px;max-height:34vh;overflow:auto;max-width:760px;margin:0 auto;padding:4px 16px 12px;display:block}
 .hide{display:none!important}
+.hrow #chk{margin-left:auto}.hrow #chk+#upd{margin-left:6px}
+#alerts:empty{display:none}#alerts .al{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;padding:6px 10px;border:1px solid #c0662f;background:rgba(192,102,47,.16);border-radius:8px;font-size:13px}
+#alerts .al span{flex:1;min-width:12em}
 </style></head><body><main>
 <header>
 <div class="hrow"><h1>ニルヴァーナ 操作パネル <small>版 __VER__</small></h1>
-<button id="upd" class="small" title="新しい版を取ってきて、この画面と動いているニルヴァーナを新しい版で開き直します">更新</button></div>
+<button id="chk" class="small" title="WSL・docker・ニルヴァーナ・つなぎ先・AI・ディスクの空きをまとめて確かめます">点検</button><button id="upd" class="small" title="新しい版を取ってきて、この画面と動いているニルヴァーナを新しい版で開き直します">更新</button></div>
+<div id="alerts"></div>
 <div class="chips" id="chips"><span id="badges"></span>
 <a id="open" class="chip go hide" target="_blank">ニルヴァーナを開く ›</a>
 <a id="openz" class="chip go hide" target="_blank">アドオンの画面を開く ›</a>
@@ -1562,7 +1781,7 @@ const modeVal=()=>(document.querySelector('input[name=mode]:checked')||{}).value
 let skDrawn=false;
 async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return r.json()}
 async function refresh(){
-  const s=await (await fetch('/api/status')).json();lastStatus=s;
+  const s=await (await fetch('/api/status')).json();lastStatus=s;drawAlerts(s.alerts);
   const b=(n,v)=>`<span class="badge ${v?'on':'off'}">${n} ${v?'動作中':'停止'}</span>`;
   $('badges').innerHTML=`<span class="chip ${s.nirvana?'on':''}">ネイティブ ${s.nirvana?'動作中':'停止'}</span><span class="chip ${s.nirvana_zbx?'on':''}">アドオン ${s.nirvana_zbx?'動作中':'停止'}</span>`;
   $('grafana').href=s.grafana_url;$('grafana').classList.toggle('hide',!s.grafana);
@@ -1654,6 +1873,26 @@ async function waitLab(t0){
     const tail=(j.tail||[]).length?NL+NL+'― 最近の出力 ―'+NL+j.tail.join(NL):'';
     say((LAB_RUN[j.action]||'実行しています…')+NL+NL+st+NL+'経過 '+tm+(j.action==='up'?'(初回は全部で 10 分ほど)':'')+tail);
     await new Promise(r=>setTimeout(r,2000))}}
+// ── 点検 ──
+const SERVER_ACT=a=>a==='wsl_start'||a==='docker_start'||a.startsWith('svc:');
+async function doAct(a,b){
+  if(a==='checkup')return runCheckup();
+  if(SERVER_ACT(a)){if(b)b.disabled=true;say0('実行しています…');const r=await post('/api/checkup_action',{action:a});if(b)b.disabled=false;
+    say0((r.ok?'':'うまくいきませんでした'+NL+NL)+r.log);refresh();if(r.ok)setTimeout(runCheckup,1500);return}
+  if(a==='aiprep')return aiJob('prepare',b);
+  return aiAction(a)}
+async function runCheckup(){const b=$('chk');b.disabled=true;say0('点検しています(WSL・docker・ニルヴァーナ・つなぎ先・AI・ディスク)…');
+  let r;try{r=await post('/api/checkup')}catch(e){b.disabled=false;say0('点検できませんでした');return}b.disabled=false;
+  say(r.log);const p=$('pact');
+  for(const it of r.items||[]){if(!it.action||!(it.state==='ng'||it.state==='warn'||(it.state==='skip'&&it.id==='wsl')))continue;
+    if(p.querySelector(`[data-ca="${it.action}"]`))continue;
+    const x=document.createElement('button');x.textContent=it.action_label||it.action;x.dataset.ca=it.action;x.onclick=()=>doAct(it.action,x);p.appendChild(x)}
+  if(!r.ok)aiOffer()}
+$('chk').onclick=runCheckup;
+function drawAlerts(list){const a=$('alerts');a.textContent='';
+  for(const al of list||[]){const d=document.createElement('div');d.className='al';const t=document.createElement('span');t.textContent='⚠ '+al.text;d.appendChild(t);
+    if(al.action){const x=document.createElement('button');x.className='small';x.textContent=al.action_label;x.onclick=()=>doAct(al.action,x);d.appendChild(x)}
+    a.appendChild(d)}}
 $('apreview').onclick=async()=>{say('Zabbix・LibreNMS から装置を読んでいます…');const r=await post('/api/addon_preview');say((r.ok?'':'うまくいきませんでした\\n')+r.log)};
 $('upd').onclick=async()=>{if(!confirm('新しい版を取ってきて、設定画面を開き直します。よろしいですか?'))return;
   let v0=null;try{v0=(await (await fetch('/api/status')).json()).pid}catch(e){}
@@ -1848,6 +2087,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
         if self.path == '/api/librenms_check':
             ok, log = librenms_check()
+            return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
+        if self.path == '/api/checkup':
+            items = checkup()
+            return self._send(200, json.dumps({'ok': not any(i['state'] == 'ng' for i in items), 'items': items,
+                                               'log': checkup_text(items)}, ensure_ascii=False))
+        if self.path == '/api/checkup_action':
+            ok, log = checkup_action(str(body.get('action', '')))
             return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
         if self.path == '/api/ai_help':
             return self._send(200, json.dumps(start_ai_help(body), ensure_ascii=False))

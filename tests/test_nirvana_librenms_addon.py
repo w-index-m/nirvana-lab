@@ -742,3 +742,71 @@ def test_setup_gui_ai_prepare_saves_model_and_page_has_buttons(tmp_path, monkeyp
     h = G.page(G.load_defaults())
     for s in ('aiprep', 'aieval', 'AI(ローカル)の準備', 'AI の答えを試す', 'waitAi'):
         assert s in h
+
+
+# ── 版 26: 点検と注意の帯 ──
+def _ck_env(tmp_path, monkeypatch, *, windows=True, wsl_running=False, mode='native', ports=(), docker='ok',
+            health=None, secrets=None):
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    if secrets:
+        G.save_secrets(secrets)
+    monkeypatch.setattr(G, 'on_windows', lambda: windows)
+    monkeypatch.setattr(G, 'wsl_info', lambda run=None: {'installed': True, 'distro': 'Ubuntu', 'running': wsl_running,
+                                                          'version': 2, 'distros': []})
+    monkeypatch.setattr(G, 'saved_mode', lambda: mode)
+    monkeypatch.setattr(G, 'port_open', lambda port, host='127.0.0.1': port in ports)
+    monkeypatch.setattr(G, '_docker_state', lambda: docker)
+    monkeypatch.setattr(G, '_nirvana_health', lambda port, timeout=5: health)
+    monkeypatch.setattr(G, '_http_reach', lambda url, timeout=4: True)
+    from cvs import panel_ai
+    monkeypatch.setattr(panel_ai, 'get_models', lambda base, timeout=4: (_ for _ in ()).throw(OSError('no')))
+
+
+def test_checkup_wsl_stopped_points_to_wsl_start_and_skips_dependents(tmp_path, monkeypatch):
+    _ck_env(tmp_path, monkeypatch, wsl_running=False, mode='native')
+    items = {i['id']: i for i in G.checkup()}
+    assert items['wsl']['state'] == 'ng' and items['wsl']['action'] == 'wsl_start'
+    assert items['gnmic']['state'] == 'skip' and 'WSL が止まっている' in items['gnmic']['detail']
+    assert items['nirvana']['state'] == 'warn'                # まだ開始していないだけかもしれない
+    assert items['ollama']['state'] == 'skip' and items['ollama']['action'] == 'aiprep'
+    text = G.checkup_text(list(items.values()))
+    assert text.startswith('点検: 対処が要るものが') and '× WSL' in text
+    # 注意の帯にも出る(WSL を起こさない wsl -l -v の結果だけで)
+    st = {'mode': 'native', 'services': [{'name': 'wsl', 'up': False, 'installed': True}]}
+    al = G.quick_alerts(st)
+    assert al and al[0]['action'] == 'wsl_start'
+    # AI に渡す画面の様子にも点検の結果が入る
+    monkeypatch.setattr(G, 'services', lambda: [])
+    assert any(c.startswith('WSL=ng') for c in G.ai_help_context()['checkup'])
+
+
+def test_checkup_docker_and_nirvana_problems(tmp_path, monkeypatch):
+    sec = {'ZABBIX_TOKEN': 'x', 'ZABBIX_URL': 'http://127.0.0.1:8080/api_jsonrpc.php'}
+    _ck_env(tmp_path, monkeypatch, wsl_running=True, mode='zabbix', ports=(G.NIRVANA_ZBX_PORT,), docker='stopped',
+            health={'addons_down': ['zabbix'], 'sources': {'metrics': 'none'}, 'errors': {'zabbix': 'x'}}, secrets=sec)
+    items = {i['id']: i for i in G.checkup()}
+    assert items['docker']['state'] == 'ng' and items['docker']['action'] == 'docker_start'
+    assert items['zabbix']['action'] == 'svc:zabbix:start'
+    z = items['nirvana-zabbix']
+    assert z['state'] == 'ng' and 'つながらないアドオン: zabbix' in z['detail'] and z['action'] == 'goto_conn'
+    assert 'gnmic' not in items                              # アドオンだけなら gnmic は確かめない
+    # docker が入っていなければ入れるボタン
+    monkeypatch.setattr(G, '_docker_state', lambda: 'none')
+    assert {i['id']: i for i in G.checkup()}['docker']['action'] == 'install_docker'
+
+
+def test_checkup_launched_but_stopped_and_actions(tmp_path, monkeypatch):
+    _ck_env(tmp_path, monkeypatch, windows=False, mode='native', ports=(9804, 9090))
+    (tmp_path / 'nirvana.pid').write_text('99999')
+    items = {i['id']: i for i in G.checkup()}
+    assert 'wsl' not in items and items['gnmic']['state'] == 'ok'
+    assert items['nirvana']['state'] == 'ng' and '起動したはずが止まっています' in items['nirvana']['detail']
+    al = G.quick_alerts({'mode': 'native', 'services': [], 'nirvana': False})
+    assert any('ニルヴァーナ(ネイティブ)が止まっています' in a['text'] for a in al)
+    calls = []
+    monkeypatch.setattr(G, 'service_action', lambda n, a: calls.append((n, a)) or (True, 'ok'))
+    assert G.checkup_action('svc:gnmic:restart') == (True, 'ok') and calls == [('gnmic', 'restart')]
+    assert G.checkup_action('rm -rf')[0] is False
+    h = G.page(G.load_defaults())
+    for s in ('id="chk"', 'id="alerts"', '/api/checkup', 'runCheckup', 'drawAlerts'):
+        assert s in h
