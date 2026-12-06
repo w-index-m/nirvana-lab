@@ -35,7 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 QUICKSTART = HERE / 'gnmi-quickstart.sh'
 STATE_DIR = Path(os.environ.get('NIRVANA_SETUP_DIR', Path.home() / '.nirvana-gnmi'))
-GUI_VERSION = '24'
+GUI_VERSION = '25'
 NETFLOW_PORT = 2055
 SFLOW_PORT = 6343
 SYSLOG_PORT = int(os.environ.get('NIRVANA_SYSLOG_PORT', '514'))
@@ -1039,7 +1039,7 @@ def start_librenms_lab(body):
 
 
 # ── AI(ローカル)に次の手を聞く ─────────────────
-_ai_job = {'running': False, 'result': None, 'started': None}
+_ai_job = {'running': False, 'result': None, 'started': None, 'action': None, 'stage': ''}
 
 
 def ai_help_context(tab=''):
@@ -1063,18 +1063,45 @@ def ai_help(log, tab='', ask=None, models=None):
             'label': panel_ai.ACTIONS.get(r.get('button', ''), ('', ''))[0], 'model': r.get('model', '')}
 
 
+def ai_env():
+    return {**os.environ, **load_secrets()}
+
+
+def ai_prepare(on_stage=None, **kw):
+    from cvs import panel_ai
+    ok, log, model = panel_ai.prepare(ai_env(), on_stage=on_stage, **kw)
+    if ok and load_secrets().get('OLLAMA_MODEL') != model:
+        save_secrets({'OLLAMA_MODEL': model})
+        log += f'\n(使うモデル {model} を「つなぎ先」タブの OLLAMA_MODEL に保存しました)'
+    return {'ok': ok, 'log': log, 'button': '', 'model': model}
+
+
+def ai_eval(on_stage=None, **kw):
+    from cvs import panel_ai
+    good, n, log = panel_ai.run_eval(ai_env(), on_case=lambda i, total, name: on_stage and on_stage(f'{i}/{total} {name}'), **kw)
+    return {'ok': n > 0 and good == n, 'log': log, 'button': ''}
+
+
 def start_ai_help(body):
+    """action: ask(既定、結果の欄の内容を聞く)/ prepare(AI の準備)/ eval(答えの試験)"""
+    action = str(body.get('action', 'ask'))
     log = str(body.get('log', ''))
-    if not log.strip():
+    if action not in ('ask', 'prepare', 'eval'):
+        return {'started': False, 'error': '知らない操作です'}
+    if action == 'ask' and not log.strip():
         return {'started': False, 'error': '結果の欄が空です'}
     with _lock:
         if _ai_job['running']:
             return {'started': False, 'running': True}
-        _ai_job.update(running=True, result=None, started=time.time())
+        _ai_job.update(running=True, result=None, started=time.time(), action=action, stage='')
+
+    def stage(text):
+        _ai_job['stage'] = text
 
     def work():
         try:
-            res = ai_help(log, str(body.get('tab', '')))
+            res = (ai_prepare(stage) if action == 'prepare' else ai_eval(stage) if action == 'eval'
+                   else ai_help(log, str(body.get('tab', ''))))
         except Exception as e:  # noqa: BLE001
             res = {'ok': False, 'log': f'途中で失敗しました: {e}', 'button': ''}
         _ai_job.update(running=False, result=res)
@@ -1487,7 +1514,7 @@ const TEXT_KEYS=['ZABBIX_URL','LIBRENMS_URL','NIRVANA_AI_PROVIDER','OLLAMA_URL',
 const KEY_GROUPS=[
  {id:'zbx',title:'Zabbix',hint:'今の Zabbix を読む(アドオン)。トークンは Zabbix の「ユーザー設定 → API トークン」で作ります',keys:['ZABBIX_URL','ZABBIX_TOKEN'],check:'zcheck',checkLabel:'Zabbix につながるか試す'},
  {id:'lnms',title:'LibreNMS',hint:'今の LibreNMS を読む(アドオン)。トークンは LibreNMS の「API Settings」で作ります(読み取りだけの利用者で可)',keys:['LIBRENMS_URL','LIBRENMS_TOKEN'],check:'lcheck',checkLabel:'LibreNMS につながるか試す',lab:true},
- {id:'ai',title:'AI ログ解析',hint:'ログを AI でまとめる。使うものを 1 つ(ollama ならキーは要りません)。結果の欄の「AI(ローカル)に次の手を聞く」は Ollama だけを使います',keys:['NIRVANA_AI_PROVIDER','OLLAMA_URL','OLLAMA_MODEL','ANTHROPIC_API_KEY','GROQ_API_KEY']},
+ {id:'ai',title:'AI ログ解析',hint:'ログを AI でまとめる。使うものを 1 つ(ollama ならキーは要りません)。結果の欄の「AI(ローカル)に次の手を聞く」は Ollama だけを使います',keys:['NIRVANA_AI_PROVIDER','OLLAMA_URL','OLLAMA_MODEL','ANTHROPIC_API_KEY','GROQ_API_KEY'],ai:true},
  {id:'etc',title:'そのほか',hint:'',keys:['NIRVANA_SNMP_COMMUNITY','CLOUDFLARE_API_TOKEN']}];
 const LAB_HTML=`<details class="lab" id="lab"><summary>LibreNMS をまだ持っていないとき: 検証用をこの PC に立てる</summary>
 <p class="hint">WSL の docker で LibreNMS を動かし(初回は 10 分ほど)、装置を登録して、上の URL とトークンを自動で入れます。画面は http://localhost:8000/</p>
@@ -1518,6 +1545,17 @@ async function aiAsk(btn){const log=$('msg').textContent;let tab='start';try{tab
       if(r.button){const x=document.createElement('button');x.textContent=r.label;x.onclick=()=>aiAction(r.button);$('pact').appendChild(x)}
       return}
     say0(log+NL+NL+'― AI(ローカル)に聞いています… '+Math.round((Date.now()-t0)/1000)+' 秒(小さな PC では 1〜3 分かかります)',true)}}
+const AI_RUN={prepare:'AI(ローカル)の準備をしています…',eval:'AI の答えを試しています(6 件、1 件 1〜3 分)…'};
+async function aiJob(action,b){
+  if(action==='prepare'&&!confirm('この PC の Ollama を確かめ、モデルが無ければ取ってきます(初回は数 GB)。よろしいですか?'))return;
+  if(b)b.disabled=true;say0(AI_RUN[action]);
+  const r0=await post('/api/ai_help',{action});if(!r0.started){say0(r0.error||'前の操作がまだ終わっていません。少し待ってください…');if(b)b.disabled=false;return}
+  await waitAi(Date.now(),action);if(b)b.disabled=false;refresh()}
+async function waitAi(t0,action){
+  for(;;){await new Promise(z=>setTimeout(z,2000));let j;try{j=await (await fetch('/api/ai_help_result')).json()}catch(e){continue}
+    if(!j.running){const r=j.result||{};say0((r.ok?'':'うまくいきませんでした'+NL+NL)+(r.log||''));return}
+    const sec=Math.round((Date.now()-t0)/1000),tm=sec>=60?Math.floor(sec/60)+' 分 '+(sec%60)+' 秒':sec+' 秒';
+    say0((AI_RUN[j.action]||'実行しています…')+NL+NL+(j.stage?('段階 '+j.stage):'')+NL+'経過 '+tm,true)}}
 function busy(b){for(const id of ['start','stop','free','relaunch'])$(id).disabled=b}
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const modeVal=()=>(document.querySelector('input[name=mode]:checked')||{}).value||'native';
@@ -1541,7 +1579,7 @@ async function refresh(){
       <input id="sk_${k.key}" type="${TEXT_KEYS.includes(k.key)?'text':'password'}" autocomplete="off" placeholder="変えないなら空のまま"><button class="small" data-rm="${k.key}" title="この値を消す">消す</button>`};
     const grp=g=>{const ks=g.keys.map(x=>byKey[x]).filter(Boolean);if(!ks.length)return'';
       return `<div class="grp" data-g="${g.id}"><h3>${g.title}</h3><p class="hint">${g.hint}</p><div class="sk">${ks.map(field).join('')}</div>
-      <div class="row" style="margin-top:8px"><button data-act="save">保存</button>${g.check?`<button data-act="${g.check}">${g.checkLabel}</button>`:''}</div>${g.lab?LAB_HTML:''}</div>`};
+      <div class="row" style="margin-top:8px"><button data-act="save">保存</button>${g.check?`<button data-act="${g.check}">${g.checkLabel}</button>`:''}${g.ai?'<button data-act="aiprep" title="Ollama が動いているか確かめ、モデルが無ければ取ってきて、試しに 1 回聞きます">AI(ローカル)の準備</button><button data-act="aieval" title="よくある失敗 6 件で、AI が合うボタンを出すか試します">AI の答えを試す</button>':''}</div>${g.lab?LAB_HTML:''}</div>`};
     let h=KEY_GROUPS.map(grp).join('');const rest=s.secrets.known.filter(k=>!done.has(k.key));
     if(rest.length)h+=grp({id:'etc2',title:'そのほか',hint:'',keys:rest.map(k=>k.key)});
     if(s.secrets.others.length)h+=`<p class="hint">ほかに入っているもの: ${s.secrets.others.map(esc).join(', ')}</p>`;
@@ -1590,6 +1628,7 @@ $('sk').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
   const act=b.dataset.act;if(!act)return;
   if(act==='save'){await saveKeys(b.closest('.grp'));return}
   if(act==='labup'||act==='labdel'){await labRun(act==='labup'?'up':'destroy',b);return}
+  if(act==='aiprep'||act==='aieval'){await aiJob(act==='aiprep'?'prepare':'eval',b);return}
   const c=CHECKS[act];if(c){say(c[0]);b.disabled=true;const r=await post(c[1]);b.disabled=false;say((r.ok?'':'うまくいきませんでした'+NL)+r.log)}};
 let lastStatus=null;
 const LAB_BTN={install_docker:['docker を入れる','docker を入れます(数分。インターネットが要ります)。よろしいですか?'],
@@ -1646,6 +1685,7 @@ showTab($('p_'+t0)?t0:'start');applyMode();
 refresh();setInterval(refresh,10000);
 fetch('/api/result').then(r=>r.json()).then(j=>{if(j.running){busy(true);waitResult(false).then(()=>{busy(false);refresh()})}});
 fetch('/api/librenms_lab_result').then(r=>r.json()).then(j=>{if(j.running)waitLab(j.started*1000)});
+fetch('/api/ai_help_result').then(r=>r.json()).then(j=>{if(j.running&&j.action!=='ask')waitAi(j.started*1000,j.action)});
 </script></body></html>"""
 
 

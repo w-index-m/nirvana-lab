@@ -679,3 +679,66 @@ def test_ai_help_endpoint_uses_context_without_secret_values(tmp_path, monkeypat
     h = G.page(G.load_defaults())
     for s in ('AI(ローカル)に次の手を聞く', '/api/ai_help', 'aiAction', 'OLLAMA_URL'):
         assert s in h
+
+
+# ── 版 25: AI の準備・マニュアルを渡す・答えの試験 ──
+def test_panel_ai_passes_relevant_manual_sections():
+    from cvs import panel_ai as P
+    ref = P.manual_snippets('うまくいきませんでした\nこの PC に docker が入っていません。検証用の LibreNMS')
+    assert ref.startswith('【11. 困ったとき】') and 'LibreNMS' in ref and len(ref) < 3000
+    assert 'AI(ローカル)に次の手を聞く(版' not in ref        # 自分自身の説明は渡さない
+    seen = {}
+    P.ask_next_step('docker が入っていません', env={}, models=['m'],
+                    ask=lambda s, u: seen.setdefault('u', u) and {'cause': 'c', 'steps': [], 'button': '', 'confidence': 'low'})
+    assert '操作マニュアルの関係しそうなところ' in seen['u']
+    assert P.manual_snippets('x', path='/nonexistent.md') == ''
+
+
+def test_panel_ai_prepare_checks_pulls_and_tries_once():
+    from cvs import panel_ai as P
+    stages = []
+    ans = lambda s, u: {'cause': 'docker が無い', 'steps': ['押す'], 'button': 'install_docker', 'confidence': 'high'}  # noqa: E731
+    # Ollama が無い
+    ok, log, _ = P.prepare({'OLLAMA_URL': 'http://127.0.0.1:9'}, stages.append)
+    assert not ok and 'ollama.com/download' in log
+    # モデルが無ければ取ってくる(進み具合を段階に出す)
+    pulled = []
+
+    def pull(base, model, prog):
+        pulled.append(model)
+        prog('pulling abc', 2_000_000_000, 4_000_000_000)
+        return True
+    ok, log, model = P.prepare({}, stages.append, ask=ans, pull=pull, models=[], version=lambda: '0.5.7')
+    assert ok and pulled == [P.DEFAULT_MODEL] and model == P.DEFAULT_MODEL and '取ってきました' in log
+    assert any('50%' in s for s in stages) and stages[-1].startswith('3/3')
+    # 入っていれば取らない、取得失敗は理由を出す
+    pulled.clear()
+    ok, _, _ = P.prepare({'OLLAMA_MODEL': 'm:7b'}, ask=ans, pull=pull, models=['m:7b'], version=lambda: '1')
+    assert ok and pulled == []
+    ok, log, _ = P.prepare({}, ask=ans, pull=lambda *a: (_ for _ in ()).throw(RuntimeError('disk full')),
+                           models=[], version=lambda: '1')
+    assert not ok and 'disk full' in log and 'ディスクの空き' in log
+
+
+def test_panel_ai_eval_scores_buttons():
+    from cvs import panel_ai as P
+
+    def ask(system, user):
+        out = user.split('結果の欄に出た出力:')[-1]
+        b = 'install_docker' if 'docker が入って' in out else 'prune' if 'no space' in out else 'goto_svc'
+        return {'cause': 'c', 'steps': ['s'], 'button': b, 'confidence': 'medium'}
+    good, n, log = P.run_eval({}, ask=ask, models=['m'])
+    assert n == len(P.EVAL_CASES) and 3 <= good < n
+    assert '○ docker が無い' in log and '△ Zabbix のトークン違い' in log and '← 期待' in log
+
+
+def test_setup_gui_ai_prepare_saves_model_and_page_has_buttons(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    from cvs import panel_ai as P
+    monkeypatch.setattr(P, 'prepare', lambda env, on_stage=None, **kw: (True, '準備ができました', 'qwen2.5:7b'))
+    r = G.ai_prepare()
+    assert r['ok'] and G.load_secrets()['OLLAMA_MODEL'] == 'qwen2.5:7b' and 'OLLAMA_MODEL に保存' in r['log']
+    assert G.start_ai_help({'action': 'rm'})['started'] is False
+    h = G.page(G.load_defaults())
+    for s in ('aiprep', 'aieval', 'AI(ローカル)の準備', 'AI の答えを試す', 'waitAi'):
+        assert s in h
