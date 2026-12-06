@@ -35,7 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 QUICKSTART = HERE / 'gnmi-quickstart.sh'
 STATE_DIR = Path(os.environ.get('NIRVANA_SETUP_DIR', Path.home() / '.nirvana-gnmi'))
-GUI_VERSION = '23'
+GUI_VERSION = '24'
 NETFLOW_PORT = 2055
 SFLOW_PORT = 6343
 SYSLOG_PORT = int(os.environ.get('NIRVANA_SYSLOG_PORT', '514'))
@@ -282,6 +282,8 @@ KNOWN_SECRETS = [
     ('ANTHROPIC_API_KEY', 'Claude の API キー(AI ログ解析)'),
     ('GROQ_API_KEY', 'Groq の API キー(AI ログ解析)'),
     ('NIRVANA_AI_PROVIDER', 'AI ログ解析で使うもの(ollama など)'),
+    ('OLLAMA_URL', 'Ollama の URL(既定 http://localhost:11434。「AI に次の手を聞く」もこれを使う)'),
+    ('OLLAMA_MODEL', 'Ollama のモデル名(例 qwen2.5:7b。空なら入っているものの先頭)'),
     ('CLOUDFLARE_API_TOKEN', 'Cloudflare Radar のトークン(WORLD)'),
 ]
 _KEY_RE = re.compile(r'^[A-Z][A-Z0-9_]*$')
@@ -1036,6 +1038,50 @@ def start_librenms_lab(body):
     return {'started': True, 'running': True}
 
 
+# ── AI(ローカル)に次の手を聞く ─────────────────
+_ai_job = {'running': False, 'result': None, 'started': None}
+
+
+def ai_help_context(tab=''):
+    """AI に渡す画面の様子(秘密は入れない: 鍵は入っているかどうかだけ)"""
+    try:
+        svc = [{'name': r['name'], 'up': r['up']} for r in services()]
+    except Exception:  # noqa: BLE001
+        svc = []
+    sec = secrets_status()
+    return {'version': GUI_VERSION, 'os': 'windows(WSL を使う)' if on_windows() else 'linux', 'tab': tab,
+            'mode': saved_mode(), 'services': svc,
+            'keys_set': [k['key'] for k in sec['known'] if k['set']]}
+
+
+def ai_help(log, tab='', ask=None, models=None):
+    from cvs import panel_ai
+    hint = explain_docker_error(log)
+    env = {**os.environ, **load_secrets()}
+    r = panel_ai.ask_next_step(log, ai_help_context(tab), env=env, hint=hint, ask=ask, models=models)
+    return {'ok': r.get('ok', False), 'log': panel_ai.render(r), 'button': r.get('button', ''),
+            'label': panel_ai.ACTIONS.get(r.get('button', ''), ('', ''))[0], 'model': r.get('model', '')}
+
+
+def start_ai_help(body):
+    log = str(body.get('log', ''))
+    if not log.strip():
+        return {'started': False, 'error': '結果の欄が空です'}
+    with _lock:
+        if _ai_job['running']:
+            return {'started': False, 'running': True}
+        _ai_job.update(running=True, result=None, started=time.time())
+
+    def work():
+        try:
+            res = ai_help(log, str(body.get('tab', '')))
+        except Exception as e:  # noqa: BLE001
+            res = {'ok': False, 'log': f'途中で失敗しました: {e}', 'button': ''}
+        _ai_job.update(running=False, result=res)
+    threading.Thread(target=work, daemon=True).start()
+    return {'started': True, 'running': True}
+
+
 # ── 自動起動(Windows のログオン時・WSL の docker) ──────────────
 AUTOSTART_NAME = 'nirvana-autostart.cmd'
 
@@ -1350,6 +1396,7 @@ h2{font-size:16px;margin:0 0 6px}td button{padding:4px 10px;font-size:13px;margi
 #panel{position:fixed;left:0;right:0;bottom:0;z-index:9;display:none;background:#0b1526;border-top:2px solid var(--acc);box-shadow:0 -6px 18px rgba(0,0,0,.5)}
 #panel .ph{display:flex;align-items:center;gap:8px;max-width:760px;margin:0 auto;padding:6px 16px;font-size:13px;color:var(--mute)}
 #panel .ph span{flex:1}
+#pact .aib{border-color:#b48cff;color:#e2d4ff}
 #pact{max-width:760px;margin:0 auto;padding:0 16px 10px;display:flex;gap:8px;flex-wrap:wrap}#pact:empty{display:none}
 #msg{white-space:pre-wrap;font-family:Consolas,monospace;font-size:12.5px;max-height:34vh;overflow:auto;max-width:760px;margin:0 auto;padding:4px 16px 12px;display:block}
 .hide{display:none!important}
@@ -1436,11 +1483,11 @@ Windows にサインインしたら、前回の設定で全部を自動で起動
 <script>
 const $=id=>document.getElementById(id);
 const NL=String.fromCharCode(10);
-const TEXT_KEYS=['ZABBIX_URL','LIBRENMS_URL','NIRVANA_AI_PROVIDER'];
+const TEXT_KEYS=['ZABBIX_URL','LIBRENMS_URL','NIRVANA_AI_PROVIDER','OLLAMA_URL','OLLAMA_MODEL'];
 const KEY_GROUPS=[
  {id:'zbx',title:'Zabbix',hint:'今の Zabbix を読む(アドオン)。トークンは Zabbix の「ユーザー設定 → API トークン」で作ります',keys:['ZABBIX_URL','ZABBIX_TOKEN'],check:'zcheck',checkLabel:'Zabbix につながるか試す'},
  {id:'lnms',title:'LibreNMS',hint:'今の LibreNMS を読む(アドオン)。トークンは LibreNMS の「API Settings」で作ります(読み取りだけの利用者で可)',keys:['LIBRENMS_URL','LIBRENMS_TOKEN'],check:'lcheck',checkLabel:'LibreNMS につながるか試す',lab:true},
- {id:'ai',title:'AI ログ解析',hint:'ログを AI でまとめる。使うものを 1 つ(ollama ならキーは要りません)',keys:['NIRVANA_AI_PROVIDER','ANTHROPIC_API_KEY','GROQ_API_KEY']},
+ {id:'ai',title:'AI ログ解析',hint:'ログを AI でまとめる。使うものを 1 つ(ollama ならキーは要りません)。結果の欄の「AI(ローカル)に次の手を聞く」は Ollama だけを使います',keys:['NIRVANA_AI_PROVIDER','OLLAMA_URL','OLLAMA_MODEL','ANTHROPIC_API_KEY','GROQ_API_KEY']},
  {id:'etc',title:'そのほか',hint:'',keys:['NIRVANA_SNMP_COMMUNITY','CLOUDFLARE_API_TOKEN']}];
 const LAB_HTML=`<details class="lab" id="lab"><summary>LibreNMS をまだ持っていないとき: 検証用をこの PC に立てる</summary>
 <p class="hint">WSL の docker で LibreNMS を動かし(初回は 10 分ほど)、装置を登録して、上の URL とトークンを自動で入れます。画面は http://localhost:8000/</p>
@@ -1451,7 +1498,26 @@ function showTab(n){for(const b of document.querySelectorAll('.tab'))b.classList
   for(const p of document.querySelectorAll('.pane'))p.classList.toggle('cur',p.id==='p_'+n);
   try{localStorage.setItem('nirvanaTab',n)}catch(e){}}
 function applyMode(){const m=modeVal();$('dev_native').classList.toggle('hide',m==='zabbix');$('dev_addon').classList.toggle('hide',m==='native')}
-function say(t,keep){if(!keep)$('pact').textContent='';$('panel').style.display='block';document.body.classList.add('pan');const m=$('msg');m.textContent=t;m.scrollTop=m.scrollHeight}
+function say0(t,keep){if(!keep)$('pact').textContent='';$('panel').style.display='block';document.body.classList.add('pan');const m=$('msg');m.textContent=t;m.scrollTop=m.scrollHeight}
+const FAIL_RE=/うまくいきませんでした|失敗しました|できませんでした|届きませんでした|応答しません|見つかりません|入っていません|足りません|しかありません|エラー|error|failed/i;
+function say(t,keep){say0(t,keep);if(!keep&&FAIL_RE.test(t)&&!t.startsWith('AI(ローカル'))aiOffer()}
+function aiOffer(){const p=$('pact');if(p.querySelector('[data-ai]'))return;const x=document.createElement('button');
+  x.textContent='AI(ローカル)に次の手を聞く';x.dataset.ai='1';x.className='aib';x.title='この PC の Ollama に結果の欄の内容を渡して、次にやることを聞きます(クラウドには送りません)';
+  x.onclick=()=>aiAsk(x);p.appendChild(x)}
+const AI_GO={goto_start:'start',goto_conn:'conn',goto_svc:'svc',goto_auto:'auto'};
+function aiAction(a){if(LAB_BTN[a])return labRun(a,null);
+  if(AI_GO[a])return showTab(AI_GO[a]);
+  if(a==='lab_open'){showTab('conn');const d=$('lab');if(d){d.open=true;d.scrollIntoView({block:'center'})}return}
+  if(a==='zcheck'||a==='lcheck'){showTab('conn');const b=document.querySelector('[data-act='+a+']');if(b)b.click()}}
+async function aiAsk(btn){const log=$('msg').textContent;let tab='start';try{tab=localStorage.getItem('nirvanaTab')||'start'}catch(e){}
+  btn.disabled=true;const r0=await post('/api/ai_help',{log,tab});
+  if(!r0.started&&!r0.running){btn.disabled=false;say0(r0.error||'聞けませんでした',true);return}
+  const t0=Date.now();
+  for(;;){await new Promise(z=>setTimeout(z,2000));let j;try{j=await (await fetch('/api/ai_help_result')).json()}catch(e){continue}
+    if(!j.running){const r=j.result||{};if(!r.ok){say0(r.log||'答えを受け取れませんでした',true);btn.disabled=false;return}say0(r.log);
+      if(r.button){const x=document.createElement('button');x.textContent=r.label;x.onclick=()=>aiAction(r.button);$('pact').appendChild(x)}
+      return}
+    say0(log+NL+NL+'― AI(ローカル)に聞いています… '+Math.round((Date.now()-t0)/1000)+' 秒(小さな PC では 1〜3 分かかります)',true)}}
 function busy(b){for(const id of ['start','stop','free','relaunch'])$(id).disabled=b}
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const modeVal=()=>(document.querySelector('input[name=mode]:checked')||{}).value||'native';
@@ -1538,7 +1604,7 @@ async function labRun(action,b){
   if(b)b.disabled=true;say(LAB_RUN[action]||'実行しています…');
   const r0=await post('/api/librenms_lab',body);if(!r0.started)say(r0.error||'前の操作がまだ終わっていません。少し待ってください…');
   await waitLab(Date.now());if(b)b.disabled=false;if(action==='up')$('lab_comm').value='';refresh()}
-function labButtons(acts){const p=$('pact');p.textContent='';
+function labButtons(acts){const p=$('pact');
   for(const a of acts||[]){if(!LAB_BTN[a])continue;const x=document.createElement('button');x.textContent=LAB_BTN[a][0];
     x.dataset.lab=a;x.onclick=()=>labRun(a,x);p.appendChild(x)}}
 async function waitLab(t0){
@@ -1705,6 +1771,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(status(), ensure_ascii=False))
         if self.path == '/api/result':
             return self._send(200, json.dumps(dict(_job), ensure_ascii=False))
+        if self.path == '/api/ai_help_result':
+            return self._send(200, json.dumps(dict(_ai_job), ensure_ascii=False))
         if self.path == '/api/librenms_lab_result':
             return self._send(200, json.dumps(dict(_lnms_job), ensure_ascii=False))
         self._send(404, '{}')
@@ -1741,6 +1809,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/librenms_check':
             ok, log = librenms_check()
             return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
+        if self.path == '/api/ai_help':
+            return self._send(200, json.dumps(start_ai_help(body), ensure_ascii=False))
         if self.path == '/api/librenms_lab':
             return self._send(200, json.dumps(start_librenms_lab(body), ensure_ascii=False))
         if self.path == '/api/zabbix_check':

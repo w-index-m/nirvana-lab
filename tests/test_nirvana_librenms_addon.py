@@ -629,3 +629,53 @@ def test_lab_runner_streams_lines_and_page_has_action_row():
     assert 'id="pact"' in h and 'labButtons' in h and 'docker を入れる' in h and "j.stage" in h
     up = open(os.path.join(ROOT, 'iac', 'librenms-lab', 'up.sh'), encoding='utf-8').read()
     assert all(f'STAGE {i}/5' in up for i in range(1, 6))
+
+
+# ── 版 24: AI(ローカル)に次の手を聞く ──
+def test_panel_ai_masks_secrets_and_limits_buttons():
+    from cvs import panel_ai as P
+    sent = {}
+
+    def ask(system, user):
+        sent['system'], sent['user'] = system, user
+        return {'cause': 'docker が無い', 'steps': ['「docker を入れる」を押す', 'write erase で初期化する', '終わったらもう一度立てる'],
+                'button': 'install_docker', 'confidence': 'high'}
+    log = 'snmp-server community s3cretComm RO\ntoken=' + 'A' * 40 + '\nPRE NO_DOCKER'
+    r = P.ask_next_step(log, {'tab': 'conn'}, env={}, hint='docker が入っていません', ask=ask)
+    assert r['ok'] and r['button'] == 'install_docker' and r['dropped'] == 1
+    assert 's3cretComm' not in sent['user'] and 'A' * 40 not in sent['user'] and 'install_docker=' in sent['system']
+    assert all('write erase' not in s for s in r['steps'])
+    out = P.render(r)
+    assert '確からしさ: 高' in out and '「docker を入れる」' in out and '何も自動では実行しません' in out
+    # 一覧に無いボタンは捨てる
+    r = P.ask_next_step('x failed', env={}, ask=lambda s, u: {'cause': 'c', 'steps': [], 'button': 'rm_rf', 'confidence': 'x'})
+    assert r['button'] == '' and r['confidence'] == 'low'
+
+
+def test_panel_ai_without_ollama_explains_setup_and_keeps_rule_hint():
+    from cvs import panel_ai as P
+    r = P.ask_next_step('no space left on device', env={'OLLAMA_URL': 'http://127.0.0.1:9'}, hint='空きが足りない')
+    assert not r['ok'] and 'Ollama' in r['note'] and 'ollama pull' in r['note'] and '空きが足りない' in r['note']
+    r = P.ask_next_step('x', env={}, models=[], hint='')
+    assert not r['ok'] and 'モデルが 1 つも入っていません' in r['note']
+    # モデル未指定なら入っているものの先頭
+    assert P.ollama_target({'OLLAMA_URL': 'http://h:1/', 'OLLAMA_MODEL': 'm'}) == ('http://h:1', 'm')
+
+
+def test_ai_help_endpoint_uses_context_without_secret_values(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    G.save_secrets({'LIBRENMS_TOKEN': 'tok-should-not-leak', 'OLLAMA_MODEL': 'qwen2.5:7b'})
+    monkeypatch.setattr(G, 'services', lambda: [{'name': 'librenms', 'up': False}])
+    seen = {}
+
+    def ask(system, user):
+        seen['user'] = user
+        return {'cause': 'c', 'steps': ['s'], 'button': 'lab_open', 'confidence': 'medium'}
+    r = G.ai_help('うまくいきませんでした\nno space left on device', 'conn', ask=ask)
+    assert r['ok'] and r['button'] == 'lab_open' and r['label'] == '検証用 LibreNMS の欄を開く'
+    assert 'tok-should-not-leak' not in seen['user'] and 'LIBRENMS_TOKEN' in seen['user']
+    assert '空きが足りなく' in seen['user']           # ルールの見立ても渡す
+    assert G.start_ai_help({'log': ' '})['started'] is False
+    h = G.page(G.load_defaults())
+    for s in ('AI(ローカル)に次の手を聞く', '/api/ai_help', 'aiAction', 'OLLAMA_URL'):
+        assert s in h
