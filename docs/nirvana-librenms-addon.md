@@ -62,6 +62,15 @@ LibreNMS をまだ持っていなくても、操作パネルの「つなぎ先�
 
 ポート 8000 を LibreNMS ではないもの(エミュレータ等)が使っていれば、立てずに理由を出します。
 
+### 進み具合・docker が無いとき・ディスクの空き(版 23)
+
+- **段階の表示**: `up.sh` が `STAGE n/5 …` の行を出し、設定画面は 1 行ずつ読んで「段階 3/5 LibreNMS の起動を待っています・経過 2 分 10 秒」と最近の出力 4 行を出す(`setup_gui._run_bash_stdin` が Popen で 1 行ずつ、`_lnms_job['stage']`・`tail`)。Windows では WSL の root で動かす(docker のグループに入っていなくても動く)。
+- **docker が無い**: 取りに行く前に `command -v docker`・`docker compose version` を確かめ、無ければ結果の欄に「docker を入れる」ボタン(`apt-get install docker.io docker-compose-v2`、無ければ `docker-compose-plugin`。Windows は WSL の root、Linux は `sudo -n` で、パスワードが要るなら手で入れるコマンドを案内)。止まっているだけなら従来どおり起こす。
+- **ディスクの空き**: docker の置き場所(`docker info` の DockerRootDir)の空きを `df` で見て、イメージが足りなければ約 3 GB、揃っていれば約 0.7 GB 無いと止め、「使っていない docker のデータを片付ける」ボタン(`docker image prune -f` と `docker builder prune -f` だけ。ボリュームと使っているイメージは消さない)。片付けた量と今の空きを出す。
+- **英語のエラーの言い換え**(`explain_docker_error`): no space left on device・toomanyrequests・Cannot connect to the Docker daemon・docker.sock の permission denied・取得のタイムアウト/名前解決。
+
+![段階の表示・docker が無いとき・空きが足りないとき](images/nirvana-setup-librenms-lab-v23.png)
+
 ![検証用の LibreNMS を立てる](images/nirvana-setup-librenms-lab.png)
 
 本物で確かめた結果(2026-12-05、エミュレータの CR1/CR2): ボタンだけで「立てる」→ 装置 2 台登録・トークン保存 →「つながるか試す」で装置 2 台・ポート 6 個、→「稼働状況」の停止・起動・ログ →「消す」でコンテナ・ボリューム・つなぎ先の値が消える、までを確認。

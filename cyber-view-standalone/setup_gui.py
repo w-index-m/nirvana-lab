@@ -35,7 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 QUICKSTART = HERE / 'gnmi-quickstart.sh'
 STATE_DIR = Path(os.environ.get('NIRVANA_SETUP_DIR', Path.home() / '.nirvana-gnmi'))
-GUI_VERSION = '22'
+GUI_VERSION = '23'
 NETFLOW_PORT = 2055
 SFLOW_PORT = 6343
 SYSLOG_PORT = int(os.environ.get('NIRVANA_SYSLOG_PORT', '514'))
@@ -745,16 +745,55 @@ LIBRENMS_LAB_DIR = '~/nirvana-librenms'
 LIBRENMS_LAB_PORT = 8000
 LIBRENMS_LAB_URL = f'http://127.0.0.1:{LIBRENMS_LAB_PORT}'
 _IP_RE = re.compile(r'^\d{1,3}(\.\d{1,3}){3}$')
-_lnms_job = {'running': False, 'result': None, 'started': None, 'action': None}
+_lnms_job = {'running': False, 'result': None, 'started': None, 'action': None, 'stage': '', 'tail': []}
+LAB_IMAGES_FALLBACK = ('mariadb:10.11', 'redis:7.2-alpine', 'librenms/librenms:26.11.0')
+LAB_NEED_KB = 3_000_000          # イメージが無いとき: 取得(約 2GB)+ 展開・DB の余裕
+LAB_NEED_KB_CACHED = 700_000     # イメージがあるとき: DB とデータの分
 
 
 def _sh_quote(v):
     return "'" + str(v).replace("'", "'\\''") + "'"
 
 
+def lab_images():
+    try:
+        txt = (LIBRENMS_LAB_SRC / 'docker-compose.yml').read_text(encoding='utf-8')
+        imgs = sorted(set(re.findall(r'^\s*image:\s*(\S+)', txt, re.M)))
+        return tuple(imgs) or LAB_IMAGES_FALLBACK
+    except OSError:
+        return LAB_IMAGES_FALLBACK
+
+
 def librenms_lab_script(action, ips=(), community=''):
-    """WSL / bash に標準入力で渡す本文(LF)。action は up / down / destroy / start / status / log / secret"""
+    """WSL / bash に標準入力で渡す本文(LF)。
+    action: up / down / destroy / start / log / secret / precheck / diskcheck / install_docker / prune"""
     import base64
+    if action == 'precheck':
+        # docker が入っているか(PRE 行で返す。止まっているだけなら ensure_docker が起こす)
+        return ('command -v docker >/dev/null 2>&1 || { echo "PRE NO_DOCKER"; exit 0; }\n'
+                'docker compose version >/dev/null 2>&1 || { echo "PRE NO_COMPOSE"; exit 0; }\n'
+                'echo "PRE OK"\n').encode()
+    if action == 'diskcheck':
+        imgs = ' '.join(_sh_quote(i) for i in lab_images())
+        return ('root=$(docker info -f "{{.DockerRootDir}}" 2>/dev/null || echo /var/lib/docker)\n'
+                '[ -e "$root" ] || root=/\n'
+                'avail=$(df -Pk "$root" 2>/dev/null | awk \'NR==2{print $4}\')\n'
+                'missing=0; for i in ' + imgs + '; do docker image inspect "$i" >/dev/null 2>&1 || missing=1; done\n'
+                'echo "DISK $avail $missing $root"\n').encode()
+    if action == 'install_docker':
+        return ('set -e\nexport DEBIAN_FRONTEND=noninteractive\n'
+                'echo "STAGE 1/3 パッケージの一覧を更新します"\napt-get update -q\n'
+                'echo "STAGE 2/3 docker を入れます(数分)"\n'
+                'apt-get install -y -q docker.io docker-compose-v2 || apt-get install -y -q docker.io docker-compose-plugin\n'
+                'echo "STAGE 3/3 docker を起動します"\n'
+                'service docker start >/dev/null 2>&1 || true\n'
+                'u=$(getent passwd 1000 | cut -d: -f1); [ -n "$u" ] && usermod -aG docker "$u" || true\n'
+                'docker --version; docker compose version\n').encode()
+    if action == 'prune':
+        return ('before=$(df -Pk "$(docker info -f "{{.DockerRootDir}}" 2>/dev/null || echo /)" | awk \'NR==2{print $4}\')\n'
+                'docker image prune -f 2>&1 | tail -n 1\ndocker builder prune -f 2>&1 | tail -n 1\n'
+                'after=$(df -Pk "$(docker info -f "{{.DockerRootDir}}" 2>/dev/null || echo /)" | awk \'NR==2{print $4}\')\n'
+                'echo "FREED $before $after"\n').encode()
     d = LIBRENMS_LAB_DIR
     lines = ['set -e', f'mkdir -p {d}', f'cd {d}']
     if action == 'up':
@@ -777,17 +816,43 @@ def librenms_lab_script(action, ips=(), community=''):
     return ('\n'.join(lines) + '\n').encode('utf-8')
 
 
-def _run_bash_stdin(script, timeout):
-    argv = WSL + ['bash', '-s'] if on_windows() else ['bash', '-s']
+def _lab_argv(root=False):
+    """Windows は WSL の root で動かす(docker のグループに入っていなくても動く。パスワードは聞かれない)。
+    Linux は root=True のときだけ sudo -n(パスワードが要るなら失敗する)"""
+    if on_windows():
+        return ['wsl', '-u', 'root', '--cd', '~', '-e', 'bash', '-s']
+    if root and hasattr(os, 'geteuid') and os.geteuid() != 0:
+        return ['sudo', '-n', 'bash', '-s']
+    return ['bash', '-s']
+
+
+def _run_bash_stdin(script, timeout, on_line=None, root=False):
+    """(終了コード, 出力)。on_line があれば 1 行ずつ渡す(段階の表示に使う)"""
     try:
-        p = subprocess.run(argv, input=script, capture_output=True, timeout=timeout)
+        p = subprocess.Popen(_lab_argv(root), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT)
     except FileNotFoundError:
         return 127, ('WSL が見つかりません。PowerShell で「wsl --install」を実行して Ubuntu を入れてください'
                      if on_windows() else 'bash が見つかりません')
-    except subprocess.TimeoutExpired:
-        return 124, f'{timeout} 秒たっても終わりませんでした'
-    out = (p.stdout or b'').decode('utf-8', 'replace') + (p.stderr or b'').decode('utf-8', 'replace')
-    return p.returncode, ANSI.sub('', out).strip()
+    killed = []
+    timer = threading.Timer(timeout, lambda: (killed.append(1), p.kill()))
+    timer.start()
+    out = []
+    try:
+        p.stdin.write(script)
+        p.stdin.close()
+        for raw in p.stdout:
+            line = ANSI.sub('', raw.decode('utf-8', 'replace')).rstrip('\r\n')
+            out.append(line)
+            if on_line:
+                on_line(line)
+        p.wait()
+    finally:
+        timer.cancel()
+    if killed:
+        out.append(f'{timeout} 秒たっても終わりませんでした')
+        return 124, '\n'.join(out).strip()
+    return p.returncode, '\n'.join(out).strip()
 
 
 def _port_is_other_than_librenms(port=LIBRENMS_LAB_PORT):
@@ -803,19 +868,83 @@ def _port_is_other_than_librenms(port=LIBRENMS_LAB_PORT):
         return True
 
 
-def librenms_lab(action, ips=None, community='', run=None):
-    """(ok, ログ)。up は数分かかる(初回はイメージの取得)。トークンは nirvana.env に入れ、表示しない"""
-    run = run or _run_bash_stdin
+def explain_docker_error(out):
+    """docker の英語のエラーを、次にやることの案内に。該当が無ければ ''"""
+    o = (out or '').lower()
+    if 'no space left on device' in o:
+        return ('ディスクの空きが足りなくなりました(no space left on device)。\n'
+                '・結果の欄の「使っていない docker のデータを片付ける」を押す\n'
+                '・Windows なら、エクスプローラーで C ドライブの空きを増やす(WSL のディスクは C に置かれます)\n'
+                'そのあと、もう一度「検証用の LibreNMS を立てる」を押してください')
+    if 'toomanyrequests' in o or 'rate limit' in o:
+        return ('Docker Hub の取得回数の上限に当たりました(toomanyrequests)。'
+                '数時間おいてから、もう一度押してください(取得済みの分は残ります)')
+    if 'permission denied' in o and 'docker' in o and 'sock' in o:
+        return ('docker を使う権限がありません。WSL を一度止めてから(稼働状況タブの WSL の行の「停止」)、'
+                'もう一度押してください。続くときは結果の欄の「docker を入れる」を押すと権限も付けます')
+    if 'cannot connect to the docker daemon' in o:
+        return 'docker が止まっています。「自動起動」タブの「WSL を起こしたら docker も起動するようにする」を押し、もう一度押してください'
+    if ('dial tcp' in o or 'i/o timeout' in o or 'tls handshake' in o or 'could not resolve' in o
+            or 'temporary failure in name resolution' in o):
+        return 'インターネットから取得できませんでした。この PC がインターネットにつながるか(会社のプロキシ等)を確かめてください'
+    return ''
+
+
+def _lab_disk(run):
+    """(空き KB, イメージが足りないか, 置き場所) 。読めなければ (None, True, '')"""
+    code, out = run(librenms_lab_script('diskcheck'), 60)
+    m = re.search(r'^DISK (\d+) ([01]) (.*)$', out, re.M)
+    if not m:
+        return None, True, ''
+    return int(m.group(1)), m.group(2) == '1', m.group(3).strip()
+
+
+def _gb(kb):
+    return f'{kb / 1_000_000:.1f} GB'
+
+
+def lab_action(action, ips=None, community='', run=None, on_line=None):
+    """(ok, ログ, 画面に出すボタンの一覧)。ボタンは 'install_docker' / 'prune'"""
+    run_root = run or (lambda s, t: _run_bash_stdin(s, t, on_line, root=True))
+    run = run or (lambda s, t: _run_bash_stdin(s, t, on_line))
+    if action == 'install_docker':
+        code, out = run_root(librenms_lab_script('install_docker'), 1200)
+        if code == 0:
+            return True, out[-1500:] + '\n\ndocker を入れました。もう一度「検証用の LibreNMS を立てる」を押してください', []
+        if 'sudo' in out and ('password' in out or 'パスワード' in out):
+            return False, ('管理者のパスワードが要るため、このボタンでは入れられません。ターミナルで次を実行してください:\n'
+                           '  sudo apt install docker.io docker-compose-v2'), []
+        return False, out[-2000:] + '\n\ndocker を入れられませんでした\n' + explain_docker_error(out), []
+    if action == 'prune':
+        code, out = run(librenms_lab_script('prune'), 600)
+        m = re.search(r'^FREED (\d+) (\d+)$', out, re.M)
+        if m:
+            freed = max(0, int(m.group(2)) - int(m.group(1)))
+            msg = f'片付けました(空きが {_gb(freed)} 増え、今の空きは {_gb(int(m.group(2)))})'
+            if freed < 100_000:
+                msg += ('\n片付けられるものがほとんどありませんでした。'
+                        + ('エクスプローラーで C ドライブの不要なファイルを消してから' if on_windows()
+                           else 'ディスクの不要なファイルを消してから')
+                        + '、もう一度「検証用の LibreNMS を立てる」を押してください')
+            return True, msg, []
+        return code == 0, out[-1500:] or '片付けました', []
     ips = [i.strip() for i in re.split(r'[,\s]+', ips or '') if i.strip()] if isinstance(ips, str) else list(ips or [])
     bad = [i for i in ips if not _IP_RE.match(i)]
     if bad:
-        return False, '装置の IP の書き方が違います: ' + ', '.join(bad)
+        return False, '装置の IP の書き方が違います: ' + ', '.join(bad), []
     if action == 'up':
         if not (LIBRENMS_LAB_SRC / 'docker-compose.yml').exists():
-            return False, f'{LIBRENMS_LAB_SRC} が見つかりません(リポジトリを丸ごと取ってきてください)'
+            return False, f'{LIBRENMS_LAB_SRC} が見つかりません(リポジトリを丸ごと取ってきてください)', []
         if _port_is_other_than_librenms():
             return False, (f'ポート {LIBRENMS_LAB_PORT} を LibreNMS ではないものが使っています。'
-                           '止めてからもう一度押してください(「稼働状況」タブで確かめられます)')
+                           '止めてからもう一度押してください(「稼働状況」タブで確かめられます)'), []
+        code, pre = run(librenms_lab_script('precheck'), 60)
+        if 'PRE NO_DOCKER' in pre or 'PRE NO_COMPOSE' in pre:
+            what = 'docker' if 'NO_DOCKER' in pre else 'docker compose(docker の追加部品)'
+            where = 'WSL(Ubuntu)' if on_windows() else 'この PC'
+            return False, (f'{where} に {what} が入っていません。\n'
+                           '結果の欄の「docker を入れる」を押すと入れます(数分。インターネットが要ります)。\n'
+                           '終わったら、もう一度「検証用の LibreNMS を立てる」を押してください'), ['install_docker']
         import start_nirvana as SN
         SN._capture = cap = []
         try:
@@ -824,18 +953,30 @@ def librenms_lab(action, ips=None, community='', run=None):
             SN._capture = None
         if docker_ok is False:
             return False, ('docker が動いていません。\n' + '\n'.join(cap) +
-                           '\nZabbix を使っている PC なら docker は入っています。「自動起動」タブの'
-                           '「WSL を起こしたら docker も起動するようにする」も使えます')
-        code, out = run(librenms_lab_script('up', ips, community), 1200)
+                           '\n「自動起動」タブの「WSL を起こしたら docker も起動するようにする」を押してから、'
+                           'もう一度押してください'), []
+        avail, missing, root = _lab_disk(run)
+        need = LAB_NEED_KB if missing else LAB_NEED_KB_CACHED
+        if avail is not None and avail < need:
+            return False, (f'docker の置き場所({root or "?"})の空きが {_gb(avail)} しかありません'
+                           f'({"イメージの取得を含めて" if missing else ""}約 {_gb(need)} 要ります)。\n'
+                           '・結果の欄の「使っていない docker のデータを片付ける」を押す\n'
+                           '・Windows なら C ドライブの空きを増やす(WSL のディスクは C に置かれます)\n'
+                           'そのあと、もう一度押してください'), ['prune']
+        code, out = run(librenms_lab_script('up', ips, community), 1800)
         if code != 0:
-            return False, out[-3000:] + '\n\nLibreNMS を立てられませんでした'
+            hint = explain_docker_error(out)
+            return False, (out[-3000:] + '\n\nLibreNMS を立てられませんでした' + ('\n' + hint if hint else '')), \
+                (['prune'] if 'no space left' in out.lower() else [])
         code2, sec = run(librenms_lab_script('secret'), 60)
         vals = dict(line.split('=', 1) for line in sec.splitlines() if '=' in line)
         tok, admin = vals.get('TOKEN', '').strip(), vals.get('ADMIN', '').strip()
         if not tok:
-            return False, out[-2000:] + '\n\nトークンを読めませんでした'
+            return False, out[-2000:] + '\n\nトークンを読めませんでした', []
         save_secrets({'LIBRENMS_URL': LIBRENMS_LAB_URL, 'LIBRENMS_TOKEN': tok})
         out = re.sub(r'(?s)\n?画面: .*', '', out).strip()
+        out = '\n'.join(ln for ln in out.splitlines() if not ln.startswith(('STAGE ', 'PRE ', 'DISK '))
+                        and not re.match(r'\s*(Container|Volume|Network) \S+ (Creat|Start|Running)', ln))
         msg = [out, '', '検証用の LibreNMS ができました。',
                f'・つなぎ先の LIBRENMS_URL({LIBRENMS_LAB_URL})と LIBRENMS_TOKEN を保存しました(トークンは表示しません)',
                f'・LibreNMS の画面: {LIBRENMS_LAB_URL}/ (ユーザー admin)']
@@ -843,11 +984,11 @@ def librenms_lab(action, ips=None, community='', run=None):
             msg.append(f'  admin のパスワード: {admin}(この PC の {LIBRENMS_LAB_DIR}/.admin_password にもあります)')
         msg += ['・装置の値が LibreNMS に入るまで 5 分ほどかかります。そのあと「LibreNMS につながるか試す」で確かめ、',
                 '  「はじめる」タブでアドオンを選んで「開始」してください']
-        return True, '\n'.join(msg)
+        return True, '\n'.join(msg), []
     if action in ('down', 'destroy', 'start', 'log'):
         code, out = run(librenms_lab_script(action), 300)
         if 'NOT_CREATED' in out:
-            return False, '検証用の LibreNMS はまだ作っていません(「つなぎ先」タブの「検証用の LibreNMS を立てる」)'
+            return False, '検証用の LibreNMS はまだ作っていません(「つなぎ先」タブの「検証用の LibreNMS を立てる」)', []
         if action == 'destroy' and code == 0:
             sec = load_secrets()
             if sec.get('LIBRENMS_URL') == LIBRENMS_LAB_URL:
@@ -855,25 +996,42 @@ def librenms_lab(action, ips=None, community='', run=None):
                 out += '\nつなぎ先の LIBRENMS_URL・LIBRENMS_TOKEN(検証用のもの)も消しました'
         done = {'down': '止めました(データは残っています。「起動」で戻せます)',
                 'destroy': '消しました(データも消えます)', 'start': '起動しました', 'log': ''}[action]
-        return code == 0, (out + ('\n' + done if done else '')).strip()
-    return False, '知らない操作です'
+        hint = '' if code == 0 else explain_docker_error(out)
+        return code == 0, (out + ('\n' + done if done and code == 0 else '') + ('\n' + hint if hint else '')).strip(), []
+    return False, '知らない操作です', []
+
+
+def librenms_lab(action, ips=None, community='', run=None):
+    """(ok, ログ)。稼働状況タブ・テスト用の入口"""
+    ok, log, _ = lab_action(action, ips, community, run=run)
+    return ok, log
 
 
 def start_librenms_lab(body):
-    """裏で動かす(画面は /api/librenms_lab_result を取りに来る)"""
+    """裏で動かす(画面は /api/librenms_lab_result を取りに来る。stage が今の段階)"""
     action = str(body.get('action', 'up'))
+    if action not in ('up', 'destroy', 'install_docker', 'prune'):
+        return {'started': False, 'running': False, 'error': '知らない操作です'}
     with _lock:
         if _lnms_job['running']:
             return {'started': False, 'running': True}
-        _lnms_job.update(running=True, result=None, started=time.time(), action=action)
+        _lnms_job.update(running=True, result=None, started=time.time(), action=action, stage='', tail=[])
+
+    def on_line(line):
+        if line.startswith('STAGE '):
+            _lnms_job['stage'] = line[6:].strip()
+        elif line.strip() and not re.match(r'(PRE|DISK|FREED) ', line):
+            _lnms_job['tail'] = (_lnms_job['tail'] + [line[-160:]])[-4:]
 
     def work():
         try:
-            ok, log = librenms_lab(action, body.get('ips', ''), str(body.get('community', '') or '') or
-                                   load_secrets().get('NIRVANA_SNMP_COMMUNITY', ''))
+            ok, log, actions = lab_action(action, body.get('ips', ''),
+                                          str(body.get('community', '') or '') or
+                                          load_secrets().get('NIRVANA_SNMP_COMMUNITY', ''),
+                                          on_line=on_line)
         except Exception as e:  # noqa: BLE001
-            ok, log = False, f'途中で失敗しました: {e}'
-        _lnms_job.update(running=False, result={'ok': ok, 'log': log})
+            ok, log, actions = False, f'途中で失敗しました: {e}', []
+        _lnms_job.update(running=False, result={'ok': ok, 'log': log, 'actions': actions})
     threading.Thread(target=work, daemon=True).start()
     return {'started': True, 'running': True}
 
@@ -1192,6 +1350,7 @@ h2{font-size:16px;margin:0 0 6px}td button{padding:4px 10px;font-size:13px;margi
 #panel{position:fixed;left:0;right:0;bottom:0;z-index:9;display:none;background:#0b1526;border-top:2px solid var(--acc);box-shadow:0 -6px 18px rgba(0,0,0,.5)}
 #panel .ph{display:flex;align-items:center;gap:8px;max-width:760px;margin:0 auto;padding:6px 16px;font-size:13px;color:var(--mute)}
 #panel .ph span{flex:1}
+#pact{max-width:760px;margin:0 auto;padding:0 16px 10px;display:flex;gap:8px;flex-wrap:wrap}#pact:empty{display:none}
 #msg{white-space:pre-wrap;font-family:Consolas,monospace;font-size:12.5px;max-height:34vh;overflow:auto;max-width:760px;margin:0 auto;padding:4px 16px 12px;display:block}
 .hide{display:none!important}
 </style></head><body><main>
@@ -1273,7 +1432,7 @@ Windows にサインインしたら、前回の設定で全部を自動で起動
 <div class="row"><button id="as_docker">WSL を起こしたら docker も起動するようにする</button></div>
 <p class="sub" id="as_note" style="margin:8px 0 0"></p></div></section>
 </main>
-<div id="panel"><div class="ph"><span>結果</span><button class="small" id="pclose" title="閉じる">閉じる</button></div><pre id="msg"></pre></div>
+<div id="panel"><div class="ph"><span>結果</span><button class="small" id="pclose" title="閉じる">閉じる</button></div><pre id="msg"></pre><div id="pact"></div></div>
 <script>
 const $=id=>document.getElementById(id);
 const NL=String.fromCharCode(10);
@@ -1292,7 +1451,7 @@ function showTab(n){for(const b of document.querySelectorAll('.tab'))b.classList
   for(const p of document.querySelectorAll('.pane'))p.classList.toggle('cur',p.id==='p_'+n);
   try{localStorage.setItem('nirvanaTab',n)}catch(e){}}
 function applyMode(){const m=modeVal();$('dev_native').classList.toggle('hide',m==='zabbix');$('dev_addon').classList.toggle('hide',m==='native')}
-function say(t){$('panel').style.display='block';document.body.classList.add('pan');const m=$('msg');m.textContent=t;m.scrollTop=m.scrollHeight}
+function say(t,keep){if(!keep)$('pact').textContent='';$('panel').style.display='block';document.body.classList.add('pan');const m=$('msg');m.textContent=t;m.scrollTop=m.scrollHeight}
 function busy(b){for(const id of ['start','stop','free','relaunch'])$(id).disabled=b}
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const modeVal=()=>(document.querySelector('input[name=mode]:checked')||{}).value||'native';
@@ -1367,19 +1526,29 @@ $('sk').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
   if(act==='labup'||act==='labdel'){await labRun(act==='labup'?'up':'destroy',b);return}
   const c=CHECKS[act];if(c){say(c[0]);b.disabled=true;const r=await post(c[1]);b.disabled=false;say((r.ok?'':'うまくいきませんでした'+NL)+r.log)}};
 let lastStatus=null;
+const LAB_BTN={install_docker:['docker を入れる','docker を入れます(数分。インターネットが要ります)。よろしいですか?'],
+  prune:['使っていない docker のデータを片付ける','使っていない docker のイメージ(名前の無いもの)と作業用のキャッシュを消します。LibreNMS などのデータ(ボリューム)と使っているイメージは消しません。よろしいですか?']};
+const LAB_RUN={up:'検証用の LibreNMS を立てています…',destroy:'消しています…',install_docker:'docker を入れています…',prune:'片付けています…'};
 async function labRun(action,b){
   const urlSet=lastStatus&&lastStatus.secrets.known.some(k=>k.key==='LIBRENMS_URL'&&k.set);
   if(action==='up'&&urlSet&&!confirm('LIBRENMS_URL・LIBRENMS_TOKEN は設定済みです。検証用の LibreNMS のものに置き換えます。よろしいですか?'))return;
   if(action==='destroy'&&!confirm('検証用の LibreNMS のコンテナとデータを消します。よろしいですか?'))return;
+  if(LAB_BTN[action]&&!confirm(LAB_BTN[action][1]))return;
   const body={action};if(action==='up'){body.ips=$('lab_ips').value;body.community=$('lab_comm').value}
-  b.disabled=true;say(action==='up'?'検証用の LibreNMS を立てています…':'消しています…');
-  const r0=await post('/api/librenms_lab',body);if(!r0.started)say('前の操作がまだ終わっていません。少し待ってください…');
-  await waitLab(Date.now());b.disabled=false;$('lab_comm').value='';refresh()}
+  if(b)b.disabled=true;say(LAB_RUN[action]||'実行しています…');
+  const r0=await post('/api/librenms_lab',body);if(!r0.started)say(r0.error||'前の操作がまだ終わっていません。少し待ってください…');
+  await waitLab(Date.now());if(b)b.disabled=false;if(action==='up')$('lab_comm').value='';refresh()}
+function labButtons(acts){const p=$('pact');p.textContent='';
+  for(const a of acts||[]){if(!LAB_BTN[a])continue;const x=document.createElement('button');x.textContent=LAB_BTN[a][0];
+    x.dataset.lab=a;x.onclick=()=>labRun(a,x);p.appendChild(x)}}
 async function waitLab(t0){
   for(;;){let j;try{j=await (await fetch('/api/librenms_lab_result')).json()}catch(e){await new Promise(r=>setTimeout(r,3000));continue}
-    if(!j.running){if(j.result)say((j.result.ok?'':'うまくいきませんでした'+NL+NL)+j.result.log);return}
-    say((j.action==='up'?'検証用の LibreNMS を立てています… ':'実行しています… ')+Math.round((Date.now()-t0)/1000)+' 秒(初回はイメージの取得で 10 分ほどかかります)');
-    await new Promise(r=>setTimeout(r,3000))}}
+    if(!j.running){if(j.result){say((j.result.ok?'':'うまくいきませんでした'+NL+NL)+j.result.log);labButtons(j.result.actions)}return}
+    const sec=Math.round((Date.now()-t0)/1000),tm=sec>=60?Math.floor(sec/60)+' 分 '+(sec%60)+' 秒':sec+' 秒';
+    const st=j.stage?('段階 '+j.stage):'準備しています(docker・ディスクの空きを確かめています)';
+    const tail=(j.tail||[]).length?NL+NL+'― 最近の出力 ―'+NL+j.tail.join(NL):'';
+    say((LAB_RUN[j.action]||'実行しています…')+NL+NL+st+NL+'経過 '+tm+(j.action==='up'?'(初回は全部で 10 分ほど)':'')+tail);
+    await new Promise(r=>setTimeout(r,2000))}}
 $('apreview').onclick=async()=>{say('Zabbix・LibreNMS から装置を読んでいます…');const r=await post('/api/addon_preview');say((r.ok?'':'うまくいきませんでした\\n')+r.log)};
 $('upd').onclick=async()=>{if(!confirm('新しい版を取ってきて、設定画面を開き直します。よろしいですか?'))return;
   let v0=null;try{v0=(await (await fetch('/api/status')).json()).pid}catch(e){}

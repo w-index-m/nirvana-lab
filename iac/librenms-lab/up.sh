@@ -23,8 +23,12 @@ case "${1:-}" in
   destroy) docker compose down -v; rm -f .nirvana_token .admin_password; exit 0 ;;
 esac
 
+# 段階の行(STAGE n/5 …)は設定画面が「今どこか」の表示に使う
+echo "STAGE 1/5 イメージを取ってきます(初回は数分。約 2GB)"
+docker compose up --no-start --quiet-pull 2>&1 | grep -viE "^ *(Container|Volume|Network) .* (Creat|Start)" || true
+echo "STAGE 2/5 コンテナを起動します"
 docker compose up -d
-echo "LibreNMS の起動を待っています($URL)..."
+echo "STAGE 3/5 LibreNMS の起動を待っています($URL、初回は 3〜5 分)"
 # 初めての起動では管理ユーザーがまだ無いので /login は /install へ 302 で飛ばす(それも「動いている」とみなす)
 for _ in $(seq 1 120); do
   r=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code} %{redirect_url}' "$URL/login" || true)
@@ -34,6 +38,7 @@ for _ in $(seq 1 120); do
 done
 [ "$code" = 200 ] || { echo "LibreNMS が応答しません(HTTP $code)。docker compose logs librenms を見てください" >&2; exit 1; }
 
+echo "STAGE 4/5 管理ユーザーとニルヴァーナ用のトークンを作ります"
 # 管理ユーザー(画面を見る用)。既にあれば作らない
 pw=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
 if lnms user:add -p "$pw" -r admin admin >/dev/null 2>&1; then
@@ -55,6 +60,7 @@ for k in poller discovery services; do
   lnms config:set "schedule_type.$k" dispatcher >/dev/null 2>&1 || true
 done
 
+echo "STAGE 5/5 装置を登録します"
 # 装置の登録
 if [ $# -eq 0 ] && [ "${LIBRENMS_NO_DEFAULT_DEVICES:-}" != 1 ]; then set -- 10.240.12.1 10.240.12.2; fi
 for ip in ${1+"$@"}; do

@@ -523,3 +523,109 @@ def test_lab_buttons_on_page():
 def test_up_sh_treats_install_redirect_as_running_and_skips_default_devices():
     s = open(os.path.join(ROOT, 'iac', 'librenms-lab', 'up.sh'), encoding='utf-8').read()
     assert '*/install' in s and 'LIBRENMS_NO_DEFAULT_DEVICES' in s and 'LIBRENMS_DIR' in s
+
+
+# ── 版 23: 段階の表示・docker が無いとき・ディスクの空き ──
+def _lab_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    monkeypatch.setattr(G, '_port_is_other_than_librenms', lambda port=8000: False)
+    monkeypatch.setattr(SN, 'ensure_docker', lambda: True)
+
+
+def test_lab_without_docker_offers_install_button(tmp_path, monkeypatch):
+    _lab_env(tmp_path, monkeypatch)
+    for marker, word in (('PRE NO_DOCKER', 'docker が入っていません'),
+                         ('PRE NO_COMPOSE', 'docker compose')):
+        ok, log, acts = G.lab_action('up', '10.0.0.1', run=lambda s, t, m=marker: (0, m))
+        assert not ok and word in log and acts == ['install_docker'] and '「docker を入れる」' in log
+    sc = G.librenms_lab_script('install_docker').decode()
+    assert 'apt-get install -y -q docker.io docker-compose-v2' in sc and 'STAGE 1/3' in sc
+    ok, log, _ = G.lab_action('install_docker', run=lambda s, t: (0, 'Docker version 27'))
+    assert ok and 'もう一度「検証用の LibreNMS を立てる」' in log
+    ok, log, _ = G.lab_action('install_docker', run=lambda s, t: (1, 'sudo: a password is required'))
+    assert not ok and 'sudo apt install docker.io' in log
+
+
+def test_lab_checks_disk_before_pulling_and_offers_prune(tmp_path, monkeypatch):
+    _lab_env(tmp_path, monkeypatch)
+    calls = []
+
+    def run(script, timeout, avail='1200000', missing='1'):
+        s = script.decode()
+        calls.append(s)
+        if 'PRE OK' in s:
+            return 0, 'PRE OK'
+        if 'DISK' in s:
+            return 0, f'DISK {avail} {missing} /var/lib/docker'
+        return 0, ''
+    ok, log, acts = G.lab_action('up', '10.0.0.1', run=run)
+    assert not ok and acts == ['prune'] and '1.2 GB' in log and '3.0 GB' in log
+    assert not any('up.sh' in c for c in calls)            # 取りに行く前に止める
+    # イメージがあれば 0.7GB で足りる
+    calls.clear()
+    ok, log, acts = G.lab_action('up', '10.0.0.1', run=lambda s, t: run(s, t, missing='0'))
+    assert any('./up.sh' in c for c in calls)
+    # 片付けは dangling とキャッシュだけ(ボリュームは消さない)
+    sc = G.librenms_lab_script('prune').decode()
+    assert 'docker image prune -f' in sc and 'builder prune -f' in sc and 'volume' not in sc and ' -a' not in sc
+    ok, log, _ = G.lab_action('prune', run=lambda s, t: (0, 'FREED 1000000 2500000'))
+    assert ok and '1.5 GB' in log and '2.5 GB' in log
+
+
+def test_lab_translates_docker_errors():
+    e = G.explain_docker_error
+    assert '空きが足りなく' in e('write /var/lib/docker/x: no space left on device')
+    assert '上限' in e('toomanyrequests: You have reached your pull rate limit')
+    assert '止まっています' in e('Cannot connect to the Docker daemon at unix:///var/run/docker.sock')
+    assert '権限' in e('permission denied while trying to connect to the docker API at unix:///var/run/docker.sock')
+    assert 'インターネット' in e('dial tcp: lookup registry-1.docker.io: i/o timeout')
+    assert e('all good') == ''
+
+
+def test_lab_up_failure_shows_hint_and_prune_on_no_space(tmp_path, monkeypatch):
+    _lab_env(tmp_path, monkeypatch)
+
+    def run(script, timeout):
+        s = script.decode()
+        if 'PRE OK' in s:
+            return 0, 'PRE OK'
+        if 'DISK' in s:
+            return 0, 'DISK 9000000 1 /var/lib/docker'
+        return 1, 'STAGE 1/5 x\nfailed to register layer: no space left on device'
+    ok, log, acts = G.lab_action('up', '10.0.0.1', run=run)
+    assert not ok and acts == ['prune'] and '空きが足りなく' in log
+
+
+def test_lab_job_tracks_stage_and_tail(tmp_path, monkeypatch):
+    _lab_env(tmp_path, monkeypatch)
+
+    def fake(action, ips, community, on_line=None, run=None):
+        for line in ('PRE OK', 'DISK 1 0 /', 'STAGE 1/5 イメージを取ってきます', 'pulling mariadb', 'STAGE 3/5 起動を待っています', 'waiting'):
+            on_line(line)
+        seen.append((G._lnms_job['stage'], list(G._lnms_job['tail'])))
+        return True, 'done', []
+    seen = []
+    monkeypatch.setattr(G, 'lab_action', fake)
+    G._lnms_job.update(running=False)
+    assert G.start_librenms_lab({'action': 'up', 'ips': '10.0.0.1'})['started']
+    for _ in range(100):
+        if not G._lnms_job['running']:
+            break
+        time.sleep(0.02)
+    assert seen == [('3/5 起動を待っています', ['pulling mariadb', 'waiting'])]
+    assert G._lnms_job['result'] == {'ok': True, 'log': 'done', 'actions': []}
+    assert G.start_librenms_lab({'action': 'rm -rf'})['started'] is False
+
+
+def test_lab_runner_streams_lines_and_page_has_action_row():
+    if os.name == 'nt':
+        pytest.skip('bash が要る')
+    got = []
+    code, out = G._run_bash_stdin(b'echo "STAGE 1/2 a"\necho b\nexit 3\n', 30, got.append)
+    assert code == 3 and got == ['STAGE 1/2 a', 'b'] and out == 'STAGE 1/2 a\nb'
+    code, out = G._run_bash_stdin(b'sleep 5\n', 1)
+    assert code == 124 and '終わりませんでした' in out
+    h = G.page(G.load_defaults())
+    assert 'id="pact"' in h and 'labButtons' in h and 'docker を入れる' in h and "j.stage" in h
+    up = open(os.path.join(ROOT, 'iac', 'librenms-lab', 'up.sh'), encoding='utf-8').read()
+    assert all(f'STAGE {i}/5' in up for i in range(1, 6))
