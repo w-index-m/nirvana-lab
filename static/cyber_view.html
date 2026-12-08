@@ -321,7 +321,7 @@
 <div id="cidr" class="hud">0.0.0.0/0</div>
 <div id="ack" class="hud" title="表示中の警報を確認済みにして消す(装置の状態は変えない。新しい警報はまた出る)"></div>
 <div id="ackfx"><b>ALERT ACKNOWLEDGED</b><span>警報 確認済 // CLEARED</span></div>
-<div id="zoom" class="hud"><button id="zIn" title="ズームイン">＋</button><button id="zOut" title="ズームアウト">－</button><button id="zReset" title="視点をリセット(ダブルクリックでも可)">⌂</button><button id="zSpin" class="on" title="自動回転のオン/オフ">⟳</button><button id="zBg" title="背景を切り替え(標準/金魚鉢/富士山/太陽系)">◎</button><button id="zMusic" title="BGM を切り替え(なし/ジャズ/レゲエ/アンビエント)">♪</button><button id="zFx" class="on" title="サイバー演出(六角グリッド・データの雨・火の粉・走査線・グリッチ・レーダー・発光・色ずれ・照準・タイプ表示・起動演出)のオン/オフ">FX</button><button id="zSe" title="効果音(警報・情報・ロックオン)のオン/オフ">SE</button><button id="zTerm" title="配色: サイバー(押すと 緑/琥珀/赤 の端末に切り替え)">◐</button></div><div id="bgmToast" class="hud"></div>
+<div id="zoom" class="hud"><button id="zIn" title="ズームイン">＋</button><button id="zOut" title="ズームアウト">－</button><button id="zReset" title="視点をリセット(ダブルクリックでも可)">⌂</button><button id="zSpin" class="on" title="自動回転のオン/オフ">⟳</button><button id="zBg" title="背景を切り替え(標準/金魚鉢/富士山/太陽系)">◎</button><button id="zMusic" title="BGM を切り替え(なし/ジャズ/レゲエ/アンビエント)">♪</button><button id="zFx" class="on" title="サイバー演出(六角グリッド・データの雨・火の粉・走査線・グリッチ・レーダー・発光・色ずれ・照準・タイプ表示・起動演出)のオン/オフ">FX</button><button id="zSe" title="効果音(警報・情報・ロックオン)のオン/オフ">SE</button><button id="zVoice" title="読み上げ(リンクダウン・復旧・応答なしを声で知らせる)のオン/オフ">声</button><button id="zTerm" title="配色: サイバー(押すと 緑/琥珀/赤 の端末に切り替え)">◐</button></div><div id="bgmToast" class="hud"></div>
 <div id="bgToast" class="hud"></div>
 <div id="modes" class="hud"><button id="mNet" class="on">NETWORK</button><button id="mLink">ROUTER LINKS</button><button id="mOspf" title="OSPF: 隣接状態・エリア・最短経路ツリー">OSPF</button><button id="mAtk" title="ATT&amp;CK: 組織ごとの攻撃の進行度と、戦術×手法の時系列">ATT&amp;CK</button><button id="mWan" title="WAN: 回線チェック(フレッツ網の PPPoE / IPoE、遅延・ロスの推移)">WAN</button><button id="mDark" title="DARKNET: 使われていない帯に届いた通信(スキャン・DDoS の跳ね返り・設定ミス・リフレクションの準備)">DARKNET</button><button id="mWorld" title="WORLD: 地球儀(クラウド宛ての流量・Cloudflare Radar・IIJ Internet Health Report・MAWI の実トラフィック)">WORLD</button><button id="mBoard" title="ダッシュボード(パネル・変数・時間範囲・自動更新・注釈)">BOARD</button><button id="mExplore" title="問い合わせ(PromQL / LogQL / 内部の時系列とログ)">EXPLORE</button><button id="mAlerts" title="アラートルール・連絡先・履歴">ALERTS</button><button id="mAi" title="AI ログ解析: syslog を AI(LLM / クラウド AI)に読ませて、原因と対処を提案。実行は人が押す">AI</button><button id="mList" title="右脇に文字の一覧を出す">LIST</button><button id="mDemo" title="デモ: 自動シナリオ+合成音楽">DEMO ♪</button></div>
 <div id="demoCap" class="hud"><b>DEMO</b> <span id="demoStep"></span> <button id="demoMute" title="音を消す/戻す">♪</button></div>
@@ -3647,6 +3647,100 @@
     const resume = () => { setSe(true, false); window.removeEventListener('pointerdown', resume); window.removeEventListener('keydown', resume); };
     window.addEventListener('pointerdown', resume); window.addEventListener('keydown', resume);
   }
+  // 9. 読み上げ: リンクダウン・復旧・応答なしを声で知らせる(ブラウザの音声合成。送信なし。既定はオフ)
+  const voice = { on: false, unlocked: false, said: [], queue: [], last: {}, timer: 0 };
+  try { voice.on = localStorage.getItem('cvVoice') === '1'; } catch (e) { /* 無くても動く */ }
+  if (new URLSearchParams(location.search).get('voice') === '1') voice.on = true;
+  const zVoice = document.getElementById('zVoice');
+  const IF_WORDS = [[/^(TenGigabitEthernet|Te)(?=\d)/i, 'テンギガ '], [/^(GigabitEthernet|Gi)(?=\d)/i, 'ギガビット '],
+    [/^(FastEthernet|Fa)(?=\d)/i, 'ファスト '], [/^(Ethernet|Eth|Et)(?=\d)/i, 'イーサネット '], [/^(Vlan|Vl)(?=\d)/i, 'ブイラン '],
+    [/^(Port-channel|Po)(?=\d)/i, 'ポートチャネル '], [/^(Loopback|Lo)(?=\d)/i, 'ループバック '], [/^ge-/i, 'ジーイー ']];
+  function sayIf(name) {                          // Gi0/0/1 → 「ギガビット 0 0 1」(スラッシュを読ませない)
+    let n = String(name || '');
+    for (const [re, w] of IF_WORDS) if (re.test(n)) { n = n.replace(re, w); break; }
+    return n.replace(/[\/.:]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  const vHost = id => (hostById[id] && hostById[id].hostname) || id || '';
+  function voiceText(kind, a) {
+    if (kind === 'link_down') {
+      const m = /^(.+?) ⇄ (.+?) が down/.exec(a.detail || '');
+      if (m) {                                      // 単体版: 「CR1 Gi0/0/1 ⇄ CR2 Gi0/0/1 が down」
+        const side = t => { const p = t.trim().split(/\s+/); return p.length > 1 ? `${p[0]} の ${sayIf(p.slice(1).join(' '))}` : p[0]; };
+        return `リンクダウンしました。${side(m[1])} と ${side(m[2])} の間です`;
+      }
+      const f = /^(\S+) が down/.exec(a.detail || '');   // ラボ版: 「Gi0/0/1 が down (id - id)」
+      return `リンクダウンしました。${vHost(a.src)}${f ? ' の ' + sayIf(f[1]) : ''}${a.dst ? ' と ' + vHost(a.dst) + ' の間' : ''}です`;
+    }
+    if (kind === 'snmp_lost') return `${vHost(a.src)} から応答がありません`;
+    if (kind === 'bgp_down') return `BGP が切れました。${vHost(a.src)}`;
+    if (kind === 'link_up') {
+      const p = String(a.prefix || '').split(' ⇄ ');
+      return `リンクが復旧しました。${a.host || vHost(a.dev)}${p[0] ? ' の ' + sayIf(p[0]) : ''}`;
+    }
+    if (kind === 'snmp_ok') return `${a.host || vHost(a.dev)} の応答が戻りました`;
+    if (kind === 'bgp_up') return `BGP が戻りました。${a.host || vHost(a.dev)}`;
+    return '';
+  }
+  function speakNow(text) {
+    voice.said.push({ t: Date.now(), text }); voice.said = voice.said.slice(-50);
+    if (!('speechSynthesis' in window)) return;
+    try {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'ja-JP'; u.rate = 1.05;
+      // PC の中で声を作るもの(localService)を優先する。Edge の「Online (Natural)」はクラウドに文を送るので、
+      // ほかに日本語の声が無いときだけ使う(装置名などが外へ出ないように)
+      const jas = speechSynthesis.getVoices().filter(v => /^ja/i.test(v.lang));
+      const ja = jas.find(v => v.localService) || jas[0];
+      if (ja) u.voice = ja;
+      speechSynthesis.speak(u);
+    } catch (e) { /* 声が出せない環境でも画面は動く */ }
+  }
+  function flushVoice() {
+    voice.timer = 0;
+    if ('speechSynthesis' in window && speechSynthesis.speaking && voice.queue.length) {   // 読んでいる最中は待って、たまった分をまとめる
+      voice.timer = setTimeout(flushVoice, 1000); return;
+    }
+    const q = voice.queue.splice(0);
+    if (!q.length || !voice.on) return;
+    if (q.length <= 2) { q.forEach(x => speakNow(x.text)); return; }
+    const down = q.filter(x => x.kind === 'link_down').length, lost = q.filter(x => x.kind === 'snmp_lost').length;
+    const up = q.filter(x => x.kind === 'link_up' || x.kind === 'snmp_ok' || x.kind === 'bgp_up').length;
+    const parts = [];
+    if (down) parts.push(`リンクダウンが ${down} 件`);
+    if (lost) parts.push(`応答なしが ${lost} 件`);
+    if (q.length - down - lost - up > 0) parts.push(`ほかの障害が ${q.length - down - lost - up} 件`);
+    if (up) parts.push(`復旧が ${up} 件`);
+    speakNow(up === q.length ? parts.join('、') + 'ありました' : parts.join('、') + 'あります。画面を確認してください');
+  }
+  function announce(kind, a) {
+    if (!voice.on) return;
+    const key = kind + '|' + (a.key || a.src || a.dev || '') + '|' + (a.detail || a.prefix || '');
+    const now = Date.now();
+    if (voice.last[key] && now - voice.last[key] < 60000) return;     // 同じものは 1 分に 1 回まで
+    voice.last[key] = now;
+    const text = voiceText(kind, a);
+    if (!text) return;
+    voice.queue.push({ kind, text });
+    if (!voice.timer) voice.timer = setTimeout(flushVoice, 3000);        // 3 秒の間に重なったらまとめて読む
+  }
+  function setVoice(on, announceIt) {
+    voice.on = !!on; zVoice.classList.toggle('on', voice.on);
+    try { localStorage.setItem('cvVoice', voice.on ? '1' : '0'); } catch (e) { /* 記憶できなくても切り替える */ }
+    if (announceIt) {
+      bgmToast(voice.on ? '読み上げ: オン' : '読み上げ: オフ');
+      if (voice.on) { voice.unlocked = true; speakNow('読み上げをオンにしました。リンクダウンしたら声でお知らせします'); }
+      else if ('speechSynthesis' in window) speechSynthesis.cancel();
+    }
+  }
+  zVoice.classList.toggle('on', voice.on);
+  zVoice.onclick = () => setVoice(!voice.on, true);
+  if (voice.on) {                                   // 開き直した直後はブラウザの決まりで 1 回操作するまで声が出ない
+    setTimeout(() => { if (!voice.unlocked) bgmToast('読み上げ: 画面を 1 回クリックすると声が出るようになります'); }, 1500);
+    const unlock = () => { voice.unlocked = true; if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(''); speechSynthesis.speak(u); }
+      window.removeEventListener('pointerdown', unlock); window.removeEventListener('keydown', unlock); };
+    window.addEventListener('pointerdown', unlock); window.addEventListener('keydown', unlock);
+  }
+  window.__cvVoice = () => ({ on: voice.on, said: voice.said.map(x => x.text) });
   // 8. 端末の配色
   const TERMS = ['cyber', 'green', 'amber', 'red'];
   const TERM_NAME = { cyber: 'サイバー(標準)', green: '緑の端末', amber: '琥珀の端末', red: '赤の端末' };
@@ -3997,6 +4091,7 @@
       fxFeedEv(...fresh.slice(-12).map(e => `${e.src_ip || e.src}>${e.dst_ip || e.dst}`), ...(d.alerts || []).map(a => RULE_CODE[a.rule] || a.rule));
       if (primed && (d.alerts || []).length) fxAlertAt = performance.now();
       if (primed && (d.alerts || []).length) sfx((d.alerts || []).some(a => a.severity === 'high' || a.severity === 'medium') ? 'alert' : 'warn');
+      if (primed) (d.alerts || []).forEach(a => { if (a.rule === 'link_down' || a.rule === 'snmp_lost' || a.rule === 'bgp_down') announce(a.rule, a); });
       if (primed) (d.alerts || []).filter(a => a.severity === 'warning').forEach(a =>
         popup(posForDevice(a.src), '#ffab2e', `WARN ${RULE_CODE[a.rule] || String(a.rule || '').toUpperCase()}`, (a.detail || '').split(': ')[0].slice(0, 22), 7000, '注'));
       flowTotal = d.seq; seq = d.seq; alertSeq = d.alert_seq;
@@ -4076,6 +4171,7 @@
       const byDev = {};
       for (const e of d.events) (byDev[e.dev] = byDev[e.dev] || []).push(e);
       if (mode === 'link' && d.events.some(e => e.kind === 'link_up' || e.kind === 'snmp_ok')) pollLinks();   // 復旧の「情」も同じ
+      d.events.forEach(e => { if (e.kind === 'link_up' || e.kind === 'snmp_ok' || e.kind === 'bgp_up') announce(e.kind, e); });
       for (const [dev, evs] of Object.entries(byDev)) {
         const pos = posForDevice(dev);
         evs.slice(0, 3).forEach(e => {
