@@ -4,7 +4,7 @@ Zabbix でトラフィックやログを見ている環境に、ニルヴァー�
 同じデータを `/cyber-view` の画面で見る。ニルヴァーナは Zabbix の API を読むだけで、Zabbix の設定は変えない。
 
 この使い方を **Zabbix アドオンモード** と呼ぶ。対して、gNMI・SNMP をヴァルハラ(Prometheus)に貯め、syslog・TRAP・
-フローを直接受ける使い方を **ネイティブモード** と呼ぶ。起動するとき(`start-nirvana.bat`)に選べ、画面の
+フローを直接受ける使い方を **ネイティブモード** と呼ぶ。起動するとき(`start-nirvana-cli.bat`)に選べ、画面の
 SYSTEM STATUS の板の上に `MODE ZABBIX ADD-ON` / `MODE NATIVE` と出る。
 
 | | ネイティブモード(既定 8091) | Zabbix アドオンモード(既定 8093) |
@@ -63,7 +63,7 @@ Zabbix は syslog を直接受けないので、ネットワーク機器の sysl
 
    常に動かすなら `./install.sh --service`(systemd)。画面は `http://<このホスト>:8090/`。
 
-## 設定画面(`start-nirvana-gnmi.bat`)で起動している場合
+## 設定画面(`start-nirvana.bat`)で起動している場合
 
 設定画面は「開始」のたびに `~/.nirvana-gnmi/nirvana.yaml` を書き直すので、手で足した Zabbix の設定は消える。
 代わりに `~/.nirvana-gnmi/nirvana.env`(Windows は `C:\Users\<ユーザー名>\.nirvana-gnmi\nirvana.env`)に書く:
@@ -80,9 +80,9 @@ ZABBIX_TOKEN=<Zabbix で作った API トークン>
 WSL に Zabbix を立てる例(docker compose、PostgreSQL)は、Ubuntu の版に左右されない。Ubuntu 26.04 では
 Zabbix 公式の Ubuntu 24.04 用パッケージが依存(libmysqlclient21 等)で入らなかった。
 
-### 起動するときにモードを選ぶ(`start-nirvana.bat`)
+### 起動するときにモードを選ぶ(`start-nirvana-cli.bat`)
 
-`cyber-view-standalone\start-nirvana.bat` をダブルクリックすると、番号でモードを聞く(Enter だけなら 3)。
+`cyber-view-standalone\start-nirvana-cli.bat` をダブルクリックすると、番号でモードを聞く(Enter だけなら 3)。
 中身は `start_nirvana.py`(`python3 start_nirvana.py --mode native|zabbix|both` でも可)。
 
 ```
@@ -115,6 +115,29 @@ ZABBIX_TOKEN は設定画面の「鍵・トークン」から保存できる。�
 「Windows にサインインしたら自動で起動」を入れると、PC の再起動後も何もしなくてよい(`docs/nirvana-gnmi-via-gnmic.md` の版 15)。
 
 ![Zabbix アドオンモードの表示(SYSTEM STATUS の板の上の MODE)](images/nirvana-mode-badge-zabbix.png)
+
+## 装置の IP を入れずに取り込む(設定画面 版 19)
+
+Zabbix(または LibreNMS)に装置が登録済みなら、ニルヴァーナ側で装置を書く必要はありません。コマンドも要りません。
+
+1. 「鍵・トークン」に `ZABBIX_TOKEN`(Zabbix が別の PC なら `ZABBIX_URL` も)を入れて「保存」。LibreNMS も使うなら `LIBRENMS_URL`・`LIBRENMS_TOKEN` も。
+2. 「**取り込める装置を確かめる**」を押すと、取り込む装置(名前・管理 IP・種類・IF の数・IP のある IF の数)とリンクを表示します。起動はしません。
+3. モードで「アドオン」を選び、**装置の IP は空のまま**「開始」。表示した内容で 8093 が起動します。
+
+何をもとに作るか:
+
+| 項目 | Zabbix | LibreNMS |
+|---|---|---|
+| 装置 | 「Interface …: Bits received」のアイテムがあるホスト(サーバー等は除く)。種類はテンプレート名から | 有効な装置。種類は os(iosxe・nxos・junos 等)と機種名から |
+| IF | 「Interface …」のアイテム名 | ポート(ifName) |
+| IF の IP | SNMP で装置の ipAddrTable を読む(community は Zabbix のホストの設定・マクロ、または「ログイン情報」の community) | `resources/ip/addresses` |
+| リンク | 同じ /30・/31 の IP が向かい合う 2 台(同じ IP どうしは重複として外す) | 同じく /30・/31 と、LLDP/CDP(`resources/links`) |
+
+両方に同じ装置があれば、管理 IP(無ければホスト名)で 1 台にまとめ、IF と IP を足し合わせます。「開始」のたびに作り直すので、Zabbix・LibreNMS に装置を足したら「開始」を押し直せば反映されます。装置の IP を入れた場合は、これまでどおり入れた IP の装置だけを見ます。
+
+![取り込める装置を確かめる](images/nirvana-setup-addon-preview.png)
+
+本物の Zabbix 7.0 + LibreNMS 26.11.0(両方にエミュレータの CR1/CR2 を登録)で確認(2026-12-05): 「取り込める装置を確かめる」→ 装置 2 台・リンク 1 本(CR1 Gi0/0/0 ⇄ CR2 Gi0/0/0)。IP を空のまま「開始」→ 8093 が `addons: [zabbix, librenms]` で起動し、そのリンクに Zabbix の流量(約 4.4〜4.8 Mbps)が出た。途中で見つけて直したこと: エミュレータの初期設定では両方の Gi0/0/1 が同じ 10.0.0.1 で、/30 の推定が存在しないリンクを作っていた(同じ IP どうしは外すようにした。実際のネットワークでも重複 IP をリンクと見なさない)。
 
 ## Zabbix から取り込んでいるもの・まだのもの(一覧)
 

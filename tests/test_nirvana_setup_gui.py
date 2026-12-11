@@ -9,6 +9,8 @@ gNMI 設定画面(cyber-view-standalone/setup_gui.py)
 """
 import json
 import os
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -92,8 +94,11 @@ def test_do_up_flow(monkeypatch, tmp_path):
 def test_page_and_launcher(tmp_path):
     html = G.page({'target': '192.168.1.1"><script>', 'ports': 'Gi1/0/1'})
     assert 'id="target"' in html and 'type="password"' in html and '<script>"' not in html
-    bat = open(os.path.join(ROOT, 'cyber-view-standalone', 'start-nirvana-gnmi.bat'), 'rb').read()
-    assert b'\r\n' in bat and b'python setup_gui.py' in bat and bat.isascii()
+    bat = open(os.path.join(ROOT, 'cyber-view-standalone', 'start-nirvana.bat'), 'rb').read()
+    assert b'\r\n' in bat and b'python setup_gui.py' in bat and bat.isascii() and b'>nul' in bat
+    # 古い名前(start-nirvana-gnmi.bat)も同じ設定画面を開く
+    old = open(os.path.join(ROOT, 'cyber-view-standalone', 'start-nirvana-gnmi.bat'), 'rb').read()
+    assert b'\r\n' in old and b'start-nirvana.bat' in old and old.isascii()
     ga = open(os.path.join(ROOT, '.gitattributes'), encoding='utf-8').read()
     assert '*.sh text eol=lf' in ga
 
@@ -232,3 +237,138 @@ def test_run_quickstart_maps_exit_3(monkeypatch):
     assert G.run_quickstart('up', G.parse_form({'target': '192.168.1.1', 'password': 'x'}))[0] == 'no_values'
     P.returncode = 1
     assert G.run_quickstart('up', G.parse_form({'target': '192.168.1.1', 'password': 'x'}))[0] is False
+
+
+def test_login_info_save_load_delete(tmp_path, monkeypatch):
+    """「ログイン情報を保存 / 読み込む / 削除」: nirvana.env(600)に置き、パスワードは画面に返さない"""
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    ok, log, st = G.creds_action({'action': 'load'})
+    assert not ok and not st['saved']
+    ok, log, st = G.creds_action({'action': 'save', 'user': 'netops', 'password': 'S3cret!', 'community': 'my-ro'})
+    assert ok and st == {'user': 'netops', 'has_password': True, 'community': 'my-ro', 'saved': True}
+    assert 'S3cret!' not in json.dumps(st) + log                       # 値は返さない
+    assert oct((tmp_path / 'nirvana.env').stat().st_mode & 0o777) == '0o600'
+    ok, _, st = G.creds_action({'action': 'save', 'password': 'N3w!'})   # 空の欄は前の値のまま
+    assert ok and st['user'] == 'netops' and st['community'] == 'my-ro' and G.load_secrets()['GNMI_PASSWORD'] == 'N3w!'
+    for bad in ({'user': 'a b'}, {'community': 'x y'}, {'password': 'a\nb'}, {'password': ' p '}, {}):
+        assert not G.creds_action({'action': 'save', **bad})[0]
+    # 鍵・トークンの一覧にも、ニルヴァーナ本体に渡す環境にも出さない
+    assert 'GNMI_PASSWORD' not in G.secrets_status()['others'] and 'GNMI_PASSWORD' not in G.secrets_for_nirvana()
+    assert G.secrets_for_nirvana()['NIRVANA_SNMP_COMMUNITY'] == 'my-ro'
+    ok, log, st = G.creds_action({'action': 'delete'})
+    assert ok and not st['saved'] and 'GNMI' not in (tmp_path / 'nirvana.env').read_text()
+
+
+def test_start_uses_the_saved_password_for_the_same_user(tmp_path, monkeypatch):
+    """パスワード欄が空でも、保存したユーザーと同じなら保存したパスワードで「開始」する。別ユーザー・削除後は要る"""
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    seen = []
+    monkeypatch.setattr(G, 'run_quickstart', lambda a, form=None, **k: (seen.append(form), (False, 'stop here'))[1])
+    body = {'target': '192.168.1.1', 'user': 'netops', 'mode': 'native'}
+    assert 'パスワード' in G.do_up(body)['log']                         # 保存なし
+    G.creds_action({'action': 'save', 'user': 'netops', 'password': 'S3cret!'})
+    assert G.do_up(body)['log'] == 'stop here' and seen[-1]['password'] == 'S3cret!'
+    assert 'S3cret!' not in (tmp_path / 'last.json').read_text()        # last.json にはパスワードを書かない
+    assert 'パスワード' in G.do_up({**body, 'user': 'other'})['log']      # 別ユーザー
+    G.creds_action({'action': 'delete'})
+    assert 'パスワード' in G.do_up(body)['log']
+    assert 'ログイン情報を保存' in G.page({}) and 'c_del' in G.page({})
+
+
+@pytest.mark.skipif(os.name == 'nt' or not shutil.which('bash') or not shutil.which('python3'), reason='bash と python3 が要る')
+def test_quickstart_config_keeps_the_saved_password(tmp_path):
+    """gnmi-quickstart.sh を手で動かすとき: 2 回目にパスワードを省くと前回の gnmic.yaml のもの(同じユーザー)を使う。特殊文字もそのまま"""
+    sh = os.path.join(ROOT, 'cyber-view-standalone', 'gnmi-quickstart.sh')
+    base = {**os.environ, 'GNMI_DIR': str(tmp_path)}
+    base.pop('GNMI_PASSWORD', None)
+    base.pop('GNMI_FROM_GUI', None)
+    args = ['bash', sh, 'config', '--target', '192.0.2.1', '--user', 'admin']
+    r = subprocess.run(args + ['--ports', 'Gi1/0/1'], env={**base, 'GNMI_PASSWORD': 'p@ss "x\\y'},
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    first = [ln for ln in (tmp_path / 'gnmic.yaml').read_text().splitlines() if ln.startswith('password')]
+    assert oct((tmp_path / 'gnmic.yaml').stat().st_mode & 0o777) == '0o600'
+    r = subprocess.run(args + ['--ports', 'Gi1/0/2'], env=base, capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0 and '前回保存したもの' in r.stdout
+    text = (tmp_path / 'gnmic.yaml').read_text()
+    assert [ln for ln in text.splitlines() if ln.startswith('password')] == first and 'GigabitEthernet1/0/2' in text
+    r = subprocess.run(['bash', sh, 'config', '--target', '192.0.2.1', '--user', 'other', '--ports', 'Gi1/0/2'],
+                       env=base, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    assert r.returncode == 2 and '保存されたパスワードがありません' in r.stderr
+    # 設定画面から(GNMI_FROM_GUI)は gnmic.yaml を読まない(削除したログイン情報を使わないため)
+    r = subprocess.run(args + ['--ports', 'Gi1/0/2'], env={**base, 'GNMI_FROM_GUI': '1'}, capture_output=True,
+                       text=True, timeout=60, stdin=subprocess.DEVNULL)
+    assert r.returncode == 2 and '前回保存したもの' not in r.stdout
+
+
+# ── 「更新」ボタン: git pull して設定画面を開き直す ──
+def _git(cwd, *a):
+    return subprocess.run(['git', '-c', 'user.email=t@t', '-c', 'user.name=t', *a], cwd=cwd, check=True,
+                          capture_output=True, text=True)
+
+
+@pytest.mark.skipif(not shutil.which('git'), reason='git が要る')
+def test_update_button_pulls_and_reports(tmp_path, monkeypatch):
+    origin, seed, a = tmp_path / 'origin.git', tmp_path / 'seed', tmp_path / 'a'
+    _git(tmp_path, 'init', '-q', '--bare', '-b', 'main', str(origin))
+    seed.mkdir()
+    (seed / 'f.txt').write_text('1\n')
+    _git(seed, 'init', '-q', '-b', 'main')
+    _git(seed, 'add', '-A')
+    _git(seed, 'commit', '-qm', 'v1')
+    _git(seed, 'push', '-q', str(origin), 'main')
+    _git(tmp_path, 'clone', '-q', str(origin), str(a))
+    monkeypatch.setattr(G, 'REPO', a)
+    assert G.update_app() == ('latest', 'もう最新です')
+    assert G.do_update()['restarting'] is False
+    (seed / 'f.txt').write_text('2\n')
+    _git(seed, 'commit', '-qam', '新しい版')
+    _git(seed, 'push', '-q', str(origin), 'main')
+    (a / 'f.txt').write_text('local\n')                         # 手元で書き換えていたら上書きしない
+    r, log = G.update_app()
+    assert r is False and 'f.txt' in log and (a / 'f.txt').read_text() == 'local\n'
+    _git(a, 'checkout', '--', 'f.txt')
+    restarted = []
+    monkeypatch.setattr(G, 'restart_self', lambda relaunch: restarted.append(relaunch))
+    monkeypatch.setattr(G.threading, 'Timer', lambda s, f, args=(): type('T', (), {'start': lambda self: f(*args)})())
+    monkeypatch.setattr(G, 'port_open', lambda port, host='127.0.0.1': port == G.NIRVANA_PORT)
+    res = G.do_update()
+    assert res['ok'] and res['restarting'] and '新しい版' in res['log'] and (a / 'f.txt').read_text() == '2\n'
+    assert restarted == [True]                                  # 動いていたニルヴァーナも開き直す
+
+
+def test_update_button_outside_git_checkout(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, 'REPO', tmp_path)
+    r, log = G.update_app()
+    assert r is False and 'git で取ったフォルダではない' in log
+    assert 'id="upd"' in G.page({}) and "'/api/update'" in G.PAGE
+    assert G.status.__code__  # status は version と pid を返す(画面が切り替わりを待つのに使う)
+
+
+def test_panel_layout_tabs_result_panel_and_key_groups():
+    """操作パネル(版 21): タブ・モードで出し分ける装置の欄・下に常に見える結果・つなぎ先のまとまり"""
+    html = G.page({})
+    for tab in ('start', 'conn', 'svc', 'auto'):
+        assert f'data-t="{tab}"' in html and f'id="p_{tab}"' in html
+    assert 'id="dev_native"' in html and 'id="dev_addon"' in html and 'function applyMode()' in html
+    assert 'id="panel"' in html and "document.body.classList.add('pan')" in html     # 結果は画面の下に出す
+    for key in ('ZABBIX_URL', 'LIBRENMS_TOKEN', 'ANTHROPIC_API_KEY', 'CLOUDFLARE_API_TOKEN'):
+        assert f"'{key}'" in html                                              # どのまとまりに出すか
+    assert "check:'zcheck'" in html and "check:'lcheck'" in html             # つながるか試すボタンはまとまりの中
+    assert 'id="apreview"' in html and 'data-goto="conn"' in html            # アドオンの欄から「つなぎ先」へ
+    assert '鍵・トークン」に' not in G.PAGE and 'ニルヴァーナ 操作パネル' in html
+
+
+def test_start_nirvana_with_saved_community_does_not_crash(tmp_path, monkeypatch):
+    """nirvana.env に NIRVANA_SNMP_COMMUNITY を保存していると「開始」が
+    dict() got multiple values で落ちていた(サンドボックスの Zabbix・LibreNMS で発見)"""
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    monkeypatch.setattr(G, 'load_secrets', lambda: {'ZABBIX_TOKEN': 'z' * 8, 'NIRVANA_SNMP_COMMUNITY': 'saved-ro'})
+    seen = []
+    monkeypatch.setattr(G, 'launch_mode', lambda mode, env, tools=False: (seen.append(env), (True, 'ok'))[1])
+    form = {'mode': 'zabbix', '_config_text': 'sources: {}\n', 'community': ''}
+    assert G.start_nirvana(form) == (True, 'ok')
+    assert seen[-1]['NIRVANA_SNMP_COMMUNITY'] == 'saved-ro'      # 画面が空なら保存したものを使う
+    G.start_nirvana(dict(form, community='typed-ro'))
+    assert seen[-1]['NIRVANA_SNMP_COMMUNITY'] == 'typed-ro'      # 画面で入れたものが優先

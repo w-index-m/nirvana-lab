@@ -16,7 +16,7 @@ snmp_exporter と並べて使えます(`flavor: both` では同じ装置・IF �
 
 ## コマンドを打たない方法: 設定画面(`setup_gui.py`)
 
-装置の設定(下の 1)を済ませたら、Windows では `cyber-view-standalone\start-nirvana-gnmi.bat` をダブルクリックします。
+装置の設定(下の 1)を済ませたら、Windows では `cyber-view-standalone\start-nirvana.bat` をダブルクリックします。
 ブラウザで設定画面(http://localhost:8092/)が開くので、**装置の IP とパスワードを入れて「開始」を押すだけ**です。
 
 ![gNMI 設定画面](images/nirvana-gnmi-setup-gui.jpg)
@@ -24,7 +24,7 @@ snmp_exporter と並べて使えます(`flavor: both` では同じ装置・IF �
 - 裏で `gnmi-quickstart.sh up` を動かします。Windows では WSL の中で動かし、gnmic・Prometheus の用意・設定・起動・確認まで行います。
 - 続けてニルヴァーナを 8091 番で起動し、画面を開きます。選んだポートの先に「相手」を置いて、リンクとして表示します。
 - うまくいかないときは、原因の目安を画面に出します(装置に届かない / パスワード / ポートの取り合い など)。
-- PowerShell から起動するときは `.\start-nirvana-gnmi.bat`(先頭の `.\` が要る)。タイトル横の「版」で新しい画面か確かめられる。
+- PowerShell から起動するときは `.\start-nirvana.bat`(先頭の `.\` が要る)。タイトル横の「版」で新しい画面か確かめられる。
   前の設定画面が残っていると二重起動になるので、そのときは黒いウィンドウを閉じる(残っていたら `taskkill /F /IM python.exe`)。
 
 実機(WS-C3650-24TD、IOS XE 16.12.11)+ Windows 11 + WSL で「開始」を押した結果。gnmic・Prometheus・ニルヴァーナが上がり、
@@ -211,7 +211,7 @@ SYSLOG 経路・AI ログ解析がそのまま使える。RFC 3164 / 5424 の見
 - **自動起動(Windows)**: 「Windows にサインインしたら…」を入れると、スタートアップに `nirvana-autostart.cmd` を置き、
   サインイン時に窓を出さず(`pythonw`)設定画面を裏で起動して「前回の設定で起動」を行う。デスクトップに「ニルヴァーナ設定」
   (http://localhost:8092/)のショートカットも置く。管理者権限は要らない(スタートアップのフォルダに置くだけ)。
-  設定画面が裏で動いているときに `start-nirvana-gnmi.bat` を開くと、二重には起動せず画面を開くだけにする。
+  設定画面が裏で動いているときに `start-nirvana.bat` を開くと、二重には起動せず画面を開くだけにする。
 - **WSL を起こしたら docker も起動**: `/etc/wsl.conf` の `[boot]` に `command = service docker start` を足す(WSL の root で
   書くのでパスワード不要。すでにあれば何もしない、別の command があれば書き換えずに知らせる)。Zabbix の docker の起動でも、
   docker が止まっていれば WSL の root で `service docker start` を試す(以前の `sudo -n` はパスワードで止まっていた)。
@@ -263,7 +263,35 @@ SNMP で取れない装置は出さない)。ラボの模擬 Cisco を設定画�
 3650 の設定が再起動で消えるとき: パスワードリカバリの後は `SWITCH_IGNORE_STARTUP_CFG="1"` のまま残る(`show romvar | include IGNORE`)。
 `no system ignore startupconfig switch all` → `write memory` で `"0"` に戻る(実機で確認)。
 - 「停止」で全部止まります。前に手で起動した gnmic・Prometheus があるときは、「手で起動したものを止める」を押します。
-- 見るポートとユーザーは「詳しい設定」で変えられます。前回の IP・ポート・ユーザーは覚えますが、パスワードは保存しません。
+- 見るポートとユーザーは「詳しい設定」で変えられます。前回の IP・ポート・ユーザーは覚えます(`last.json`、パスワードは書かない)。
+- **操作パネルの画面構成**(版 21): 上に状態(ネイティブ・アドオンの動作中/停止、動いていれば「ニルヴァーナを開く」)と「更新」、その下にタブ。
+  - **はじめる**: ① 見方(モード)を選ぶ → ② 装置(ネイティブ: IP・パスワード・community とログイン情報のボタン / アドオン: 「取り込める装置を確かめる」。選んだモードに要る欄だけ出す)→ ③ 「開始」「前回の設定で起動」「停止」。
+  - **つなぎ先**: Zabbix・LibreNMS・AI ログ解析・そのほか、のまとまりごとに URL・トークンの欄と「保存」「つながるか試す」。URL は伏せずに表示、トークンは伏せる。
+  - **稼働状況**: 項目ごとの起動・停止・再起動・ログと「手で起動したものを止める」。
+  - **自動起動**: サインイン時の自動起動と WSL の docker。
+  - どのボタンの結果も、画面の下の「結果」の欄に出す(スクロールしなくても見える。「閉じる」で隠す)。最後に開いたタブを覚える。
+
+  ![はじめる(ネイティブ)](images/nirvana-panel-start-native.png)
+  ![はじめる(アドオン)](images/nirvana-panel-start-addon.png)
+  ![つなぎ先](images/nirvana-panel-connections.png)
+  ![稼働状況](images/nirvana-panel-status.png)
+
+- **更新**(版 20): 画面の右上の「更新」を押すと、新しい版を取ってきて(`git pull`)、設定画面を新しい版で開き直します。ニルヴァーナが動いていれば、それも新しい版で起動し直します。コマンドは要りません。
+  - もう最新なら「もう最新です」。手元でファイルを書き換えていたら、上書きしないよう止めてファイル名を出します。
+  - git で取ったフォルダ(git clone)でだけ使えます。git が無い・GitHub にログインできないときは、その旨を案内します。
+  - 開き直した設定画面は窓を出さずに裏で動きます(自動起動と同じ)。デスクトップの「ニルヴァーナ設定」かブラウザで開けます。
+  - 確認: 練習用の取得元で版 20 → 20-new を push し、ブラウザで「更新」を押すと約 3 秒で新しい版の画面に切り替わった(Linux)。Windows での切り替わりと、動いているニルヴァーナの起動し直しは未確認。
+
+  ![更新ボタン](images/nirvana-setup-update-button.png)
+
+- **ログイン情報の保存・読み込み・削除**(版 17): パスワード欄の下の 3 つのボタン。
+  - 「ログイン情報を保存」: 入れたユーザー・パスワード・SNMP community を `~/.nirvana-gnmi/nirvana.env`(本人だけ読める 600、鍵・トークンと同じ場所)に保存。空の欄は前の値のまま(パスワードだけ変える、もできる)。
+  - 「保存したものを読み込む」: ユーザーと community を欄に戻す。パスワードは画面に出さず、欄の薄い文字が「保存済み(ユーザー …)を使うなら空のまま」になる。画面を開いたときにも自動で状態を出し、community を戻す。
+  - 「保存したものを削除」: 3 つとも消す。次の「開始」ではパスワードの入力が要る。動いている gnmic の設定(`~/nirvana-gnmi/gnmic.yaml`)はそのままなので、止めるには「停止」。
+  - 保存したパスワードは、同じユーザーで「開始」したときだけ使う(別のユーザーなら入力が要る)。ニルヴァーナ本体には渡さない。鍵・トークンの一覧にも出さない。
+  - `gnmi-quickstart.sh` を手で動かすときは、パスワードを省くと前回の `gnmic.yaml` の同じユーザーのものを使う(設定画面からは使わない。削除したものが使われないように)。
+
+![ログイン情報の保存・読み込み・削除](images/nirvana-setup-login-info.jpg)
 - 設定画面はこの PC の中(127.0.0.1)からしか開けません。入力した値は確かめてから渡します(IP の形・ポート名の形)。
 - 必要なもの: Windows の Python(ニルヴァーナの部品は .bat が初回に入れる)と、WSL の Ubuntu(gnmic を入れるとき sudo のパスワードを聞かれるため、gnmic だけは最初に一度 WSL で入れておくと確実)。
 
@@ -286,7 +314,7 @@ cd nirvana-lab/cyber-view-standalone && ./gnmi-quickstart.sh up --target 192.168
 
 | コマンド | 何をするか |
 |---|---|
-| `./gnmi-quickstart.sh up --target <IP>[,<IP>...] --ports <ポート>[,...]` | 用意して起動し、確かめる。ユーザー・パスワードは聞かれる(`--user`・`--password` や `GNMI_PASSWORD` でも渡せる) |
+| `./gnmi-quickstart.sh up --target <IP>[,<IP>...] --ports <ポート>[,...]` | 用意して起動し、確かめる。ユーザー・パスワードは聞かれる(`--user`・`--password` や `GNMI_PASSWORD` でも渡せる。省くと前回の `gnmic.yaml` の同じユーザーのものを使う) |
 | `./gnmi-quickstart.sh status` | 動いているかと、値が届いているか |
 | `./gnmi-quickstart.sh down` | 止める |
 | `./gnmi-quickstart.sh config ...` | 設定ファイルだけ書く(起動しない) |

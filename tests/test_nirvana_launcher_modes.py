@@ -55,7 +55,7 @@ def test_screen_shows_mode_badge():
 
 
 def test_bat_calls_launcher_with_crlf_rule():
-    bat = (HERE / 'start-nirvana.bat').read_text(encoding='utf-8')
+    bat = (HERE / 'start-nirvana-cli.bat').read_text(encoding='utf-8')
     assert 'start_nirvana.py' in bat
     attrs = (HERE.parent / '.gitattributes').read_text(encoding='utf-8')
     assert '*.bat text eol=crlf' in attrs

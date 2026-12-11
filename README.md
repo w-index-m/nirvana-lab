@@ -162,9 +162,9 @@ Zabbix アドオンモードで Zabbix から読むもの:
 | 未解決の問題(problem) | 「警」とネットワーク観点の「注意」。確認していない警報があるあいだは EMERGENCY の帯 |
 | ログ型アイテム・SNMP トラップのアイテム | syslog 観点・ログのプレート、AI ログ解析の材料 |
 
-- **設定画面(いちばん簡単)**: `cyber-view-standalone\start-nirvana-gnmi.bat` の設定画面で、モードを選んで「開始」。2 回目からは「前回の設定で起動」でパスワードも要りません。ZABBIX_TOKEN などの鍵は画面の「鍵・トークン」に入れて保存、動いているものは「稼働状況」で項目ごとに起動・停止・ログを見られます。「Windows にサインインしたら自動で起動」を入れると、PC の再起動後も何もしなくてよくなります。
-- **起動とモードの選び方(バッチ)**: `cyber-view-standalone\start-nirvana.bat` をダブルクリックし、`1` ネイティブ / `2` Zabbix アドオン / `3` 両方 を番号で選びます(`python start_nirvana.py --mode native|zabbix|both` でも可)。選んだモードに要るものだけを起動します(Zabbix アドオンは WSL の Zabbix の docker、ネイティブは gnmic・Prometheus など)。
-- **準備(Zabbix アドオンモード)**: 設定画面(`start-nirvana-gnmi.bat`)を使っている場合は、`~/.nirvana-gnmi/nirvana.env` に `ZABBIX_TOKEN=...` を 1 行書いて「開始」を押します。装置は管理 IP で Zabbix のホストと結び付きます(名前が違っても可)。設定画面を使わない場合は、`ZABBIX_TOKEN=... ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php` で、Zabbix のホストから装置・IF・つながりの下書きを作れます(IF の IP は SNMP で補う)。
+- **設定画面(いちばん簡単)**: `cyber-view-standalone\start-nirvana.bat` の設定画面で、モードを選んで「開始」。2 回目からは「前回の設定で起動」でパスワードも要りません。ZABBIX_TOKEN などの鍵は画面の「鍵・トークン」に入れて保存、動いているものは「稼働状況」で項目ごとに起動・停止・ログを見られます。「Windows にサインインしたら自動で起動」を入れると、PC の再起動後も何もしなくてよくなります。
+- **起動とモードの選び方(バッチ)**: `cyber-view-standalone\start-nirvana-cli.bat` をダブルクリックし、`1` ネイティブ / `2` Zabbix アドオン / `3` 両方 を番号で選びます(`python start_nirvana.py --mode native|zabbix|both` でも可)。選んだモードに要るものだけを起動します(Zabbix アドオンは WSL の Zabbix の docker、ネイティブは gnmic・Prometheus など)。
+- **準備(Zabbix アドオンモード)**: 設定画面(`start-nirvana.bat`)を使っている場合は、`~/.nirvana-gnmi/nirvana.env` に `ZABBIX_TOKEN=...` を 1 行書いて「開始」を押します。装置は管理 IP で Zabbix のホストと結び付きます(名前が違っても可)。設定画面を使わない場合は、`ZABBIX_TOKEN=... ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php` で、Zabbix のホストから装置・IF・つながりの下書きを作れます(IF の IP は SNMP で補う)。
 - **実機での確認**: Catalyst 3650 を Zabbix 7.0 に `Cisco IOS by SNMP` で登録し、Zabbix アドオンモードでリンクの流量と、Gi1/0/24 の shutdown を Zabbix の問題として検知できることを確かめました(ネイティブモードは syslog で、Zabbix アドオンモードは Zabbix の問題で気づく)。
 - 詳しい手順・確認の記録: [docs/nirvana-zabbix-addon.md](docs/nirvana-zabbix-addon.md)
 
@@ -226,9 +226,9 @@ What Zabbix add-on mode reads:
 | Open problems | "警" alerts and a network "warning"; EMERGENCY bands while alerts are unacknowledged |
 | Log items and SNMP trap items | the syslog area, log plates, input for AI log analysis |
 
-- **Setup screen (easiest)**: in the `cyber-view-standalone\start-nirvana-gnmi.bat` setup screen, choose the mode and press Start; afterwards "Start with the last settings" needs no password. Enter keys such as ZABBIX_TOKEN under "Keys and tokens", start/stop each component and read its log under "Status", and tick "Start automatically when I sign in to Windows" so nothing needs to be done after a PC restart.
-- **Starting and choosing the mode (batch file)**: double-click `cyber-view-standalone\start-nirvana.bat` and enter `1` native / `2` Zabbix add-on / `3` both (or `python start_nirvana.py --mode native|zabbix|both`). Only what the chosen mode needs is started (Zabbix's docker in WSL for the add-on mode; gnmic, Prometheus etc. for native mode).
-- **Preparing Zabbix add-on mode**: with the setup screen (`start-nirvana-gnmi.bat`), add one line `ZABBIX_TOKEN=...` to `~/.nirvana-gnmi/nirvana.env` and press Start. Devices are matched to Zabbix hosts by management IP, so the names may differ. Without the setup screen, `ZABBIX_TOKEN=... ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php` drafts devices, interfaces and links from Zabbix hosts (interface IPs are filled in over SNMP).
+- **Setup screen (easiest)**: in the `cyber-view-standalone\start-nirvana.bat` setup screen, choose the mode and press Start; afterwards "Start with the last settings" needs no password. Enter keys such as ZABBIX_TOKEN under "Keys and tokens", start/stop each component and read its log under "Status", and tick "Start automatically when I sign in to Windows" so nothing needs to be done after a PC restart.
+- **Starting and choosing the mode (batch file)**: double-click `cyber-view-standalone\start-nirvana-cli.bat` and enter `1` native / `2` Zabbix add-on / `3` both (or `python start_nirvana.py --mode native|zabbix|both`). Only what the chosen mode needs is started (Zabbix's docker in WSL for the add-on mode; gnmic, Prometheus etc. for native mode).
+- **Preparing Zabbix add-on mode**: with the setup screen (`start-nirvana.bat`), add one line `ZABBIX_TOKEN=...` to `~/.nirvana-gnmi/nirvana.env` and press Start. Devices are matched to Zabbix hosts by management IP, so the names may differ. Without the setup screen, `ZABBIX_TOKEN=... ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php` drafts devices, interfaces and links from Zabbix hosts (interface IPs are filled in over SNMP).
 - **Tested on real hardware**: a Catalyst 3650 registered in Zabbix 7.0 with `Cisco IOS by SNMP`; in Zabbix add-on mode the view showed link traffic and caught a Gi1/0/24 shutdown as a Zabbix problem (native mode noticed it through syslog).
 - Details (Japanese): [docs/nirvana-zabbix-addon.md](docs/nirvana-zabbix-addon.md)
 
