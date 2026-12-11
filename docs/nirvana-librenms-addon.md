@@ -145,3 +145,29 @@ LIBRENMS_TOKEN=$(cat iac/librenms-lab/.nirvana_token) python3 cyber-view-standal
 - エミュレータの既知の差: 相手側の IF を shutdown しても、こちら側の L3 IF の ifOperStatus は up のまま(実機は down)。未修正。
 
 テスト: `tests/test_nirvana_librenms_addon.py`(偽の LibreNMS / Zabbix の HTTP サーバーで、読み取り・発報と解決・優先順・片方停止・起動モード・画面のコピー一致)。
+
+## サンドボックスで取り込みを確かめ直したこと(2026-12-11)
+
+Zabbix 7.0(docker、server・web・PostgreSQL)と検証用の LibreNMS 26.11.0 を同時に立て、エミュレータの CR1─CR2
+(`iac/cisco-traffic-monitoring/lab/provision_cisco_lab.sh`、エミュレータは LibreNMS と重ならないよう 8001 番)を
+両方に登録して、操作パネル(版 26)からアドオンモードで確かめた。
+
+![アドオンモード(Zabbix + LibreNMS)の ROUTER LINKS](images/nirvana-addon-zabbix-librenms-sandbox.png)
+
+| 確かめたこと | 結果 |
+|---|---|
+| 「取り込める装置を確かめる」(IP は空) | LibreNMS 2 台・Zabbix 2 台 → ニルヴァーナの装置 2 台・リンク 1 本(cr1 Gi0/0/0 ⇄ cr2 Gi0/0/0)。Zabbix の IF の自動検出が終わる前は「Zabbix: 装置 0 台」(Zabbix で検出が走ると 2 台になる) |
+| 「開始」 | 8093 で起動。MODE ADD-ON (ZABBIX + LIBRENMS)、取り込み元 数値 zabbix・ログ zabbix+librenms、`addons_down` なし |
+| 流量 | 約 17 Mbps(Zabbix の値)。LibreNMS の ports の rate も 5 分ごとに約 10 Mbps で更新された |
+| CR2 Gi0/0/0 を shutdown | 約 1 分半でリンク断(検知 POLL)、Zabbix の問題「Interface Gi0/0/0(WAN to CR1 (tokyo)): Link down」も「警」に |
+| no shutdown | 約 5 分で復旧(取得間隔の分だけ遅れる)。「情」link_up と zbx_ok、Zabbix + AI 判断のまとまりは「解決済み」 |
+
+見つけて直したバグ: `nirvana.env` に `NIRVANA_SNMP_COMMUNITY` を保存していると(「ログイン情報を保存」や「そのほか」の欄)、
+「開始」が `dict() got multiple values for keyword argument 'NIRVANA_SNMP_COMMUNITY'` で落ちていた。画面で community を入れればそれを、
+空なら保存したものを使うようにした(`tests/test_nirvana_setup_gui.py` の `test_start_nirvana_with_saved_community_does_not_crash`)。
+
+気づいたこと(直していない):
+
+- 断の間も流量が約 18 Mbps のまま出ていた。エミュレータは shutdown した側(CR2)だけを down にし、相手側(CR1)の IF は up のままで、
+  届かない ping の送信もカウンタに積むため(実機は両側が down になり流量は止まる)。ニルヴァーナ側の誤りではない
+- 画面の CPU 99% は、試験用に流した大きな ping でエミュレータの CPU を上げたもの

@@ -1413,7 +1413,11 @@ def start_nirvana(form):
     secrets = secrets_for_nirvana()
     text = form.get('_config_text') or nirvana_config(form, secrets)
     (STATE_DIR / 'nirvana.yaml').write_text(text, encoding='utf-8')
-    env = dict(os.environ, **secrets, NIRVANA_SNMP_COMMUNITY=form.get('community', ''))
+    # 保存した community(nirvana.env)があっても落ちないように。画面で入れた community があればそちらを優先する
+    env = dict(os.environ)
+    env.update(secrets)
+    if form.get('community'):
+        env['NIRVANA_SNMP_COMMUNITY'] = form['community']
     return launch_mode(form.get('mode', 'native'), env, tools=False)
 
 

@@ -358,3 +358,17 @@ def test_panel_layout_tabs_result_panel_and_key_groups():
     assert "check:'zcheck'" in html and "check:'lcheck'" in html             # つながるか試すボタンはまとまりの中
     assert 'id="apreview"' in html and 'data-goto="conn"' in html            # アドオンの欄から「つなぎ先」へ
     assert '鍵・トークン」に' not in G.PAGE and 'ニルヴァーナ 操作パネル' in html
+
+
+def test_start_nirvana_with_saved_community_does_not_crash(tmp_path, monkeypatch):
+    """nirvana.env に NIRVANA_SNMP_COMMUNITY を保存していると「開始」が
+    dict() got multiple values で落ちていた(サンドボックスの Zabbix・LibreNMS で発見)"""
+    monkeypatch.setattr(G, 'STATE_DIR', tmp_path)
+    monkeypatch.setattr(G, 'load_secrets', lambda: {'ZABBIX_TOKEN': 'z' * 8, 'NIRVANA_SNMP_COMMUNITY': 'saved-ro'})
+    seen = []
+    monkeypatch.setattr(G, 'launch_mode', lambda mode, env, tools=False: (seen.append(env), (True, 'ok'))[1])
+    form = {'mode': 'zabbix', '_config_text': 'sources: {}\n', 'community': ''}
+    assert G.start_nirvana(form) == (True, 'ok')
+    assert seen[-1]['NIRVANA_SNMP_COMMUNITY'] == 'saved-ro'      # 画面が空なら保存したものを使う
+    G.start_nirvana(dict(form, community='typed-ro'))
+    assert seen[-1]['NIRVANA_SNMP_COMMUNITY'] == 'typed-ro'      # 画面で入れたものが優先
