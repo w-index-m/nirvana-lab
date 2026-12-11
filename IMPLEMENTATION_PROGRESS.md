@@ -2,8 +2,11 @@
 
 > GitHub で進捗が一目瞭然！ チームで「こんなにやったのか」と共有できるドキュメント
 
-**最終更新**: 2026-08-31  
-**進捗**: **Priority 1** の 3/4 完了 (75%) ✅
+**最終更新**: 2026-12-12  
+**進捗**: **Priority 1** 4/4 完了 (100%) ✅ / **Priority 2** 2/3 完了、QoS は表示のみ
+
+> 2026-08-31 から更新が止まっていたため、2026-12-12 に今の実装に合わせて見直しました。
+> 個々の機能の詳細は [`docs/feature-inventory.md`](./docs/feature-inventory.md) と `docs/` 以下の各ドキュメントが正です。
 
 ---
 
@@ -19,19 +22,34 @@
 ## 📊 全体進捗ビジュアル
 
 ```
-Priority 1: ███████░░░ 75% (3/4 完了)
-  ✅ 1-1. BGP Community 属性         [████████░░] 完了
-  ✅ 1-2. distribute-list CLI       [████████░░] 完了
-  ✅ 1-4. Big-IP LTM テストツール   [████████░░] 完了
-  ⏳ 1-3. OSPF NSSA               [░░░░░░░░░░] 設計完了
+Priority 1: ██████████ 100% (4/4 完了)
+  ✅ 1-1. BGP Community 属性         [██████████] 完了 (2026-08-30)
+  ✅ 1-2. distribute-list CLI       [██████████] 完了 (2026-08-30)
+  ✅ 1-3. OSPF NSSA               [██████████] 完了 (2026-09-04 基本 / 2026-12-12 ABR変換・no-summary)
+  ✅ 1-4. Big-IP LTM テストツール   [██████████] 完了 (2026-08-30)
 
-Priority 2: ░░░░░░░░░░ 0% (0/3 完了)
-  ⏳ 2-1. HSRP 完全実装             [░░░░░░░░░░] 計画中
-  ⏳ 2-2. IPv6 基本                [░░░░░░░░░░] 計画中
-  ⏳ 2-3. QoS                      [░░░░░░░░░░] 計画中
+Priority 2: ███████░░░ (2/3 完了)
+  ✅ 2-1. HSRP / VRRP              [██████████] 完了 (docs/vrrp-hsrp.md)
+  ✅ 2-2. IPv6 基本                [██████████] 完了 (docs/ipv6-routing.md, v6プラス/MAP-E も別途あり)
+  ⏳ 2-3. QoS                      [██░░░░░░░░] show policy-map 等の表示のみ。実際の帯域制御・マーキングは未実装
 ```
 
+### 8月31日以降に入った主な機能（抜粋）
+
+| 分野 | 内容 | 詳細 |
+|---|---|---|
+| 監視画面 | ニルヴァーナ(`/cyber-view`)3D 監視画面、単体版 `cyber-view-standalone/` | [cyber-view-3d.md](./docs/cyber-view-3d.md), [cyber-view-standalone.md](./docs/cyber-view-standalone.md) |
+| 実プロトコル | OSPF(raw IP 89)・BGP(TCP 179)・RIP(UDP 520) を実パケットで動かすエージェント | [real-wire-routing-protocols.md](./docs/real-wire-routing-protocols.md) |
+| 管理プレーン | NETCONF・RESTCONF・gNMI・SSH CLI・Telnet CLI・SNMPv3 | [netconf-catalyst.md](./docs/netconf-catalyst.md), [gnmi-telemetry.md](./docs/gnmi-telemetry.md), [ssh-cli-server.md](./docs/ssh-cli-server.md) |
+| 冗長化 | VRRP(unicast-peer 含む)・HSRP | [vrrp-hsrp.md](./docs/vrrp-hsrp.md) |
+| IPv6 | IPv6 スタティック経路・show ipv6 route・v6 の ping/traceroute、v6プラス(MAP-E) | [ipv6-routing.md](./docs/ipv6-routing.md) |
+| 負荷分散 | F5 BIG-IP・AWS ALB の実ヘルスチェックと実トラフィック分散 | [bigip-load-balancing.md](./docs/bigip-load-balancing.md), [aws-alb-load-balancer.md](./docs/aws-alb-load-balancer.md) |
+| 認証 | RADIUS / NetAttest 802.1X、TACACS+ | [radius-netattest-8021x-wifi.md](./docs/radius-netattest-8021x-wifi.md) |
+| セキュリティ | ダークネット観測、スキャン検知、Strix・ZGrab2 連携 | [darknet-nicter.md](./docs/darknet-nicter.md), [scan-detection.md](./docs/scan-detection.md) |
+| 経路の確認 | 経路の非対称チェック(片側だけの FW/NAT・ループ・ブラックホール・ECMP)。`GET /api/path-symmetry`。実機からの取り込みは設計案のみ | [path-symmetry.md](./docs/path-symmetry.md), [real-device-ingest.md](./docs/real-device-ingest.md) |
+
 ---
+
 
 ## 🎉 完成した機能
 
@@ -159,6 +177,29 @@ $ pytest tests/test_ospf_distribute_list.py -v
 
 ---
 
+### ✅ 1-3. OSPF NSSA
+
+**状態**: 完了 ✅（2026-09-04 基本、2026-12-12 ABR 変換・no-summary）  
+**テスト**: `tests/test_protocols.py::TestOspfNssa`（5件）、`tests/test_ospf_nssa_abr.py`（4件）  
+**詳細**: [`docs/ospf-nssa.md`](./docs/ospf-nssa.md)
+
+| 項目 | Before | After |
+|-----|--------|-------|
+| NSSA 内で再配信した経路 | `O E2` | **`O N2`** ✨ |
+| ABR を越えた先（バックボーン側） | 届かない | **`O E2` に変換されて届く**（Type-7 → Type-5）✨ |
+| `area <id> nssa no-summary` | 構文だけ受け付け | **内部ルータの `O IA` が消え、既定経路 `O IA 0.0.0.0/0` だけになる** ✨ |
+| `show ip ospf` | エリア種別を見ない固定表示 | **エリアごとに NSSA / no-summary / Type-7 変換を表示** ✨ |
+
+```cisco
+! ABR(area 0 + area 5)
+router ospf 1
+ network 10.231.12.0 0.0.0.3 area 0
+ network 10.231.23.0 0.0.0.3 area 5
+ area 5 nssa no-summary
+```
+
+---
+
 ### ✅ 1-4. Big-IP LTM テストツール
 
 **状態**: 完了 ✅  
@@ -280,12 +321,14 @@ python tools/bigip_qkview_collector.py hosts.txt -p 'password'
 ### テスト覆率
 
 ```
-BGP Community:        8/8  ✅ (100%)
-Big-IP LTM:           7/7  ✅ (100% implemented)
-既存全テスト:         全て ✅
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-新規テスト追加:       +15 テストケース
+テストファイル:       194 本(tests/test_*.py)
+テスト件数:           約 2,350 件(2026-12-12 時点。パラメータ化を含む)
+GitHub Actions:      pytest / regression とも main で成功(2026-11-30)
 ```
+
+実ソケット系のテスト(SSH/Telnet CLI、NETCONF、RADIUS/802.1X、Nexpose 実スキャン等)は、
+装置 IP をループバックに足すための `ip` コマンドと root(または sudo)が要ります。
+`ip` の無い環境では、それらだけが接続エラーで失敗します。
 
 ### コメント品質
 
@@ -298,42 +341,18 @@ Big-IP LTM:           7/7  ✅ (100% implemented)
 
 ## 🔄 Next Steps（次に実装する機能）
 
-### Priority 1-2: distribute-list CLI **[設計完了、実装待ち]**
+### Priority 2-3: QoS **[未着手]**
 
-```cisco
-# RIP でのフィルタ
-router rip
-  distribute-list 1 in GigabitEthernet1/0/1
-  
-# OSPF での prefix-list フィルタ
-router ospf 1
-  distribute-list prefix-list PL_FILTER out
-```
+今は `show policy-map` 系の表示だけで、`class-map` / `policy-map` / `service-policy` の設定がトラフィックに効く仕組みはありません。
+最初の一歩としては、`police` / `shape` の設定値を `show policy-map interface` のカウンタに反映するところからが現実的です。
 
-**期待効果:**
-- RIP/OSPF で特定経路を学習から除外
-- prefix-list との組み合わせでポリシー制御
-- テスト: 経路フィルタリング検証
+### OSPF NSSA の残り
 
-**推定工期**: 2-3 日
+- `area <id> nssa default-information-originate`（NSSA への既定経路の Type-7 広告）は未実装
+- 外部経路は今も「隣接から1ホップ」で受け取る簡易モデル（ABR の Type-7→Type-5 変換はこの範囲で再現）
 
 ---
 
-### Priority 1-3: OSPF NSSA **[設計完了、実装待ち]**
-
-```cisco
-area 2 nssa
-area 2 nssa default-information-originate
-```
-
-**期待効果:**
-- NSSA Area からの外部経路が Type 5 に自動変換
-- マルチエリア設計の柔軟性向上
-- テスト: 複雑なエリア間経路交換検証
-
-**推定工期**: 3-5 日
-
----
 
 ## 💾 Git コミット履歴
 
