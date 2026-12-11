@@ -1718,7 +1718,7 @@
     }
     const Y = 1.6;
     const items = linkData.links.map(l => ({ l, A: linkPos[l.a], B: linkPos[l.b] })).filter(x => x.A && x.B);
-    drawNbrGone(t, Y);
+    const nbrQ = [];
     for (const { l, A, B } of items) {
       const nbs = l.nbr && l.nbr.status, nbBad = !l.down && (nbs === 'one_side' || nbs === 'port_mismatch');
       const col = nbBad ? NBR_YEL : STATE_COL[l.state], sel = selLink === lkey(l);
@@ -1757,7 +1757,7 @@
           ctx.fillStyle = '#fff'; ctx.font = '700 13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText('警', ap.x, ap.y); ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic'; }
       }
-      if (nbBad) nbrMark(l, A, B, Y, t);
+      if (nbBad) nbrQ.push([l, A, B]);
       // 両端: 装置のインタフェースごとの送受信(真ん中のルータはリンクごとに別のIFとして出る)
       for (const [P, Q, ifn, out, inn] of [[A, B, l.iface_a, l.ab_bps, l.ba_bps], [B, A, l.iface_b, l.ba_bps, l.ab_bps]]) {
         const u = 0.24, ix = P[0] + (Q[0] - P[0]) * u, iz = P[2] + (Q[2] - P[2]) * u;
@@ -1765,6 +1765,9 @@
       }
     }
     drawLoops(t, Y);
+    // LLDP/CDP の札は、IF の札に隠れないよう線と札を全部描いた後に重ねる
+    drawNbrGone(t, Y);
+    for (const [l, A, B] of nbrQ) nbrMark(l, A, B, Y, t);
     // ルータ(六角柱)
     const worst = {};
     const rank = { ok: 0, warn: 1, lost: 2, crit: 3, down: 4 };

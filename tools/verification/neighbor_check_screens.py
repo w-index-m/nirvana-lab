@@ -65,20 +65,20 @@ def main():
             page.wait_for_timeout(2500)
             page.click('#mLink')
             page.wait_for_timeout(5000)
-            page.screenshot(path=os.path.join(a.out, name))
+            page.screenshot(path=os.path.join(a.out, name), type='jpeg', quality=80)   # PNG だと1枚1.5MB
             print(name, statuses(a.base))
 
-        shot('1-normal.png')
+        shot('1-normal.jpg')
         req(a.base, 'POST', '/api/topology/neighbors/simulate', {'device': 'fw1', 'peer': 'dist1', 'action': 'remove'})
-        shot('2-one-side.png')
+        shot('2-one-side.jpg')
         req(a.base, 'POST', '/api/topology/neighbors/simulate',
             {'device': 'core2', 'peer': 'dist1', 'action': 'port', 'port': 'GigabitEthernet0/0/9'})
-        shot('3-port-mismatch.png')
+        shot('3-port-mismatch.jpg')
         req(a.base, 'DELETE', '/api/link', {'a': 'core1', 'b': 'edge1'})
         statuses(a.base)
         time.sleep(22)      # 「消えた」は2回続けて見えず、最後に見えてから20秒以上たった時だけ出る
         statuses(a.base)
-        shot('4-gone.png')
+        shot('4-gone.jpg')
         br.close()
     if errors:
         print('page errors:', errors[:5])
