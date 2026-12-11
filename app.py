@@ -10677,6 +10677,34 @@ async def traffic_ospf(dest: str = None):
     return snapshot(ospf_engine, vnet, icmp_engine, links, hostnames, dest=dest or None)
 
 
+@app.get("/api/path-symmetry")
+async def path_symmetry(src: str = None, dst: str = None, include_ok: bool = False,
+                        format: str = 'json'):
+    """経路の非対称チェック: 各機器のルーティングテーブルで行きと帰りを1ホップずつ辿り、
+    非対称(特に FW/NAT/LB が片側だけに入るもの)・ループ・ブラックホール・ECMP を出す。
+
+    src / dst: 機器 ID か IP。両方あればその組だけ、無ければ全機器の総当たり。
+    format=text で人が読む用の文章。
+    """
+    from engine.path_symmetry import (check_symmetry, format_report, representative_ip,
+                                      snapshot_from_emulator)
+    devices = snapshot_from_emulator({d: s.device_type for d, s in device_sessions.items()})
+    pairs = None
+    if src and dst:
+        def _ip(x):
+            if x in devices:
+                return representative_ip(devices[x])
+            return x
+        a, b = _ip(src), _ip(dst)
+        if not a or not b:
+            return JSONResponse({'detail': '機器か IP が見つかりません'}, status_code=404)
+        pairs = [(a, b)]
+    report = check_symmetry(devices, pairs=pairs, include_ok=include_ok)
+    if format == 'text':
+        return Response(format_report(report), media_type='text/plain; charset=utf-8')
+    return report
+
+
 # ── ヴァルハラ(Prometheus)との連携 ─────────────────────────────
 # ① GET /metrics: ニルヴァーナの判断(リンク状態・状態ボード・OSPF隣接・警報・経路変化)をメトリクスで出す
 # ② GET /api/valhalla/replay: ① の履歴から過去の各時刻のリンク状態を返す(3D 再生)
