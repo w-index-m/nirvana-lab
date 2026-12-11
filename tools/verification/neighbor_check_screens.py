@@ -27,14 +27,15 @@ def req(base, method, path, body=None):
     return json.loads(OPENER.open(r, timeout=60).read() or b'{}')
 
 
-DEVICES = [('core1', 'catalyst', 'Core-SW1'), ('core2', 'catalyst', 'Core-SW2'),
-           ('dist1', 'catalyst', 'Dist-SW1'), ('fw1', 'fortigate', 'FW1'), ('edge1', 'cisco', 'Edge-R1')]
-LINKS = [('core1', 'GigabitEthernet1/0/1', 'core2', 'GigabitEthernet1/0/1'),
-         ('core1', 'GigabitEthernet1/0/2', 'dist1', 'GigabitEthernet1/0/24'),
-         ('core2', 'GigabitEthernet1/0/2', 'dist1', 'GigabitEthernet1/0/23'),
-         ('dist1', 'GigabitEthernet1/0/1', 'fw1', 'port1'),
-         ('core2', 'GigabitEthernet1/0/3', 'edge1', 'GigabitEthernet0/0/0'),
-         ('core1', 'GigabitEthernet1/0/3', 'edge1', 'GigabitEthernet0/0/1')]
+# ルータ(L3)だけにする。L2 スイッチで三角形を作ると STP 無しで L2 ループになり、ループの警告が画面を覆う
+DEVICES = [('core1', 'cisco', 'Core-R1'), ('core2', 'cisco', 'Core-R2'),
+           ('dist1', 'cisco', 'Dist-R1'), ('fw1', 'fortigate', 'FW1'), ('edge1', 'cisco', 'Edge-R1')]
+LINKS = [('core1', 'GigabitEthernet0/0/1', 'core2', 'GigabitEthernet0/0/1'),
+         ('core1', 'GigabitEthernet0/0/2', 'dist1', 'GigabitEthernet0/0/2'),
+         ('core2', 'GigabitEthernet0/0/2', 'dist1', 'GigabitEthernet0/0/3'),
+         ('dist1', 'GigabitEthernet0/0/1', 'fw1', 'port1'),
+         ('core2', 'GigabitEthernet0/0/3', 'edge1', 'GigabitEthernet0/0/0'),
+         ('core1', 'GigabitEthernet0/0/3', 'edge1', 'GigabitEthernet0/0/1')]
 
 
 def statuses(base):
@@ -71,7 +72,7 @@ def main():
         req(a.base, 'POST', '/api/topology/neighbors/simulate', {'device': 'fw1', 'peer': 'dist1', 'action': 'remove'})
         shot('2-one-side.png')
         req(a.base, 'POST', '/api/topology/neighbors/simulate',
-            {'device': 'core2', 'peer': 'dist1', 'action': 'port', 'port': 'GigabitEthernet1/0/22'})
+            {'device': 'core2', 'peer': 'dist1', 'action': 'port', 'port': 'GigabitEthernet0/0/9'})
         shot('3-port-mismatch.png')
         req(a.base, 'DELETE', '/api/link', {'a': 'core1', 'b': 'edge1'})
         statuses(a.base)

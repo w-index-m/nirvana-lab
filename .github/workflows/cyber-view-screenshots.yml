@@ -26,6 +26,8 @@ jobs:
           python-version: "3.11"
       - name: Install
         run: |
+          # 画面の日本語が豆腐(□)にならないように
+          sudo apt-get install -y -qq fonts-noto-cjk > /dev/null
           pip install -q -r requirements.txt
           pip install -q playwright
       - name: Start emulator
