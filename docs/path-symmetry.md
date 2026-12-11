@@ -41,4 +41,4 @@ GET /api/path-symmetry?format=text             # 人が読む用の文章
 
 テスト: `tests/test_path_symmetry.py`(計算部分・IOS 出力の読み取り・API)
 
-動いているエミュレーターでも、FW(ASA)が戻りだけに入る非対称・ループ・Null0 のブラックホール・ECMP・OSPF の対称な経路の5つを組んで確かめました(2026-12-11)。
+動いているエミュレーターでも、FW(ASA)が戻りだけに入る非対称・ループ・Null0 のブラックホール・ECMP・OSPF の対称な経路の5つを組んで確かめました(2026-12-11)。手順と期待する結果は [verification/path-symmetry-nssa.md](verification/path-symmetry-nssa.md)、流すスクリプトは `tools/verification/path_symmetry_nssa_live.py` です。
