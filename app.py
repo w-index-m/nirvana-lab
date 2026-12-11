@@ -10239,6 +10239,45 @@ async def _annotate_link_evidence(links, nodes, now):
     return [{'id': d, 'hostname': nodes[d]['hostname'], 'instance': inst} for d, inst in lost.items()]
 
 
+def _make_nbr_tracker():
+    from engine.neighbor_check import GoneTracker
+    return GoneTracker()
+
+
+_nbr_tracker = _make_nbr_tracker()
+
+
+@app.post("/api/topology/neighbors/simulate")
+async def simulate_neighbor(request: Request):
+    """疑似の近隣テーブルを書き換える(LLDP/CDP の配線チェックを画面で試すため。実機の取り込みには使わない)。
+
+    body: {"device": 装置ID, "peer": 相手の装置ID, "action": "remove" | "port", "port": 相手のポート名}
+      remove … device の近隣テーブルから peer を消す(片側だけ見える状態になる)
+      port   … device から見た peer のポートを書き換える(ポートの食い違いになる)
+    リンクを張り直すと近隣テーブルは作り直され、元に戻る。
+    """
+    body = await request.json()
+    dev, peer, action = body.get('device'), body.get('peer'), body.get('action')
+    st, pst = device_sessions.get(dev), device_sessions.get(peer)
+    if not st or not pst or action not in ('remove', 'port'):
+        return JSONResponse(status_code=400, content={'ok': False, 'error': 'device / peer / action を確認してください'})
+    host = pst.hostname
+    if action == 'remove':
+        st.lldp_neighbors = [n for n in (st.lldp_neighbors or []) if (n.get('system_name') or n.get('device')) != host]
+        st.cdp_neighbors = [n for n in (st.cdp_neighbors or []) if n.get('device') != host]
+    else:
+        port = str(body.get('port') or '').strip()
+        if not port:
+            return JSONResponse(status_code=400, content={'ok': False, 'error': 'port が要ります'})
+        for n in st.lldp_neighbors or []:
+            if (n.get('system_name') or n.get('device')) == host:
+                n['port_id'] = port
+        for n in st.cdp_neighbors or []:
+            if n.get('device') == host:
+                n['port'] = port
+    return {'ok': True, 'device': dev, 'peer': peer, 'action': action}
+
+
 @app.get("/api/traffic/links")
 async def traffic_links(window: int = 60, routers_only: bool = True):
     """ルータ間リンクのトラフィックと状態(/cyber-view の LINK VIEW)。
@@ -10306,7 +10345,12 @@ async def traffic_links(window: int = 60, routers_only: bool = True):
                     'state': ('lost' if ln.get('lost') and not ln['down'] else classify(util, ln['down'], ng, al)),
                     'source': src,
                     'series': sampler.series((a, b), 3600, 60)})
-    return {'links': out, 'window': window, 'now': now,
+    # LLDP/CDP の近隣テーブルで配線を確かめる(片側だけ・ポートの食い違い・消えた組)
+    from engine.neighbor_check import annotate, neighbors_from_state
+    nbr_gone = annotate(out, {d: neighbors_from_state(st) for d, st in device_sessions.items()},
+                        _nbr_tracker, now)
+    nbr_gone = [g for g in nbr_gone if g['a'] in device_sessions and g['b'] in device_sessions]
+    return {'links': out, 'window': window, 'now': now, 'nbr_gone': nbr_gone,
             'source': 'prometheus' if prom else 'internal',
             'prometheus_url': prom_url or None, 'prometheus_error': prom_err,
             'sample_interval': 10, 'trap_listen': _link_traps_listen(), 'unreachable': unreachable,
