@@ -159,6 +159,29 @@ def representative_ip(device: dict) -> Optional[str]:
     return min(ifs, key=lambda i: int(i.get('prefix', 24)))['ip']
 
 
+def _components(idx: '_Index') -> Dict[str, str]:
+    """同じセグメント(ネットワークアドレスとプレフィックス長が同じ IF)を持つ機器どうしを
+    つながっているとみなし、つながりごとに代表の機器名を返す"""
+    parent = {d: d for d in idx.devices}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    seen: Dict[ipaddress.IPv4Network, str] = {}
+    for dev, nets in idx.subnets.items():
+        for net, _ in nets:
+            if net.prefixlen >= 32:
+                continue
+            if net in seen:
+                parent[find(dev)] = find(seen[net])
+            else:
+                seen[net] = dev
+    return {d: find(d) for d in parent}
+
+
 def _paths(traces: Iterable[dict]) -> set:
     return {tuple(t['hops']) for t in traces if t['result'] == 'delivered'}
 
@@ -175,7 +198,10 @@ def check_symmetry(devices: dict, pairs: Optional[List[Tuple[str, str]]] = None,
         reps = [(d, representative_ip(devices[d])) for d in sorted(devices)
                 if devices[d].get('routes')]
         reps = [(d, ip) for d, ip in reps if ip]
-        pairs = [(a_ip, b_ip) for i, (_a, a_ip) in enumerate(reps) for (_b, b_ip) in reps[i + 1:]]
+        # 線でつながっていない機器どうし(別々の構成)は比べない
+        comp = _components(idx)
+        pairs = [(a_ip, b_ip) for i, (a, a_ip) in enumerate(reps) for (b, b_ip) in reps[i + 1:]
+                 if comp.get(a) == comp.get(b)]
 
     results = []
     summary = {'pairs': 0, 'asymmetric': 0, 'asymmetric_stateful': 0,
@@ -322,14 +348,35 @@ def _is_ip(s: str) -> bool:
         return False
 
 
-def snapshot_from_emulator(device_types: Optional[Dict[str, str]] = None) -> dict:
+def _session_routes(state) -> List[dict]:
+    """rib_engine に載らない機種(ASA の `route <nameif> <net> <mask> <nh>`)の静的経路"""
+    out = []
+    for r in getattr(state, 'routes', None) or []:
+        if not isinstance(r, dict) or not (r.get('network') and r.get('mask') and r.get('nexthop')):
+            continue
+        try:
+            plen = ipaddress.IPv4Network(f"0.0.0.0/{r['mask']}").prefixlen
+        except ValueError:
+            continue
+        nh = str(r['nexthop'])
+        if nh.lower().startswith('null'):
+            out.append({'network': r['network'], 'prefix': plen, 'source': 'static', 'discard': True})
+        elif _is_ip(nh):
+            out.append({'network': r['network'], 'prefix': plen, 'source': 'static', 'next_hops': [nh]})
+    return out
+
+
+def snapshot_from_emulator(device_types: Optional[Dict[str, str]] = None,
+                           sessions: Optional[dict] = None) -> dict:
     """icmp_engine / rib_engine / nat_engine の今の状態を、check_symmetry の入力の形にする。
 
     device_types: {device_id: device_type}。FW・LB の判定に使う(無ければ NAT 設定だけで判定)。
+    sessions: {device_id: DeviceState}。ASA など rib_engine に載らない機種の静的経路を足す。
     """
     from engine.protocols import icmp_engine, nat_engine, rib_engine, vnet
 
     device_types = device_types or {}
+    sessions = sessions or {}
     devices = {}
     for dev, info in list(icmp_engine.device_ips.items()):
         dtype = device_types.get(dev, '')
@@ -374,6 +421,11 @@ def snapshot_from_emulator(device_types: Optional[Dict[str, str]] = None) -> dic
             else:
                 # 出口 IF だけ指定のスタティック等: 直結と同じ扱い
                 routes.append({**base, 'connected': True, 'iface': r.get('iface', '')})
+        have = {(r['network'], int(r['prefix'])) for r in routes}
+        for r in _session_routes(sessions.get(dev)):
+            if (r['network'], r['prefix']) not in have:
+                routes.append(r)
+                have.add((r['network'], r['prefix']))
         cfg = nat_engine.cfg.get(dev) if dev in nat_engine.cfg else None
         has_nat = bool(cfg and (cfg.get('pat') or cfg.get('static') or cfg.get('napt_ifaces')))
         devices[dev] = {

@@ -49,14 +49,14 @@ def _square(back_via_fw=False):
         _r('A', ('lan', '10.1.0.1', 24), ('a2', '10.0.12.1', 30), ('a3', '10.0.13.1', 30),
            routes=[_conn('10.1.0.0', 24), _conn('10.0.12.0', 30), _conn('10.0.13.0', 30),
                    _via('10.2.0.0', 24, '10.0.12.2')]),
-        _r('R2', ('a', '10.0.12.2', 30), ('b', '10.0.24.2', 30),
-           routes=[_conn('10.0.12.0', 30), _conn('10.0.24.0', 30),
+        _r('R2', ('a', '10.0.12.2', 30), ('b', '10.0.24.2', 29),
+           routes=[_conn('10.0.12.0', 30), _conn('10.0.24.0', 29),
                    _via('10.1.0.0', 24, '10.0.12.1'), _via('10.2.0.0', 24, '10.0.24.4')]),
-        _r('FW3', ('a', '10.0.13.3', 30), ('b', '10.0.34.3', 30), stateful=True,
-           routes=[_conn('10.0.13.0', 30), _conn('10.0.34.0', 30),
+        _r('FW3', ('a', '10.0.13.3', 30), ('b', '10.0.34.3', 29), stateful=True,
+           routes=[_conn('10.0.13.0', 30), _conn('10.0.34.0', 29),
                    _via('10.1.0.0', 24, '10.0.13.1'), _via('10.2.0.0', 24, '10.0.34.4')]),
-        _r('B', ('lan', '10.2.0.4', 24), ('b2', '10.0.24.4', 30), ('b3', '10.0.34.4', 30),
-           routes=[_conn('10.2.0.0', 24), _conn('10.0.24.0', 30), _conn('10.0.34.0', 30),
+        _r('B', ('lan', '10.2.0.4', 24), ('b2', '10.0.24.4', 29), ('b3', '10.0.34.4', 29),
+           routes=[_conn('10.2.0.0', 24), _conn('10.0.24.0', 29), _conn('10.0.34.0', 29),
                    _via('10.1.0.0', 24, '10.0.34.3' if back_via_fw else '10.0.24.2')]),
     ])
 
@@ -134,6 +134,30 @@ class TestCore:
         rep = check_symmetry(_square(back_via_fw=True))
         assert rep['summary']['pairs'] == 6   # 4 台の総当たり
         assert rep['summary']['asymmetric_stateful'] >= 1
+
+
+    def test_separate_labs_are_not_paired(self):
+        devs = _square()
+        devs.update(dict([
+            _r('P', ('l', '10.50.0.1', 24), ('p', '10.50.12.1', 30),
+               routes=[_conn('10.50.0.0', 24), _conn('10.50.12.0', 30)]),
+            _r('Q', ('p', '10.50.12.2', 30), routes=[_conn('10.50.12.0', 30)]),
+        ]))
+        rep = check_symmetry(devs)
+        assert rep['summary']['pairs'] == 6 + 1   # 四角形の 6 組 + P-Q の 1 組
+        assert all({r['src'], r['dst']} <= {'P', 'Q'} or not ({r['src'], r['dst']} & {'P', 'Q'})
+                   for r in rep['results'])
+
+    def test_asa_style_session_routes(self):
+        from types import SimpleNamespace
+        from engine.path_symmetry import _session_routes
+        st = SimpleNamespace(routes=[
+            {'iface': 'inside', 'network': '10.1.0.0', 'mask': '255.255.255.0', 'nexthop': '10.0.13.1'},
+            {'code': 'C', 'dest': '10.0.13.0/30', 'gw': 'directly'},   # 別形式は無視
+        ])
+        assert _session_routes(st) == [{'network': '10.1.0.0', 'prefix': 24, 'source': 'static',
+                                        'next_hops': ['10.0.13.1']}]
+        assert _session_routes(None) == []
 
 
 IOS_ROUTE = """\

@@ -10688,7 +10688,8 @@ async def path_symmetry(src: str = None, dst: str = None, include_ok: bool = Fal
     """
     from engine.path_symmetry import (check_symmetry, format_report, representative_ip,
                                       snapshot_from_emulator)
-    devices = snapshot_from_emulator({d: s.device_type for d, s in device_sessions.items()})
+    devices = snapshot_from_emulator({d: s.device_type for d, s in device_sessions.items()},
+                                     sessions=device_sessions)
     pairs = None
     if src and dst:
         def _ip(x):
