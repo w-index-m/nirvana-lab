@@ -1146,18 +1146,73 @@ class OspfEngine:
             }
         return self.nodes[device_id]
 
-    def set_area_type(self, device_id: str, area_id: str, area_type: str):
-        """"area <id> nssa" / "area <id> stub" 相当。
+    def set_area_type(self, device_id: str, area_id: str, area_type: str,
+                      no_summary: bool = False):
+        """"area <id> nssa [no-summary]" / "area <id> stub [no-summary]" 相当。
 
-        実機はNSSAエリア内で再配信された経路をType-7(NSSA-External)
-        LSAとして扱い、show ip route上は E2ではなくN2と表示する。
-        このエミュレーターはエリアをまたぐABR変換までは再現していない
-        （エリア=ノード単位の簡易モデルのため）が、「そのエリアで
-        再配信された経路はN2と表示される」という最も観測しやすい
-        違いは再現する。
+        - NSSAエリア内で再配信された経路は Type-7(NSSA-External) として扱い、
+          show ip route 上は E2 ではなく N2 と表示する。
+        - ABR は NSSA 側から受けた Type-7 を Type-5 に変換してバックボーン側へ
+          流す(向こう側では E2 に戻る)。Type-5 は NSSA エリアへは入れない。
+        - no-summary(Totally NSSA / Totally Stubby)を ABR に設定すると、
+          そのエリアの内部ルータには O IA 経路を配らず、代わりに
+          既定経路(0.0.0.0/0, O IA)だけを配る。
         """
         n = self._node(device_id)
-        n['area_types'][_normalize_area(area_id)] = area_type
+        aid = _normalize_area(area_id)
+        n['area_types'][aid] = area_type
+        ns = n.setdefault('area_no_summary', set())
+        changed = (aid in ns) != bool(no_summary)
+        if no_summary:
+            ns.add(aid)
+        else:
+            ns.discard(aid)
+        if changed:
+            self._recalc_all()
+
+    def _recalc_all(self):
+        """no-summary の付け外しは ABR 側の設定だが、効くのはエリア内の他のルータ。
+        Hello を待たずに全ルータの経路を計算し直す"""
+        for d, nd in list(self.nodes.items()):
+            if nd.get('enabled'):
+                try:
+                    self._recalc_routes(d)
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def clear_area_type(self, device_id: str, area_id: str):
+        """"no area <id> nssa|stub" 相当。"""
+        n = self.nodes.get(device_id)
+        if not n:
+            return
+        aid = _normalize_area(area_id)
+        n.get('area_types', {}).pop(aid, None)
+        if aid in n.get('area_no_summary', set()):
+            n['area_no_summary'].discard(aid)
+            self._recalc_all()
+
+    def area_counts(self, device_id: str) -> dict:
+        """このルータが属するエリアの種別ごとの数(show ip protocols / show ip ospf 用)"""
+        n = self.nodes.get(device_id) or {}
+        areas = set(self.area_networks.get(device_id, {})) or {n.get('area_id', '0.0.0.0')}
+        counts = {'normal': 0, 'stub': 0, 'nssa': 0}
+        for a in areas:
+            counts[n.get('area_types', {}).get(a, 'normal')] += 1
+        return counts
+
+    def is_abr(self, device_id: str) -> bool:
+        """複数エリアの network を持つか。CLI で network を足した経路では n['abr'] が
+        立たないことがあるため、エリアの数で見る"""
+        n = self.nodes.get(device_id) or {}
+        return bool(n.get('abr')) or len(self.area_networks.get(device_id, {})) > 1
+
+    def _totally_area(self, area_id: str) -> bool:
+        """そのエリアに no-summary を設定した ABR がいるか(Totally NSSA / Totally Stubby)"""
+        for nd in self.nodes.values():
+            if nd.get('enabled') and area_id in nd.get('area_no_summary', set()) \
+                    and nd.get('area_types', {}).get(area_id) in ('nssa', 'stub'):
+                return True
+        return False
 
     def is_area_nssa(self, device_id: str, area_id: str = None) -> bool:
         n = self.nodes.get(device_id)
@@ -1646,6 +1701,16 @@ class OspfEngine:
             # このエリアがNSSAなら、再配信経路はType-7(NSSA-External)。
             # 受信側でE2ではなくN2として表示する判断材料に使う。
             'area_is_nssa': self.is_area_nssa(device_id),
+            # ABR はリンクごとにエリアが違うので、ピアごとの NSSA かどうかも載せる
+            'nssa_by_peer': {p: self.is_area_nssa(device_id, a)
+                             for p in vnet.links.get(device_id, set())
+                             if (a := self._area_for_peer(device_id, p))},
+            # ABR の Type-7 → Type-5 変換: NSSA 側から受けた外部経路を、
+            # NSSA でない側のピアへ E2 として流す(受信側でエリアを見て判定)
+            'translated_external': ({net: {'metric': i.get('metric', 20)}
+                                     for net, i in n.get('_learned_external', {}).items()
+                                     if i.get('nssa') and not i.get('translated')}
+                                    if self.is_abr(device_id) else {}),
             'cost': self.cost_toward(device_id, ''),
             'auth_mode': n.get('auth_mode', ''),
             'auth_key': n.get('auth_key', ''),
@@ -1728,6 +1793,8 @@ class OspfEngine:
 
         # 外部ルート記録
         ext = msg.get('external_routes', {})
+        _nssa_link = (msg.get('nssa_by_peer') or {}).get(
+            receiver_id, bool(msg.get('area_is_nssa')))
         if ext:
             n.setdefault('_learned_external', {})
             for net, info in ext.items():
@@ -1735,7 +1802,24 @@ class OspfEngine:
                     'metric': info.get('metric', 20),
                     'next_hop': src_id,
                     'src_hostname': src_hostname,
-                    'nssa': bool(msg.get('area_is_nssa')),
+                    'nssa': bool(_nssa_link),
+                }
+        # ABR が Type-7 から変換した Type-5。NSSA(や stub)のリンクでは受け取らない
+        tr = msg.get('translated_external') or {}
+        _local_kind = n.get('area_types', {}).get(local_area, 'normal')
+        if tr and not _nssa_link and _local_kind == 'normal':
+            n.setdefault('_learned_external', {})
+            for net, info in tr.items():
+                cur = n['_learned_external'].get(net)
+                # 自分が直接 NSSA 側から受けている経路は上書きしない
+                if cur and cur.get('nssa'):
+                    continue
+                n['_learned_external'][net] = {
+                    'metric': info.get('metric', 20),
+                    'next_hop': src_id,
+                    'src_hostname': src_hostname,
+                    'nssa': False,
+                    'translated': True,
                 }
 
         existing = n['neighbors'].get(src_id)
@@ -2194,6 +2278,28 @@ class OspfEngine:
                             'area': link.get('area_id', '0.0.0.0'),
                         })
 
+        # Totally NSSA / Totally Stubby: エリア内部ルータには O IA を配らず、
+        # ABR からの既定経路だけにする(no-summary は ABR 側の設定)
+        my_areas_all = set(self.area_networks.get(device_id, {})) or {n['area_id']}
+        if not self.is_abr(device_id) and len(my_areas_all) == 1:
+            _a = next(iter(my_areas_all))
+            if n.get('area_types', {}).get(_a) in ('nssa', 'stub') and self._totally_area(_a):
+                routes = [r for r in routes if r.get('type') != 'O IA']
+                _abrs = [nd['router_id'] for _d, nd in self.nodes.items()
+                         if nd.get('enabled') and self.is_abr(_d)
+                         and _a in nd.get('area_no_summary', set())
+                         and nd['router_id'] in dist]
+                if _abrs:
+                    _rid = min(_abrs, key=lambda r: dist[r][0])
+                    _c, _via, _nh = dist[_rid]
+                    routes.append({
+                        'network': '0.0.0.0', 'prefix': '0',
+                        'metric': _c + 1,
+                        'via': _via if _via != 'direct' else _rid,
+                        'next_hop': _nh or _rid,
+                        'type': 'O IA', 'area': _a, 'default': True,
+                    })
+
         # 重複除去（コスト最小を残す）
         best = {}
         for r in routes:
@@ -2528,11 +2634,53 @@ class OspfEngine:
                 f'{str(r.get("via","")):<17}{n["area_id"]}'
             )
         ia = sum(1 for r in n['routes'] if 'IA' in r.get('type', ''))
-        e2 = sum(1 for r in n['routes'] if 'E2' in r.get('type', ''))
-        intra = len(n['routes']) - ia - e2
+        e2 = sum(1 for r in n['routes'] if r.get('type', '').endswith(('E1', 'E2')))
+        nssa = sum(1 for r in n['routes'] if r.get('type', '').endswith(('N1', 'N2')))
+        intra = len(n['routes']) - ia - e2 - nssa
         lines.append('')
         lines.append(f'Total nets: {len(n["routes"])}')
-        lines.append(f'Intra area: {intra}  Inter area: {ia}  ASE: {e2}  NSSA: 0')
+        lines.append(f'Intra area: {intra}  Inter area: {ia}  ASE: {e2}  NSSA: {nssa}')
+        return '\n'.join(lines)
+
+    def format_show_ospf(self, device_id: str) -> str:
+        """show ip ospf(サフィックス無し)。エリアの種別(normal/stub/NSSA)と
+        no-summary、ABR の Type-7/Type-5 変換をエンジンの状態から出す。"""
+        n = self.nodes.get(device_id)
+        if not n or not n.get('enabled'):
+            return '% OSPF is not configured on this device.'
+        areas = self.area_networks.get(device_id, {}) or {n['area_id']: list(n.get('networks', []))}
+        counts = self.area_counts(device_id)
+        lines = [f' Routing Process "ospf {n.get("process_id", 1)}" with ID {n["router_id"]}',
+                 ' Supports only single TOS(TOS0) routes',
+                 ' Supports opaque LSA',
+                 ' Supports Link-local Signaling (LLS)']
+        if self.is_abr(device_id):
+            lines.append(' It is an area border router')
+        if n.get('redistributed'):
+            lines.append(' It is an autonomous system boundary router')
+        lines.append(f' Number of areas in this router is {len(areas)}. '
+                     f'{counts["normal"]} normal {counts["stub"]} stub {counts["nssa"]} nssa')
+        ext = sum(1 for r in n.get('routes', []) if r.get('type', '').endswith(('E1', 'E2')))
+        lines.append(f' Number of external LSA {ext}')
+        last = n.get('last_spf')
+        ago = int(time.time() - last) if last else 0
+        for aid in sorted(areas, key=lambda a: [int(x) for x in a.split('.')] if a.count('.') == 3 else [0]):
+            label = f'BACKBONE({aid})' if aid in ('0.0.0.0', '0') else aid
+            lines.append(f'    Area {label}')
+            lines.append(f'        Number of interfaces in this area is {len(areas.get(aid) or [])}')
+            kind = n.get('area_types', {}).get(aid, 'normal')
+            nosum = aid in n.get('area_no_summary', set())
+            if kind == 'nssa':
+                lines.append('        It is a NSSA area' + (', no summary LSA in this area' if nosum else ''))
+                if self.is_abr(device_id):
+                    lines.append('        Perform type-7/type-5 LSA translation')
+            elif kind == 'stub':
+                lines.append('        It is a stub area' + (', no summary LSA in this area' if nosum else ''))
+            lines.append('        Area has no authentication' if not n.get('auth_mode')
+                         else '        Area has message digest authentication' if n.get('auth_mode') == 'md5'
+                         else '        Area has simple password authentication')
+            lines.append(f'        SPF algorithm executed {n.get("spf_runs", 0)} times, '
+                         f'last {ago // 3600:02d}:{ago % 3600 // 60:02d}:{ago % 60:02d} ago')
         return '\n'.join(lines)
 
     def format_show_ospf_interface(self, device_id: str, only: str = '') -> str:

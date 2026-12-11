@@ -60,20 +60,33 @@ N2       10.9.9.0/24 [110/20] via catalyst,
 - `show ip protocols`のエリア集計（normal/stub/nssa）を実際の設定
   から動的に算出（以前は`1 normal 0 stub 0 nssa`固定だった）
 
+## 追加（2026-12-12）: ABR の Type-7 → Type-5 変換と no-summary
+
+その後エンジンがリンクごとのエリア(ABR)を持つようになったので、残していた2点を実装した。
+
+構成例: r1(area 0) -- r2(ABR: area 0 + area 5 NSSA) -- r3(area 5 NSSA, static を再配信)
+
+| 見る場所 | 表示 |
+|---|---|
+| r2(NSSA 内) | `O N2 198.51.100.0/24` |
+| r1(ABR の向こう) | `O E2 198.51.100.0/24`（ABR が Type-7 を Type-5 に変換） |
+| r3(r2 に `area 5 nssa no-summary`) | `O IA` が消え、`O IA* 0.0.0.0/0` だけ |
+
+- Hello に `nssa_by_peer`(ピアへ向くリンクのエリアが NSSA か)を載せ、ABR が再配信したときも
+  リンクごとに N2/E2 を判定する。
+- ABR は NSSA 側から受けた外部経路を `translated_external` として、NSSA でない側のピアにだけ流す。
+  NSSA・stub のリンクでは Type-5 を受け取らない。
+- `no-summary` は ABR 側の設定(`n['area_no_summary']`)。そのエリアだけに属する内部ルータは
+  `O IA` を捨て、一番近い ABR への既定経路を持つ。`area <id> stub no-summary`(Totally Stubby)も同じ扱い。
+- `show ip ospf`(サフィックス無し)を `ospf_engine` の状態から出すようにした(以前は rules.py の
+  固定テンプレートでエリア種別を見ていなかった)。`show ip protocols` のエリア数も ABR で正しく数える。
+- `show running-config` に `area 5 nssa no-summary` が出る。`no area <id> nssa` で戻せる。
+
 ## わかっている制約
 
-- ABRでのType-7→Type-5変換（バックボーンへ跨いだ先はE2に戻る）は
-  未実装。このエミュレーターの「エリア=ノード」という簡易モデルでは、
-  ABRが両エリアに同時に属するという状態そのものを表現していないため。
-- `no-summary`（Totally NSSA）によるsummary LSA抑制は未実装。
-- **`show ip ospf`（サフィックス無し）は、実は`ospf_engine`ではなく
-  `rules.py`側の別の簡易テンプレート実装が使われている**
-  （`state.ospf`という別データを見ている）。今回のNSSA実装は
-  `ospf_engine`側にしか反映しておらず、この bare `show ip ospf`
-  では見えない。`show ip protocols`（今回対応）や`show ip route`
-  では正しく反映される。これは今回のスコープ外の既存の食い違いで、
-  次に触る機会があれば直したい。
+- `area <id> nssa default-information-originate`(NSSA への既定経路の Type-7 広告)は未実装。
+- 外部経路は今も「隣接から1ホップ」で受け取る簡易モデル。変換もこの範囲(ABR の直接の隣接)で再現している。
 
 ## テスト
 
-`tests/test_protocols.py`の`TestOspfNssa`に5件追加。
+`tests/test_protocols.py`の`TestOspfNssa`に5件追加。ABR まわりは `tests/test_ospf_nssa_abr.py`(4件)。

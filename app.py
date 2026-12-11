@@ -4416,10 +4416,16 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
         return
     # "area <id> nssa [no-summary]" / "area <id> stub [no-summary]"
     ospf_area_type = re.match(
-        r'^area\s+(\S+)\s+(nssa|stub)(?:\s+no-summary)?', c)
+        r'^area\s+(\S+)\s+(nssa|stub)(\s+no-summary)?', c)
     if ospf_area_type and getattr(state, '_routing_mode', '') == 'ospf':
         ospf_engine.set_area_type(device_id, ospf_area_type.group(1),
-                                  ospf_area_type.group(2))
+                                  ospf_area_type.group(2),
+                                  no_summary=bool(ospf_area_type.group(3)))
+        return
+    # "no area <id> nssa|stub"
+    no_area_type = re.match(r'^no\s+area\s+(\S+)\s+(nssa|stub)\b', c)
+    if no_area_type and getattr(state, '_routing_mode', '') == 'ospf':
+        ospf_engine.clear_area_type(device_id, no_area_type.group(1))
         return
 
     # ── BGP ──
@@ -5561,13 +5567,9 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
             lines.append('  Outgoing update filter list for all interfaces is not set')
             lines.append('  Incoming update filter list for all interfaces is not set')
             lines.append(f'  Router ID {on.get("router_id", "0.0.0.0")}')
-            _area_types = on.get('area_types', {})
-            _this_area = on.get('area_id', '0.0.0.0')
-            _kind = _area_types.get(_this_area, 'normal')
-            _counts = {'normal': 0, 'stub': 0, 'nssa': 0}
-            _counts[_kind] = 1
+            _counts = ospf_engine.area_counts(device_id)
             lines.append(
-                f'  Number of areas in this router is 1. '
+                f'  Number of areas in this router is {sum(_counts.values())}. '
                 f'{_counts["normal"]} normal {_counts["stub"]} stub '
                 f'{_counts["nssa"]} nssa')
             lines.append('  Distance: (default is 110)')
@@ -5752,6 +5754,12 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
         return ospf_engine.format_show_ospf_neighbor(device_id, device_sessions)
     if re.match(r'^show\s+ip\s+ospf\s+database', c):
         return ospf_engine.format_show_ospf_database(device_id)
+    # サフィックス無しの show ip ospf。以前は rules.py の固定テンプレート
+    # (エリア種別を見ない)が答えていた
+    if re.match(r'^show\s+ip\s+ospf\s*$', c) and state.device_type != 'sir':
+        _on = ospf_engine.nodes.get(device_id)
+        if _on and _on.get('enabled'):
+            return ospf_engine.format_show_ospf(device_id)
     if re.match(r'^show\s+ip\s+ospf\s+route', c):
         n = ospf_engine.nodes.get(device_id)
         if n and n.get('enabled'):
@@ -6827,7 +6835,9 @@ def _build_running_config(device_id: str, state) -> str:
                 lines.append(f' auto-cost reference-bandwidth {on["ref_bw"]}')
             for _aid, _atype in sorted(on.get('area_types', {}).items()):
                 if _atype in ('nssa', 'stub'):
-                    lines.append(f' area {_aid} {_atype}')
+                    _aid_d = on.get('area_display', {}).get(_aid, _aid)
+                    _ns = ' no-summary' if _aid in on.get('area_no_summary', set()) else ''
+                    lines.append(f' area {_aid_d} {_atype}{_ns}')
         # BGP
         bn = bgp_engine.nodes.get(device_id)
         if bn and bn.get('enabled'):
