@@ -3,6 +3,7 @@
 RIP v2 / OSPF / BGP / STP / RSTP を実際に動かす
 app.py から import して使用
 """
+import logging
 import asyncio
 import ipaddress
 import time
@@ -15,6 +16,7 @@ from collections import defaultdict
 # バックグラウンドタスクの強参照を保持（GC防止）
 # uvicornではこれがないとcreate_taskで作ったタスクが回収される
 _background_tasks: set = set()
+_log = logging.getLogger(__name__)
 
 # タイマー間隔（テスト時に短縮可能）。環境変数 NETLAB_FAST_TIMERS=1 で高速化
 import os as _os
@@ -1178,7 +1180,8 @@ class OspfEngine:
                 try:
                     self._recalc_routes(d)
                 except Exception:  # noqa: BLE001
-                    pass
+                    # 1台の計算失敗で他のルータを止めない。原因は追えるよう記録する
+                    _log.exception('OSPF route recalculation failed for %s', d)
 
     def clear_area_type(self, device_id: str, area_id: str):
         """"no area <id> nssa|stub" 相当。"""
@@ -1279,8 +1282,8 @@ class OspfEngine:
         for a in areas:
             try:
                 self._flood_lsdb_area(a)
-            except Exception:
-                pass
+            except Exception:  # noqa: BLE001
+                _log.exception('OSPF LSDB flooding failed for area %s', a)
 
     # IOS の既定 bandwidth(kbps)。名前から決める
     @staticmethod
