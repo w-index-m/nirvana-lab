@@ -378,6 +378,11 @@
   try {
     const qt = new URLSearchParams(location.search).get('token');
     if (qt) { token = qt; try { localStorage.setItem(SESSION_KEY, qt); } catch (e) { /* 保存できなくても使う */ } }
+    // 受け取ったら URL から消す(履歴・画面共有・ブックマークにトークンを残さない)
+    if (qt && history.replaceState) {
+      const u = new URL(location.href); u.searchParams.delete('token');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    }
   } catch (e) { /* 古いブラウザ */ }
   // データ元の画面上の呼び名。メトリクス収集基盤(Prometheus)はこの画面では「ヴァルハラ」と呼ぶ
   // (接続先・環境変数 PROMETHEUS_URL・API の項目名は Prometheus のまま)
