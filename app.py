@@ -1014,6 +1014,13 @@ async def lifespan(app: FastAPI):
     # （このアプリは lifespan を使っているので @app.on_event("startup")
     #   は呼ばれない。そちらに書いてもループは None のままになる）
     _MAIN_LOOP[0] = asyncio.get_running_loop()
+    # NIRVANA_OPENSEARCH_URL があれば、アプリ自身のログ(エラー・API 記録)を OpenSearch へ送る
+    try:
+        from engine.opensearch_sink import install_from_env as _os_install
+        if _os_install():
+            print(f"[opensearch] アプリのログを {os.environ.get('NIRVANA_OPENSEARCH_URL')} へ送ります")
+    except Exception as _e:  # noqa: BLE001
+        print(f"[opensearch] 送信の準備に失敗: {_e}")
     # 優先順位: Groq(ローカルインストール不要・高速) > Mistral(Groqの
     # クォータ超過時のフォールバック) > Ollama(オフライン可だが
     # インストールが要る) > ルールベース(完全オフライン)。
@@ -1145,11 +1152,65 @@ _TOKEN_ABS_TTL = int(os.environ.get("NETLAB_TOKEN_TTL", str(12 * 3600)))  # 既�
 
 import hashlib as _hashlib
 
-# 署名用シークレット（環境変数で固定推奨。未設定でも固定既定値で再起動をまたいで有効）
-_TOKEN_SECRET = os.environ.get(
-    "NETLAB_SECRET",
-    "netlab-default-secret-change-me"
-).encode("utf-8")
+# 署名用シークレットの決め方（上から順に使う）:
+#   1. NETLAB_SECRET が設定されていればその値。
+#   2. NETLAB_AUTH_PASS が既定値以外なら、ユーザー名とパスワードから導出する。
+#      再起動をまたいでトークンが有効なまま、パスワードを知らない人は署名を作れない。
+#   3. どちらも無ければランダムな値を作り、アプリと同じフォルダの
+#      .netlab_secret に保存して使い回す（同時に起動した複数ワーカーでも共有）。
+#      以前のように公開ソースに書かれた固定値は使わない（誰でもトークンを偽造できたため）。
+_SECRET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".netlab_secret")
+
+
+def _load_or_create_secret_file(path: str) -> bytes | None:
+    try:
+        with open(path, "rb") as f:
+            data = f.read().strip()
+        if len(data) >= 32:
+            return data
+    except OSError:
+        pass
+    data = _secrets.token_hex(32).encode("ascii")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        return data
+    except FileExistsError:
+        # 別ワーカーが先に作った値を読む
+        try:
+            with open(path, "rb") as f:
+                existing = f.read().strip()
+            if len(existing) >= 32:
+                return existing
+        except OSError:
+            pass
+    except OSError:
+        pass
+    return None
+
+
+def _resolve_token_secret() -> tuple[bytes, str]:
+    env_secret = os.environ.get("NETLAB_SECRET", "")
+    if env_secret:
+        return env_secret.encode("utf-8"), "env"
+    if "NETLAB_AUTH_PASS" in os.environ and _AUTH_PASS != "admin":
+        derived = _hashlib.sha256(
+            f"netlab-token-v1|{_AUTH_USER}|{_AUTH_PASS}".encode("utf-8")).hexdigest()
+        return derived.encode("ascii"), "derived"
+    from_file = _load_or_create_secret_file(_SECRET_FILE)
+    if from_file:
+        return from_file, "file"
+    # ファイルに書けない環境ではプロセスごとの値（再起動で再ログインが必要）
+    return _secrets.token_hex(32).encode("ascii"), "random"
+
+
+_TOKEN_SECRET, _TOKEN_SECRET_SOURCE = _resolve_token_secret()
+
+if not _AUTH_DISABLED and _AUTH_USER == "admin" and _AUTH_PASS == "admin":
+    print("[auth] 警告: ログインが既定の admin / admin のままです。"
+          "公開する環境では NETLAB_AUTH_PASS（と NETLAB_SECRET）を設定してください。",
+          flush=True)
 
 def _sign(payload: str) -> str:
     import hmac as _hmac
@@ -11656,7 +11717,14 @@ async def ai_logs_analyze(request: Request):
     from engine.log_ai import analyst
     body = await request.json()
     minutes = max(1, min(1440, int(body.get('minutes', 30))))
-    rows = _ai_rows(minutes, body.get('device'))
+    source = str(body.get('source', 'nirvana'))     # nirvana(装置の中のログ) / opensearch / both
+    rows = _ai_rows(minutes, body.get('device')) if source != 'opensearch' else []
+    if source in ('opensearch', 'both'):
+        from engine.opensearch_sink import fetch_syslog_rows
+        try:
+            rows += await asyncio.to_thread(fetch_syslog_rows, time.time() - minutes * 60, time.time(), None, 2000, body.get('device'))
+        except Exception as e:  # noqa: BLE001
+            return JSONResponse({'error': f'OpenSearch から読めません: {e}'}, status_code=502)
     rec = await asyncio.to_thread(analyst.analyze, rows, _ai_devices(), bool(body.get('use_ai', True)),
                                   max(20, min(1000, int(body.get('max_lines', 200)))))
     for f in rec['findings']:
@@ -11665,6 +11733,38 @@ async def ai_logs_analyze(request: Request):
                                           '', f"[{rec['provider']}] {f['title']}: {f['cause']}"[:300],
                                           severity='high', name=f"AI: {f['title']}"[:80])
     return {**rec, 'minutes': minutes}
+
+
+@app.post("/api/ai/logs/explain")
+async def ai_logs_explain(request: Request):
+    """ログを AI で日本語にする(1行ずつの訳と意味+全体のまとめ)。
+    body: {lines: ["..."]} か {source: "opensearch"|"nirvana", minutes: 30, device: 省略可}。dry_run: true なら送る内容だけ返す。
+    AI が設定されていなければ 503 と、送る予定だった内容(request)を返す"""
+    from engine.log_ai import AINotConfigured, explain_ja
+    body = await request.json()
+    lines = body.get('lines')
+    if not lines:
+        minutes = max(1, min(1440, int(body.get('minutes', 30))))
+        if body.get('source') == 'opensearch':
+            from engine.opensearch_sink import fetch_syslog_rows
+            try:
+                rows = await asyncio.to_thread(fetch_syslog_rows, time.time() - minutes * 60, time.time(), None, 2000, body.get('device'))
+            except Exception as e:  # noqa: BLE001
+                return JSONResponse({'error': f'OpenSearch から読めません: {e}'}, status_code=502)
+        else:
+            rows = _ai_rows(minutes, body.get('device'))
+        rows.sort(key=lambda r: r.get('t', 0))
+        lines = [f"{time.strftime('%H:%M:%S', time.localtime(r.get('t', 0)))} {r.get('host') or r.get('dev') or '?'} {r.get('msg', '')}"
+                 for r in rows]
+    if not isinstance(lines, list) or not lines:
+        return JSONResponse({'error': '日本語にするログがありません'}, status_code=400)
+    max_lines = max(1, min(500, int(body.get('max_lines', 200))))
+    try:
+        return await asyncio.to_thread(explain_ja, [str(x) for x in lines], None, None, max_lines, None, bool(body.get('dry_run')))
+    except AINotConfigured as e:
+        return JSONResponse({'error': str(e), 'request': getattr(e, 'request', None)}, status_code=503)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({'error': f'AI の問い合わせに失敗しました: {str(e)[:300]}'}, status_code=502)
 
 
 @app.get("/api/ai/logs/history")

@@ -61,13 +61,13 @@
 
 | 機種 | コマンド体系 | 主な実装機能 |
 |------|------------|------------|
-| **Cisco Catalyst** | IOS-XE 17.x準拠 | OSPF / BGP / HSRP / STP / EtherChannel / ZTP(AUTOINSTALL) |
-| **Cisco Nexus** | NX-OS 10.2準拠 | OSPF / BGP / vPC / VRRP / LACP / TACACS+・AAA |
+| **Cisco Catalyst** | IOS-XE 17.x準拠 | OSPF / BGP / HSRP / STP / EtherChannel / ZTP(AUTOINSTALL) / 802.1X / RESTCONF / NETCONF / gNMI |
+| **Cisco Nexus** | NX-OS 10.2準拠 | OSPF / BGP / vPC / VRRP / LACP / TACACS+・AAA / VXLAN EVPN / NX-API(`feature nxapi`) |
 | **Cisco ASA** | ASA 9.x準拠 | ファイアウォール / NAT / ACL / IPsec / PPPoE WAN / threat-detection scanning-threat |
 | **Arista** | EOS準拠 | 共有Ciscoツリーに相乗り、netmiko/Ansible(eAPI JSON)対応 |
 | **Juniper** | Junos準拠(set/delete/commit) | 2段階candidate/active config、NETCONF/SSH実リスナー |
 | **Yamaha RTX(RTX1300)** | RTX準拠 | ルーティング実反映、PPPoEクライアント、v6プラス(MAP-E)、NAT/PPPoE設定反映 |
-| **APRESIA** | ApresiaLight準拠 | VLAN / STP / LACP |
+| **APRESIA** | ApresiaLight準拠 | VLAN / STP(`show spanning-tree` はAPRESIA形式で実際の状態を表示) / LACP / loopdetect |
 | **FortiGate** | FortiOS準拠(config/edit/set/next/end) | PPPoE WAN、IPsec(IKE/IPsec) |
 | **F5 BIG-IP** | TMOS / tmsh準拠 | LTM(Pool/Virtual/Monitor) ✨ **実TCPヘルスチェック + 実トラフィック分散**(round-robin/least-connections)、パーシステンス(source-addr)、SNAT(automap/snatpool)、net vlan/net self(モックSelf IP) |
 | **AWS ALB** | aws-cli(elbv2)準拠 | **実HTTPヘルスチェック + 実L7トラフィック分散**(path/host-basedルーティング)、cookieスティッキーセッション |
@@ -75,7 +75,8 @@
 | **富士通 Si-R** | Si-R Gシリーズ準拠 | RIP / OSPF / VRRP / BGP / IPsec |
 | **BAS(擬似FLET'S網)** | 独自(収容局モデル) | PPPoE/v6プラス(MAP-E)ルールサーバー役 |
 | **Generic Router / Switch** | 汎用CLI準拠 | 軽量なラボ構成、接続検証 |
-| **PC / Host** | ホストコマンド互換 | IP設定・デフォルトゲートウェイ確認、実`http.server` |
+| **NetAttest / WLC** | NetAttest EPS風 / Catalyst 9800準拠 | 実RADIUS、802.1X、Wi-Fi認証 |
+| **PC / Host** | ホストコマンド互換 | IP設定・デフォルトゲートウェイ確認、実`http.server`(PC同士なら`curl`/`wget`で本当に取得)、`nmcli`サプリカント |
 
 BGPはRoute Reflector(cluster-id/route-reflector-client)・RTBH・Confederation・
 Hostname Capability・Graceful Restart/LLGR・RPKIにも対応。IPv6アドレッシング/
@@ -99,6 +100,57 @@ Hostname Capability・Graceful Restart/LLGR・RPKIにも対応。IPv6アドレ�
 - 実機連携
   - netmiko / paramiko を使った実機設定投入
   - route_injector / qkview / UCS 収集ツール
+
+### APIで操作する
+
+CLIのほかに、次のAPIで装置を読み書きできます。
+
+| API | 対象機種 | 有効にする設定 | できること |
+|---|---|---|---|
+| REST API | 全機種 | 不要 | 装置の作成(`POST /api/device`)、CLI実行(`POST /api/cli`)、リンク(`POST /api/link`)、config取り込み(`POST /api/device/{id}/import`) |
+| RESTCONF | `catalyst` / `cisco` | `ip http secure-server` + `restconf` | `ietf-interfaces` のGET、`PUT .../interface={名前}` で有効・無効、description、IPv4アドレスを変更(`show running-config` に反映)。詳細: [docs/restconf-catalyst.md](docs/restconf-catalyst.md) |
+| NETCONF | `catalyst` / `cisco`、Juniper | `netconf-yang`(Juniperは `set system services netconf ssh` → `commit`) | SSH TCP 830(`netconf-yang ssh port <番号>` で変更可)。ncclientで get-config / edit-config。詳細: [docs/netconf-catalyst.md](docs/netconf-catalyst.md) |
+| gNMI | `catalyst` / `cisco` | `gnxi` → `gnxi server` | gRPC TCP 50052(TLSは9339)。Capabilities / Get / Set / Subscribe。詳細: [docs/gnmi-telemetry.md](docs/gnmi-telemetry.md) |
+| NX-API | `nexus` | `feature nxapi` | `POST /ins/{装置ID}`。ins_api(cli_show / cli_show_ascii / cli_show_array / cli_conf)と JSON-RPC 2.0(cli / cli_ascii / cli_array) |
+
+### 実機のconfigを取り込む
+
+`POST /api/device/{id}/import` に `{"config": "...", "type": "catalyst", "reset": true}` を送ると、実機の
+`show running-config` をそのまま装置に入れられます。
+
+- config に書かれたポートが無ければ作ります(例: `Gi1/0/48`、スタックの `Gi3/0/12`、`Te1/1/8`、`Loopback100`)
+- `shutdown` が無いインターフェースは up になります
+- Si-R / SR-S は専用の読み方、それ以外はIOS形式として読みます
+- 上限は 512KB・10,000行です
+
+### 配線チェック(LLDP / CDP)
+
+ラボ版のニルヴァーナの ROUTER LINKS で、両側の装置の近隣テーブル(LLDP / CDP)を突き合わせます。
+片側からしか見えない組と、両側が名乗るポートが食い違う組は黄色の線と札、近隣テーブルから消えた組は赤の点線で表示します。
+`POST /api/topology/neighbors/simulate` で近隣テーブルを書き換えて試せます。実機からの取り込みはまだ設計案です
+([docs/real-device-ingest.md](docs/real-device-ingest.md) の4章)。
+
+| 正常 | 片側だけ | ポートの食い違い | 消えた |
+|---|---|---|---|
+| ![](docs/images/neighbor-check/1-normal.jpg) | ![](docs/images/neighbor-check/2-one-side.jpg) | ![](docs/images/neighbor-check/3-port-mismatch.jpg) | ![](docs/images/neighbor-check/4-gone.jpg) |
+
+### ルートインジェクター
+
+エミュレータ(または実機)に外から経路を流し込む道具です。エミュレータの Catalyst が RIP / BGP / OSPF の経路を受け取り、
+ネイバーが張れることを確かめています。
+
+- **RIP / BGP**: `tools/route_injector_cli.py rip ...` / `bgp ...`。Tkinter も scapy も不要。BGPは受けた側の
+  `show ip bgp neighbors` に、こちらが名乗ったルーターIDが出ます。詳細: [docs/route-injector-cli.md](docs/route-injector-cli.md)
+- **OSPF**: Windows の GUI(`tools/route_injector/network_route_injector.py`)から。scapy・Npcap・管理者権限が必要です。
+  詳細: [docs/ospf-route-injection-howto.md](docs/ospf-route-injection-howto.md)
+
+### 既知の制限
+
+- RESTCONF は `catalyst` / `cisco` だけで、変えられるのはインターフェースの有効・無効、description、IPv4アドレスだけです
+- NX-API の `feature nxapi` は保存されないので、アプリを再起動すると入れ直しが必要です
+- 直結サブネット内の、どの装置も持たないIPへの ping が成功します(PC の `curl` / `wget` は No route to host になります)
+- PC の `curl` / `wget` が本物の `http.server` に届くのは、装置として登録したPC同士だけです。それ以外の宛先には決まったページを返します
+- 実パケットで OSPF を話すエージェント(`engine/real_ospf_agent.py`)は scapy が要りますが、`requirements.txt` には入っていません
 
 ---
 
@@ -358,6 +410,15 @@ python -m uvicorn app:app --host 0.0.0.0 --port 8000
 http://localhost:8000
 ```
 
+既定のログインは `admin` / `admin` です。インターネットに公開する環境（Render など）では、次の環境変数を必ず設定してください。
+
+| 環境変数 | 内容 |
+|---|---|
+| `NETLAB_AUTH_PASS` | ログインのパスワード（`NETLAB_AUTH_USER` でユーザー名も変えられる） |
+| `NETLAB_SECRET` | ログイン後のトークンに署名する秘密の文字列（長いランダムな値。例 `python -c "import secrets;print(secrets.token_hex(32))"`） |
+
+`NETLAB_SECRET` を設定しない場合は、パスワードから導出した値か、初回起動時に作る `.netlab_secret` ファイルの値を使います（以前の版はソースに書かれた固定値を使っていたため、誰でもトークンを作れました）。`NETLAB_AUTH_DISABLE=1` はログインを無くす設定なので、自動テスト以外では使わないでください。
+
 ### 3. ランチャーで装置選択
 
 - 起動時のランチャーで装置を選択
@@ -433,6 +494,13 @@ python tools/eveng_deploy.py export --api http://127.0.0.1:8099 --out ./out --pl
 - [docs/asa-threat-detection-scanning.md](./docs/asa-threat-detection-scanning.md)
 - [docs/llm-ansible-playbook-generation.md](./docs/llm-ansible-playbook-generation.md)（LLM→Ansible Playbook生成）
 - [docs/unusual-verifications-gnmi-cps-automap.md](./docs/unusual-verifications-gnmi-cps-automap.md)（gNMI over BIG-IP / CPS試験 / automap SNATの実バグ発見）
+
+**API・config取り込み・経路注入**
+- [docs/restconf-catalyst.md](./docs/restconf-catalyst.md) / [docs/netconf-catalyst.md](./docs/netconf-catalyst.md) / [docs/netconf-restconf-service-acl.md](./docs/netconf-restconf-service-acl.md)
+- [docs/real-device-ingest.md](./docs/real-device-ingest.md)(実機からの読み取り専用の取り込みの設計案、LLDP/CDP の配線チェック)
+- [docs/cdp-topology-consistency.md](./docs/cdp-topology-consistency.md)
+- [docs/route-injector-cli.md](./docs/route-injector-cli.md) / [docs/route_injector_catalyst_rip.md](./docs/route_injector_catalyst_rip.md) / [docs/ospf-route-injection-howto.md](./docs/ospf-route-injection-howto.md)
+- [docs/verification/README.md](./docs/verification/README.md)(Catalyst / Si-R / SR-S の RIP・OSPF・BGP・STP の試験手順)
 
 **実機連携**
 - [docs/netmiko-testing-guide.md](./docs/netmiko-testing-guide.md)
@@ -559,13 +627,13 @@ See [`docs/feature-inventory.md`](./docs/feature-inventory.md) for details.
 
 | Device | CLI style | Main features |
 |---|---|---|
-| **Cisco Catalyst** | IOS-XE 17.x | OSPF / BGP / HSRP / STP / EtherChannel / ZTP (AUTOINSTALL) / 802.1X |
-| **Cisco Nexus** | NX-OS 10.2 | OSPF / BGP / vPC / VRRP / LACP / TACACS+ and AAA / VXLAN EVPN |
+| **Cisco Catalyst** | IOS-XE 17.x | OSPF / BGP / HSRP / STP / EtherChannel / ZTP (AUTOINSTALL) / 802.1X / RESTCONF / NETCONF / gNMI |
+| **Cisco Nexus** | NX-OS 10.2 | OSPF / BGP / vPC / VRRP / LACP / TACACS+ and AAA / VXLAN EVPN / NX-API (`feature nxapi`) |
 | **Cisco ASA** | ASA 9.x | firewall / NAT / ACL / IPsec / PPPoE WAN / threat-detection scanning-threat |
 | **Arista** | EOS | shares the Cisco-style tree; netmiko / Ansible (eAPI JSON) |
 | **Juniper** | Junos (set / delete / commit) | two-stage candidate / active config, real NETCONF / SSH listeners |
 | **Yamaha RTX (RTX1300)** | RTX | real routing, PPPoE client, v6plus (MAP-E), NAT / PPPoE config |
-| **APRESIA** | ApresiaLight | VLAN / STP / LACP |
+| **APRESIA** | ApresiaLight | VLAN / STP (`show spanning-tree` shows the live state in APRESIA format) / LACP / loopdetect |
 | **FortiGate** | FortiOS (config / edit / set / next / end) | PPPoE WAN, IPsec (IKE / IPsec) |
 | **F5 BIG-IP** | TMOS / tmsh | LTM (pool / virtual / monitor) with **real TCP health checks and real traffic distribution**, persistence (source-addr), SNAT (automap / snatpool), net vlan / net self |
 | **AWS ALB** | aws-cli (elbv2) | **real HTTP health checks and real L7 distribution** (path / host-based rules), cookie stickiness |
@@ -573,7 +641,7 @@ See [`docs/feature-inventory.md`](./docs/feature-inventory.md) for details.
 | **Fujitsu Si-R** | Si-R G series | RIP / OSPF / VRRP / BGP / IPsec |
 | **BAS (pseudo FLET'S)** | original (access concentrator model) | PPPoE / v6plus (MAP-E) rule server |
 | **NetAttest / WLC** | NetAttest EPS style / Catalyst 9800 | real RADIUS, 802.1X, Wi-Fi authentication |
-| **PC / Host** | host commands | IP settings, default gateway, real `http.server`, `nmcli` supplicant |
+| **PC / Host** | host commands | IP settings, default gateway, real `http.server` (PC-to-PC `curl` / `wget` really fetch from it), `nmcli` supplicant |
 
 BGP also supports Route Reflector (cluster-id / route-reflector-client), RTBH, Confederation, Hostname Capability,
 Graceful Restart / LLGR and RPKI. IPv6 addressing, static routing and ping / traceroute are implemented (`docs/ipv6-routing.md`).
@@ -585,6 +653,30 @@ Graceful Restart / LLGR and RPKI. IPv6 addressing, static routing and ping / tra
 - Protocol emulation: RIP / OSPF / BGP / VRRP / HSRP / STP / LACP
 - Monitoring: SNMP traps to metrics, alerting with Prometheus + Alertmanager, Nirvana 3D view
 - Real devices: config deployment with netmiko / paramiko; route_injector / qkview / UCS collection tools
+- APIs besides the CLI:
+  - REST API on every device: create devices, run CLI, link, import a config
+  - RESTCONF on `catalyst` / `cisco` (`ip http secure-server` + `restconf`): `ietf-interfaces` GET, and PUT for enabled,
+    description and IPv4 address
+  - NETCONF on `catalyst` / `cisco` (`netconf-yang`) and Juniper (`set system services netconf ssh` + `commit`): SSH TCP 830
+  - gNMI on `catalyst` / `cisco` (`gnxi` then `gnxi server`): TCP 50052, TLS 9339
+  - NX-API on `nexus` (`feature nxapi`): `POST /ins/{device id}`, ins_api and JSON-RPC 2.0
+- Config import: `POST /api/device/{id}/import` with `{"config", "type", "reset"}` loads a real `show running-config`.
+  Ports named in the config are created (stack and 10G ports included), interfaces without `shutdown` come up.
+  Si-R / SR-S have their own parser, everything else is read as IOS style. Limits: 512 KB and 10,000 lines
+- Wiring check (LLDP / CDP): ROUTER LINKS in the lab Nirvana compares both sides' neighbor tables. One-sided pairs and port
+  mismatches are drawn yellow, pairs gone from the tables as a red dotted line. Reading real devices is still a design
+  ([docs/real-device-ingest.md](docs/real-device-ingest.md), chapter 4)
+- Route injector: `tools/route_injector_cli.py` sends RIP and BGP without Tkinter or scapy; OSPF comes from the Windows GUI
+  (`tools/route_injector/network_route_injector.py`, needs scapy, Npcap and admin rights). The emulated Catalyst receives all
+  three and forms neighbors ([docs/route-injector-cli.md](docs/route-injector-cli.md))
+
+### Known limitations
+
+- RESTCONF is `catalyst` / `cisco` only and changes only interface enabled, description and IPv4 address
+- NX-API's `feature nxapi` is not saved, so it has to be entered again after the app restarts
+- Ping to an IP that no device owns in a connected subnet succeeds (PC `curl` / `wget` answer No route to host)
+- PC `curl` / `wget` reach a real `http.server` only between PCs registered as devices; other targets get a fixed page
+- The real-packet OSPF agent (`engine/real_ospf_agent.py`) needs scapy, which is not in `requirements.txt`
 
 ## Getting started
 
@@ -596,6 +688,8 @@ python -m uvicorn app:app --host 0.0.0.0 --port 8000
 # open http://localhost:8000          (login admin / admin by default; NETLAB_AUTH_DISABLE=1 skips login)
 # open http://localhost:8000/cyber-view for Nirvana
 ```
+
+On a public deployment (Render etc.), set `NETLAB_AUTH_PASS` (and optionally `NETLAB_AUTH_USER`) and a long random `NETLAB_SECRET`, which signs the session tokens.
 
 In the launcher, choose devices, add connections and open CLI terminals; create links between devices in the topology editor.
 

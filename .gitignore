@@ -34,6 +34,7 @@ desktop.ini
 
 # サーバー自動生成ファイル
 saved_config.json
+.netlab_secret
 tools/monitor_watchlist.json
 
 # Chef local-mode runtime artifacts
