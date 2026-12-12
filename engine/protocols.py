@@ -1557,6 +1557,16 @@ class OspfEngine:
                 })
                 removed = True
         if removed:
+            self._withdraw_neighbor_links(device_id)
+
+    def _withdraw_neighbor_links(self, device_id: str):
+        """ネイバーが消えた後: 自分の Router LSA を作り直してエリアへ流し、SPF を再計算する。"""
+        n = self.nodes.get(device_id)
+        if not n:
+            return
+        if n.get('enabled'):
+            self.refresh_local_networks(device_id)
+        else:
             self._recalc_routes(device_id)
 
     async def _hello_loop(self, device_id: str):
@@ -1979,7 +1989,10 @@ class OspfEngine:
                     'message': (f'%OSPF-5-ADJCHG: Process {nd["process_id"]}, '
                                 f'Nbr {nb.router_id} from FULL to DOWN, Dead timer expired')
                 })
-                self._recalc_routes(device_id)
+                # 自分の Router LSA から消えたネイバーへのリンクを外してから SPF をやり直す。
+                # 以前は SPF だけやり直していたため、古い自分の LSA に残ったリンク経由で
+                # 対向の経路(例: O 10.70.1.0/24)が経路表に残り続けた
+                self._withdraw_neighbor_links(device_id)
         nbr.dead_task = _spawn(dead())
 
     def _generate_router_lsa(self, device_id: str):
