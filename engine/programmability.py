@@ -397,13 +397,17 @@ class AppHostingEngine:
         if app['vnics']:
             lines += ['', 'Network interfaces', '   ' + '-' * 39]
             for v in app['vnics']:
+                tag = v['vpg'] if v.get('kind') == 'gateway' else v['vlan']
                 lines.append(f'eth{v["guest_interface"]}:')
                 lines.append(f'   MAC address         : '
                              f'52:54:dd:{v["guest_interface"]:02x}:'
-                             f'{v["vlan"] >> 8 & 0xff:02x}:{v["vlan"] & 0xff:02x}')
+                             f'{tag >> 8 & 0xff:02x}:{tag & 0xff:02x}')
                 if v.get('ip'):
                     lines.append(f'   IPv4 address        : {v["ip"]}')
-                lines.append(f'   Network name        : vlan{v["vlan"]}')
+                if v.get('kind') == 'gateway':
+                    lines.append(f'   Network name        : VPG{v["vpg"]}')
+                else:
+                    lines.append(f'   Network name        : vlan{v["vlan"]}')
         if app['type'] == 'docker':
             lines += ['', 'Docker', '------', 'Run-time information',
                       '  Command              :',

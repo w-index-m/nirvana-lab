@@ -646,6 +646,10 @@ CONFIG_SUBMODES = {
     "config-applet":           ("config",            ('_eem_applet',)),
     "config-app-hosting":      ("config",            ('_app_id', '_app_vnic_mode',
                                                       '_app_vnic_gi')),
+    # ISR / C1100 系の VirtualPortGroup 経由の vNIC と、リソース設定のサブモード
+    "config-app-hosting-gateway": ("config-app-hosting", ()),
+    "config-app-resource-docker": ("config-app-hosting", ()),
+    "config-app-resource-profile-custom": ("config-app-hosting", ()),
     "config-openflow":         ("config",            ()),
     "config-openflow-switch":  ("config-openflow",   ('_of_switch',)),
     # ip ssh pubkey-chain（SSH公開鍵認証）。key-stringサブモードは
