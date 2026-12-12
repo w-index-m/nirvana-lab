@@ -70,14 +70,14 @@ Recovered      O  172.31.2.2/32 [110/20] via 10.90.1.2, GigabitEthernet1/0/1   <
 | Device | `device_type` | CLI dialect | Main features |
 |------|---|------|------|
 | **Cisco Catalyst 9300** | `catalyst` | IOS-XE 17.x | OSPF / BGP / EIGRP / HSRP / STP / EtherChannel / MPLS / ZBFW / NETCONF / RESTCONF / gNMI |
-| **Cisco Nexus 9300** | `nexus` | NX-OS 10.2 | OSPF / BGP / vPC / VRRP / LACP / MPLS |
+| **Cisco Nexus 9300** | `nexus` | NX-OS 10.2 | OSPF / BGP / vPC / VRRP / LACP / MPLS / NX-API |
 | **Cisco IOS router** | `cisco` | IOS 15.x | RIP / OSPF / BGP / NAT / IPsec |
 | **Cisco ASA** | `asa` | ASA 9.x | Firewall / NAT / ACL |
 | **Fujitsu Si-R G120/G210** | `sir` | Si-R G series | RIP / OSPF / BGP / VRRP / STP / IPsec VPN |
 | **Fujitsu SR-S324TR1** | `srs` | SR-S series | VLAN / LACP / STP |
-| **APRESIA ApresiaLight GM200** | `apresia` | ApresiaLight | VLAN / STP / LACP (L2 access switch — no L3 routing, by design) |
+| **APRESIA ApresiaLight GM200** | `apresia` | ApresiaLight | VLAN / STP (live state in APRESIA format) / LACP / loopdetect (L2 access switch — no L3 routing, by design) |
 | **F5 BIG-IP** | `bigip` | TMOS / tmsh | LTM / Pool / Virtual Server |
-| **PC (Linux host)** | `pc` | bash-like | ifconfig / ip / ping / traceroute / curl |
+| **PC (Linux host)** | `pc` | bash-like | ifconfig / ip / ping / traceroute / curl / wget (PC-to-PC requests reach a real `http.server`) |
 
 ---
 
@@ -93,7 +93,13 @@ Recovered      O  172.31.2.2/32 [110/20] via 10.90.1.2, GigabitEthernet1/0/1   <
 
 ### Management and programmability
 - **NETCONF** (TCP 830) — reachable from ncclient → [`docs/netconf-catalyst.md`](./docs/netconf-catalyst.md)
-- **RESTCONF** — ietf-interfaces
+- **RESTCONF** — `ietf-interfaces` GET, and `PUT .../interface={name}` changes enabled, description and the IPv4
+  address (shown in `show running-config`). Needs `ip http secure-server` + `restconf` → [`docs/restconf-catalyst.md`](./docs/restconf-catalyst.md)
+- **NX-API** (Nexus, after `feature nxapi`) — `POST /ins/{device id}` answers ins_api (`cli_show` / `cli_show_ascii` /
+  `cli_show_array` / `cli_conf`) and JSON-RPC 2.0 (`cli` / `cli_ascii` / `cli_array`)
+- **Config import** — `POST /api/device/{id}/import` loads a real `show running-config`. Ports named in the config are
+  created (stack and 10G ports included) and interfaces without `shutdown` come up. Si-R / SR-S have their own parser,
+  everything else is read as IOS style. Limits: 512 KB and 10,000 lines
 - **gNMI** (gRPC) — Capabilities / Get / Set / Subscribe → [`docs/gnmi-telemetry.md`](./docs/gnmi-telemetry.md)
 - **Model-driven telemetry (MDT)** — `telemetry ietf subscription`
 - **Model-based AAA (NACM, RFC 8341)** → [`docs/model-based-aaa-nacm.md`](./docs/model-based-aaa-nacm.md)
@@ -101,6 +107,15 @@ Recovered      O  172.31.2.2/32 [110/20] via 10.90.1.2, GigabitEthernet1/0/1   <
 - **ISMU** — in-service data model update packages (`.dmp.bin`)
 - **EEM** — applets really do change device configuration
 - **App Hosting / OpenFlow** → [`docs/eem-apphosting-openflow.md`](./docs/eem-apphosting-openflow.md)
+
+### Lab tooling
+- **Wiring check (LLDP / CDP)** — ROUTER LINKS in the lab Cyber View compares both sides' neighbor tables: one-sided pairs
+  and port mismatches are drawn yellow, pairs gone from the tables as a red dotted line. Try it with
+  `POST /api/topology/neighbors/simulate`. Reading real devices is still a design (chapter 4 of
+  [`docs/real-device-ingest.md`](./docs/real-device-ingest.md), Japanese)
+- **Route injector** — `tools/route_injector_cli.py` sends RIP and BGP routes without Tkinter or scapy; OSPF comes from
+  the Windows GUI (`tools/route_injector/network_route_injector.py`, needs scapy, Npcap and admin rights). The emulated
+  Catalyst receives all three and forms neighbors → [`docs/route-injector-cli.md`](./docs/route-injector-cli.md)
 
 ### Security and services
 - **ZBFW** — zone-based firewall
@@ -213,6 +228,11 @@ curl -X POST localhost:8000/api/cli \
 curl -X POST localhost:8000/api/link \
   -H 'Content-Type: application/json' \
   -d '{"a":"sw1","b":"sw2","iface_a":"GigabitEthernet1/0/1","iface_b":"GigabitEthernet1/0/1"}'
+
+# Import a real running-config ("reset": true clears the device first)
+curl -X POST localhost:8000/api/device/sw1/import \
+  -H 'Content-Type: application/json' \
+  -d '{"config":"hostname SW1\ninterface GigabitEthernet1/0/48\n description uplink\n","type":"catalyst","reset":true}'
 ```
 
 ---
@@ -242,6 +262,9 @@ There are 75 documents under `docs/`, **mostly in Japanese**. Start here:
 | [`ospf-failover-floating-static.md`](./docs/ospf-failover-floating-static.md) | Failover verification and the ten defects it uncovered |
 | [`netconf-catalyst.md`](./docs/netconf-catalyst.md) | NETCONF implementation and real ncclient transcripts |
 | [`gnmi-telemetry.md`](./docs/gnmi-telemetry.md) | gNMI and model-driven telemetry |
+| [`restconf-catalyst.md`](./docs/restconf-catalyst.md) | RESTCONF (`ietf-interfaces` GET / PUT) |
+| [`route-injector-cli.md`](./docs/route-injector-cli.md) | Route injector CLI (RIP / BGP) |
+| [`verification/README.md`](./docs/verification/README.md) | Repeatable RIP / OSPF / BGP / STP test procedures for Catalyst, Si-R and SR-S |
 | [`nexpose-api.md`](./docs/nexpose-api.md) | Nexpose / InsightVM Console API v3 emulation (vulnerability data is fictional) |
 | [`ssh-cli-server.md`](./docs/ssh-cli-server.md) | Real SSH server (TCP/22) — drive the CLI from a real SSH client |
 | [`telnet-cli-server.md`](./docs/telnet-cli-server.md) | Real Telnet server (TCP/23) and `transport input` |
@@ -283,6 +306,11 @@ nirvana-lab/
   removed since their redistribution terms were unclear. The implementation
   notes derived from them remain in the docs as written-up summaries citing
   the model/edition
+- RESTCONF is `catalyst` / `cisco` only and changes only interface enabled, description and IPv4 address
+- NX-API's `feature nxapi` is not saved, so it has to be entered again after the app restarts
+- Ping to an IP that no device owns in a connected subnet succeeds (PC `curl` / `wget` answer No route to host)
+- PC `curl` / `wget` reach a real `http.server` only between PCs registered as devices; other targets get a fixed page
+- The real-packet OSPF agent (`engine/real_ospf_agent.py`) needs scapy, which is not in `requirements.txt`
 
 ---
 
