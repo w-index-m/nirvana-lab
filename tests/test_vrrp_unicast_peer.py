@@ -112,7 +112,7 @@ class TestVrrpUnicastPeer:
 
     def test_unicast_peer_lets_non_adjacent_peers_elect(self):
         r1, r2, _mid = _setup_non_adjacent_vrrp('ucast1', '192.168.51.254', pri1=150, pri2=100)
-        _run(r1, [f'vrrp 10 unicast-peer 192.168.50.2'.replace('192.168.50.2', _peer_ip(r2))])
+        _run(r1, ['vrrp 10 unicast-peer 192.168.50.2'.replace('192.168.50.2', _peer_ip(r2))])
         _run(r2, [f'vrrp 10 unicast-peer {_peer_ip(r1)}'])
 
         out1 = _out(r1, 'show vrrp')

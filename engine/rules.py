@@ -2464,7 +2464,6 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
     def _show_interface_detail(self, ifname, state):
         # 記事準拠の個別インタフェース詳細（Cisco IOS形式）
         target = None
-        tname = ifname.lower().replace("gigabitethernet","gi").replace("gi","gi")
         for name, iface in state.interfaces.items():
             short = name.lower().replace("gigabitethernet","gi").replace("vlan","vl")
             if name.lower() == ifname.lower() or short == ifname.lower():
@@ -2477,8 +2476,6 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
         name, iface = target
         status = iface.get("status","notconnect")
         up = status in ("up","connected")
-        line_proto = "up (connected)" if up else ("down (notconnect)" if status=="notconnect"
-                     else "down (err-disabled)" if status=="err-disabled" else "administratively down")
         mac = "5061.bfda." + f"{abs(hash(name))%10000:04d}"
         desc = iface.get("desc","")
         duplex = iface.get("duplex","auto")
@@ -2866,7 +2863,6 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
             lines.append("  HotStandBy port = null")
             lines.append("  Port state          = Port-channel Ag-Inuse")
             for mem in grp.get('members', []):
-                short = mem.replace("GigabitEthernet", "Gi").replace("TenGigabitEthernet", "Te")
                 lines.append(f"  Ports: {mem} ")
                 lines.append("     Port state    = Up Mstr Assoc In-Bndl")
                 lines.append(f"     Channel group = {grp_id}    Mode = {'Active' if mode == 'active' else 'Passive' if mode == 'passive' else 'On'}  Gcchange = -")
@@ -2979,7 +2975,6 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
             mode = grp.get('mode', 'on')
             proto = "LACP" if mode in ('active', 'passive') else "NONE"
             members = grp.get('members', [])
-            po_flag = "SU" if members else "SD"
             member_strs = []
             for m in members:
                 short = m.replace("Ethernet1/", "Eth1/").replace("GigabitEthernet", "Gi")
@@ -3530,7 +3525,6 @@ Configuration Revision            : 5"""
         対象外は None を返し汎用ハンドラへ委譲。
         """
         import random as _rnd
-        host = state.hostname
 
         # show module
         if re.match(r'^show\s+module', c):
@@ -4383,7 +4377,7 @@ Configuration Revision            : 5"""
             out.append('')
             ip = info.get('ip')
             if ip:
-                out.append(f"   Protocols Configured:   Address:          Received:  Transmitted:")
+                out.append("   Protocols Configured:   Address:          Received:  Transmitted:")
                 out.append(f"           IP                {ip}         0          0")
             else:
                 out.append('   Protocols Configured:   (none)')
@@ -4679,7 +4673,7 @@ Configuration Revision            : 5"""
             out.append(f'zone {name}')
             if info.get('description'):
                 out.append(f'  Description: {info["description"]}')
-            out.append(f'  Member Interfaces:')
+            out.append('  Member Interfaces:')
             if members:
                 for m in members:
                     out.append(f'    {m}')
@@ -6072,7 +6066,7 @@ Configuration Revision            : 5"""
         af = bgp.get('l2vpn_evpn')
         if not af or not af.get('enabled'):
             return '% BGP l2vpn evpn address-family is not configured'
-        out = [f'BGP summary information for VRF default, address family L2VPN EVPN',
+        out = ['BGP summary information for VRF default, address family L2VPN EVPN',
                f'BGP router identifier {bgp.get("router_id") or "0.0.0.0"}, '
                f'local AS number {bgp.get("asn") or "?"}',
                'Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd']
@@ -6267,11 +6261,11 @@ Configuration Revision            : 5"""
             return ''
         out = []
         for name, info in svcs.items():
-            out.append(f'Global WCCP information:')
-            out.append(f'    Router information:')
+            out.append('Global WCCP information:')
+            out.append('    Router information:')
             out.append(f'        Service Identifier: {name}')
-            out.append(f'        Number of Service Group Clients: 0')
-            out.append(f'        Number of Service Group Routers: 1')
+            out.append('        Number of Service Group Clients: 0')
+            out.append('        Number of Service Group Routers: 1')
             if info.get('group_address'):
                 out.append(f'        Group Address: {info["group_address"]}')
             if info.get('redirect_list'):
@@ -6916,7 +6910,7 @@ Configuration Revision            : 5"""
         if m_lanvlan and state.device_type in ('sir', 'srs'):
             vid = int(m_lanvlan.group(2))
             if vid > 4094:
-                return f"<ERROR> : 3 : format error\n  (VLAN IDは0〜4094です)"
+                return "<ERROR> : 3 : format error\n  (VLAN IDは0〜4094です)"
             state.sir_lan_vlan[int(m_lanvlan.group(1))] = vid
             return ""
 
@@ -7770,7 +7764,7 @@ Configuration Revision            : 5"""
         # ── create/modify ltm pool ──
         m = re.match(r'^(create|modify)\s+ltm\s+pool\s+(\S+)\s*(.*)$', body, re.I | re.S)
         if m:
-            action, name, rest = m.group(1), m.group(2), m.group(3)
+            _action, name, rest = m.group(1), m.group(2), m.group(3)
             pool = state.f5_pools.setdefault(name, {'members': [], 'monitor': 'none',
                                                     'lb_mode': 'round-robin'})
             # members add { ... } / members { ... }
@@ -7812,7 +7806,7 @@ Configuration Revision            : 5"""
         # ── create/modify ltm virtual ──
         m = re.match(r'^(create|modify)\s+ltm\s+virtual\s+(\S+)\s*(.*)$', body, re.I | re.S)
         if m:
-            action, name, rest = m.group(1), m.group(2), m.group(3)
+            _action, name, rest = m.group(1), m.group(2), m.group(3)
             v = state.f5_virtuals.setdefault(name, {'destination': '', 'pool': '',
                                                     'status': 'available', 'profiles': []})
             dst = re.search(r'destination\s+([\d.]+[:.]?\d*)', rest, re.I)
@@ -8969,7 +8963,7 @@ Configuration Revision            : 5"""
             return f'% Unknown tunnel: {tun_id}'
         lines = [
             f'TUNNEL[{tun_id}]:',
-            f'  Description     :',
+            '  Description     :',
             f'  Local  ID       : {tun.get("local_ip") or "(未設定)"}',
             f'  Remote ID       : {tun.get("remote_ip") or "(未設定)"}',
             f'  IKE negotiation : {tun.get("phase1", "LARVAL")}',
@@ -9776,7 +9770,7 @@ Configuration Revision            : 5"""
         # access-list OUTSIDE_IN extended permit tcp any host 192.168.1.10 eq 80
         m_acl = re.match(
             r'^access-list\s+(\S+)\s+(extended|standard)\s+(permit|deny)\s+'
-            r'(ip|tcp|udp|icmp|ospf|any)\s+(.+)', orig := cmd.strip(), re.I)
+            r'(ip|tcp|udp|icmp|ospf|any)\s+(.+)', _orig := cmd.strip(), re.I)
         if m_acl and state.mode == 'config':
             name   = m_acl.group(1)
             action = m_acl.group(3).lower()
@@ -10528,8 +10522,8 @@ Key Version         : A
                 return 'socket.gaierror: [Errno -2] Name or service not known'
             ok = ensure_mock_http_server(ip, port, state.hostname)
             if not ok:
-                return (f'Traceback (most recent call last):\n'
-                        f'OSError: [Errno 98] Address already in use')
+                return ('Traceback (most recent call last):\n'
+                        'OSError: [Errno 98] Address already in use')
             return f'Serving HTTP on {ip} port {port} (http://{ip}:{port}/) ...'
 
         # fuser -k <port>/tcp — 実機Linuxでバックグラウンド/フォア
@@ -10647,7 +10641,6 @@ Key Version         : A
 
         # arp -n
         if re.match(r'^arp', c):
-            eth0 = state.interfaces.get('eth0', {})
             gw = state.gateway
             lines = ['Address                  HWtype  HWaddress           Flags Mask            Iface']
             lines.append(f'{gw:<25}ether   aa:bb:cc:00:11:22   C                     eth0')
@@ -12139,7 +12132,6 @@ Key Version         : A
             ('username', 'config'): 3,        # username xxx privilege N
         }
         # 先頭2トークンのコンテキストチェック
-        ctx = ' '.join(tokens[:2]) if len(tokens) >= 2 else tokens[0]
         for (req_cmd, req_mode), min_toks in incomplete_rules.items():
             if (c.startswith(req_cmd) and
                     (req_mode == mode or req_mode == '*') and
@@ -12194,7 +12186,6 @@ Key Version         : A
                     )
 
             # spanning-tree vlan <id> root primary|secondary
-            m_stp_root = re.match(r'^spanning-tree\s+vlan\s+(\d+)\s+root\s+(primary|secondary)', c)
             # OK
 
             # ip ospf priority <0-255>
@@ -12538,7 +12529,6 @@ Key Version         : A
         """モードエラー（configモードで実行が必要など）"""
         dt = state.device_type
         if dt in ('catalyst', 'cisco', 'srs', 'nexus'):
-            hint = f' Use in {required_mode} mode.' if required_mode else ''
             return (
                 f'% Invalid input detected at \'^\' marker.\n'
                 f'  {cmd}\n'

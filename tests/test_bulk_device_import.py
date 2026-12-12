@@ -76,5 +76,5 @@ def test_import_links_creates_link(tmp_path, monkeypatch):
     n = bdi.import_links('http://testserver', str(link_csv))
     assert n == 1
 
-    r = client.get('/api/topology')
+    client.get('/api/topology')
     assert True  # topologyにリンク情報の照会は別APIのため、作成成功のみ確認

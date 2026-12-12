@@ -3311,7 +3311,7 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
         return  # 有効化フラグ（次のコマンドで実設定）
     sir_vrrp = re.match(r'^lan\s+(\d+)\s+vrrp\s+group\s+(\d+)\s+id\s+(\d+)\s+(\d+)\s+([\d.]+)', c)
     if sir_vrrp:
-        gid, vrid, pri, vip = (int(sir_vrrp.group(2)), int(sir_vrrp.group(3)),
+        gid, _vrid, pri, vip = (int(sir_vrrp.group(2)), int(sir_vrrp.group(3)),
                                 int(sir_vrrp.group(4)), sir_vrrp.group(5))
         await vrrp_engine.vrrp_start(device_id, gid, vip, pri,
                                       interface=f'lan{sir_vrrp.group(1)}')
@@ -8163,7 +8163,6 @@ def _format_ping(dest: str, result: dict, device_type: str,
     """ping結果を実機風フォーマットで整形"""
     if result['reachable']:
         rtts = result['rtts']
-        ttl = result['ttl']
         if device_type in ('catalyst', 'cisco'):
             # Cisco形式: 成功は感嘆符
             success = _ios_marks('!', count)

@@ -668,7 +668,6 @@ class TestGenie:
     def test_diff_missing_snapshot(self, fresh_engines):
         """存在しないsnapshotのdiffはエラー"""
         from engine.protocols import genie_engine
-        e = fresh_engines
         genie_engine.snapshots.clear()
         result = genie_engine.diff('R1', 'nope1', 'nope2')
         assert 'error' in result
