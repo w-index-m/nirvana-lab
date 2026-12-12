@@ -9639,8 +9639,10 @@ async def restconf_get_interface(device_id: str, ifname: str, request: Request):
 async def restconf_put_interface(device_id: str, ifname: str, body: dict,
                                  request: Request = None):
     """
-    interfaceのenabled(=shutdown/no shutdown相当)を書き換える。
-    実機RESTCONFの部分実装で、対応しているのは enabled のみ。
+    interface の enabled(=shutdown/no shutdown)・description・IPv4 アドレスを書き換える。
+    以前は enabled しか見ておらず、description や IP を送っても 204 を返して何も変えなかった
+    (NETCONF の edit-config と gNMI の Set は変えられる)。
+    本文に入っている項目だけを変える(NETCONF の merge と同じ。無い項目は今の値のまま)。
 
     RFC 8040準拠: 既存リソースへのPUT成功時は204 No Content（本文なし）
     を返す。実際にIOS-XE機器のRESTCONFを叩いているサンプル実装
@@ -9659,8 +9661,48 @@ async def restconf_put_interface(device_id: str, ifname: str, body: dict,
                 "error-type": "application", "error-tag": "invalid-value",
                 "error-message": f"interface '{ifname}' not found"}]}})
     payload = body.get("ietf-interfaces:interface", body)
+    if isinstance(payload, list):          # {"ietf-interfaces:interface": [{...}]} の形でも受ける
+        payload = payload[0] if payload else {}
+    if not isinstance(payload, dict):
+        return JSONResponse(status_code=400, content={
+            "ietf-restconf:errors": {"error": [{
+                "error-type": "protocol", "error-tag": "malformed-message",
+                "error-message": "body must be an ietf-interfaces:interface object"}]}})
+    if payload.get("name") not in (None, ifname):
+        # RFC 8040: 本文のキーと URL のキーが違えば 400
+        return JSONResponse(status_code=400, content={
+            "ietf-restconf:errors": {"error": [{
+                "error-type": "protocol", "error-tag": "invalid-value",
+                "error-message": f"name '{payload.get('name')}' does not match the URL ('{ifname}')"}]}})
+    new_ip = None
+    v4 = payload.get("ietf-ip:ipv4", payload.get("ipv4"))
+    if isinstance(v4, dict):
+        addrs = v4.get("address") or []
+        if isinstance(addrs, dict):
+            addrs = [addrs]
+        if addrs:
+            a = addrs[0]
+            try:
+                ip = str(ipaddress.IPv4Address(str(a.get("ip", ""))))
+                if "prefix-length" in a:
+                    prefix = int(a["prefix-length"])
+                else:
+                    prefix = ipaddress.IPv4Network(f"0.0.0.0/{a.get('netmask', '255.255.255.0')}").prefixlen
+                if not 0 <= prefix <= 32:
+                    raise ValueError(prefix)
+            except (ValueError, TypeError):
+                return JSONResponse(status_code=400, content={
+                    "ietf-restconf:errors": {"error": [{
+                        "error-type": "application", "error-tag": "invalid-value",
+                        "error-message": f"invalid ipv4 address: {a}"}]}})
+            new_ip = (ip, prefix)
     if "enabled" in payload:
         info["status"] = "up" if payload["enabled"] else "administratively down"
+    if "description" in payload:
+        info["desc"] = str(payload["description"] or "").strip()
+    if new_ip:
+        info["ip"], info["prefix"] = new_ip
+        _register_icmp(device_id)          # ping・経路表に新しい IP を反映(NETCONF/gNMI と同じ)
     return _Response(status_code=204)
 
 
