@@ -2783,6 +2783,7 @@ class BgpSession:
     llgr: bool = False               # stale化後、タイマーで消さず明示撤回まで保持
     restart_time: int = 120          # GR: この秒数以内に再確立しなければ本当に撤去
     established_count: int = 0       # Established になった回数(BGP4-MIB bgpPeerFsmEstablishedTransitions)
+    remote_router_id: str = ''       # 相手がOPENで名乗ったBGP識別子(実ワイヤのピアのみ。空ならアドレスで代用)
 
 @dataclass
 class BgpRoute:
@@ -3600,7 +3601,7 @@ class BgpEngine:
                                  f'(restart time {s.restart_time} seconds)')
             blocks.append('\n'.join([
                 f'BGP neighbor is {addr},  remote AS {s.remote_as}, {link} link',
-                f'  BGP version 4, remote router ID {addr}',
+                f'  BGP version 4, remote router ID {s.remote_router_id or addr}',
                 *rr_line,
                 *cap_lines,
                 state_line,
@@ -3691,11 +3692,26 @@ class BgpEngine:
             if s and s.neighbor_ip:
                 return s.neighbor_ip
             return '0.0.0.0'
+
+        def _route_nh(next_hop, learned_from):
+            """経路のNEXT_HOP属性がIPアドレスならそれを表示する(実機と同じ)。
+
+            エミュレーター内の装置どうしの経路は next_hop に装置IDが入って
+            いるため、その場合だけ従来どおりネイバーIPで代用する。外部の
+            実BGPピア(route_injector等)はUPDATEの NEXT_HOP をそのまま持つ。
+            """
+            if next_hop and next_hop != '0.0.0.0':
+                try:
+                    ipaddress.IPv4Address(next_hop)
+                    return next_hop
+                except ValueError:
+                    pass
+            return _nh_ip(learned_from)
         # ベストパス（loc_rib）
         for r in n['loc_rib']:
             key = f'{r["prefix"]}/{r["prefix_len"]}'
             lf = r.get('learned_from', '')
-            nh = _nh_ip(lf) if lf else '0.0.0.0'
+            nh = _route_nh(r.get('next_hop'), lf) if lf else '0.0.0.0'
             # 自分が起点(local origin)なら weight 32768, 学習経路は 0
             weight = 32768 if not lf else 0
             status = '*s' if r.get('stale') else '*>'
@@ -3714,7 +3730,7 @@ class BgpEngine:
             if best and best.get('learned_from') == r.learned_from:
                 continue  # これはベスト自身
             lines.append(
-                f'*  {key:<18} {_nh_ip(r.learned_from):<20} '
+                f'*  {key:<18} {_route_nh(r.next_hop, r.learned_from):<20} '
                 f'{r.med:>6} {r.local_pref:>6} {0:>6} '
                 f'{" ".join(str(a) for a in r.as_path)} {r.origin}'
             )
