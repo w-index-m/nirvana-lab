@@ -6325,6 +6325,8 @@ def _build_running_config(device_id: str, state) -> str:
         if 'bgp' in _nxf:
             lines.append('feature bgp')
         lines.append('feature lacp')
+        if 'nxapi' in _nxf:
+            lines.append('feature nxapi')
         lines.append('')
         lines.append(f'hostname {state.hostname}')
         lines.append('')
@@ -9660,6 +9662,70 @@ async def restconf_put_interface(device_id: str, ifname: str, body: dict,
     if "enabled" in payload:
         info["status"] = "up" if payload["enabled"] else "administratively down"
     return _Response(status_code=204)
+
+
+# ── NX-API(Nexus の HTTP API。feature nxapi で有効) ─────────────────────
+# 実機は /ins だが、1プロセスで複数装置を扱うため RESTCONF と同じく URL に device_id を入れる。
+# 要求の読み取りと応答の組み立ては engine/nxapi.py。
+def _nxapi_check(device_id: str):
+    state = device_sessions.get(device_id)
+    if state is None:
+        return JSONResponse(status_code=404, content={"error": f"device '{device_id}' not found"})
+    if state.device_type != 'nexus':
+        return JSONResponse(status_code=404, content={"error": "NX-API is only supported on nexus device_type"})
+    if 'nxapi' not in getattr(state, 'nx_features', set()):
+        # 実機は feature nxapi が無いと HTTP 自体が待ち受けていない
+        return JSONResponse(status_code=404, content={
+            "error": 'NX-API is not enabled on this device ("feature nxapi" must be configured first)'})
+    return None
+
+
+async def _nxapi_run_show(device_id: str, cmd: str) -> str:
+    state = device_sessions[device_id]
+    prev_mode = state.mode
+    try:
+        state.mode = 'exec'
+        r = await cli_command({"device_id": device_id, "command": cmd})
+        return (r or {}).get("output", "") if isinstance(r, dict) else ""
+    finally:
+        state.mode = prev_mode
+
+
+async def _nxapi_run_conf(device_id: str, cmds: list) -> list:
+    state = device_sessions[device_id]
+    prev_mode = state.mode
+    outs = []
+    try:
+        state.mode = 'exec'
+        await cli_command({"device_id": device_id, "command": "configure terminal"})
+        for c in cmds:
+            r = await cli_command({"device_id": device_id, "command": c})
+            outs.append((r or {}).get("output", "") if isinstance(r, dict) else "")
+        await cli_command({"device_id": device_id, "command": "end"})
+    finally:
+        state.mode = prev_mode
+    return outs
+
+
+@app.post("/ins/{device_id}")
+async def nxapi_ins(device_id: str, request: Request):
+    """NX-API。Content-Type が application/json-rpc なら JSON-RPC、それ以外は ins_api 形式として扱う"""
+    from engine import nxapi as _nx
+    err = _nxapi_check(device_id)
+    if err is not None:
+        return err
+    try:
+        req = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "request body is not valid JSON"})
+    show = lambda c: _nxapi_run_show(device_id, c)   # noqa: E731
+    conf = lambda cs: _nxapi_run_conf(device_id, cs)  # noqa: E731
+    ctype = request.headers.get("content-type", "").lower()
+    if "json-rpc" in ctype or (isinstance(req, list) or (isinstance(req, dict) and "jsonrpc" in req)):
+        code, body = await _nx.handle_jsonrpc(req, show, conf)
+        return JSONResponse(status_code=code, content=body, media_type="application/json-rpc")
+    code, body = await _nx.handle_ins_api(req, show, conf)
+    return JSONResponse(status_code=code, content=body)
 
 
 # device_id -> 直近60件の {t, up, down, cpu, bytes, icmp_total} サンプル

@@ -3511,7 +3511,8 @@ Configuration Revision            : 5"""
                     ('bgp', 'bgp' in feats), ('pim', 'pim' in feats),
                     ('eigrp', 'eigrp' in feats), ('dhcp', 'dhcp' in feats),
                     ('nv overlay', 'nv overlay' in feats),
-                    ('vn-segment-vlan-based', 'vn-segment-vlan-based' in feats)]
+                    ('vn-segment-vlan-based', 'vn-segment-vlan-based' in feats),
+                    ('nxapi', 'nxapi' in feats)]
             lines = ['Feature Name          Instance  State', '-------------------- -------- --------']
             for f, en in base:
                 lines.append(f'{f:<22}1        {"enabled" if en else "disabled"}')
