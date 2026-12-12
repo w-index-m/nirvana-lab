@@ -3326,13 +3326,23 @@ Link ID         ADV Router      Age         Seq#       Checksum Link count
         n = eigrp_engine.nodes.get(did)
         return n if n and n.get('enabled') else None
 
+    def _eigrp_header_only(self, state):
+        """router eigrp <AS> は入っているが network 文がまだでエンジンが
+        動いていないときの AS 番号。実機はこの状態でも見出しだけを出し、
+        「EIGRPが設定されていない」とは言わない。"""
+        asn = getattr(state, '_eigrp_asn', None)
+        return asn if asn else None
+
     def _show_eigrp_neighbors(self, state):
         # EIGRPが実際に動いていない装置で固定のサンプルネイバーを出すと、
         # 「表示上は隣接が見えるのに実際には一切通信していない」という
         # 切り分けの難しい食い違いになる。実エンジンの状態だけを出す。
         n = self._eigrp_node(state)
         if not n:
-            return "% EIGRP is not configured on this device."
+            asn = self._eigrp_header_only(state)
+            if asn is None:
+                return "% EIGRP is not configured on this device."
+            n = {'asn': asn, 'neighbors': {}}
         lines = [f"EIGRP-IPv4 Neighbors for AS({n['asn']})",
                  "H   Address                 Interface              "
                  "Hold Uptime   SRTT   RTO  Q  Seq",
@@ -3349,8 +3359,7 @@ Link ID         ADV Router      Age         Seq#       Checksum Link count
                 f"{i:<4}{info['ip']:<24}{(info['iface'] or 'unknown'):<23}"
                 f"{hold:<5}{uptime:<9}{info['srtt']:<7}{info['rto']:<5}"
                 f"{info['q_count']}  {info['seq']}")
-        if not n['neighbors']:
-            lines.append("(ネイバーなし)")
+        # ネイバーがいなければ実機は見出しだけを出す
         return "\n".join(lines)
 
     def _show_eigrp_topology(self, state):
@@ -3361,7 +3370,10 @@ Link ID         ADV Router      Age         Seq#       Checksum Link count
         from engine.protocols import rib_engine
         n = self._eigrp_node(state)
         if not n:
-            return "% EIGRP is not configured on this device."
+            asn = self._eigrp_header_only(state)
+            if asn is None:
+                return "% EIGRP is not configured on this device."
+            n = {'asn': asn, 'topology': []}
         device_id = getattr(state, '_device_id', None)
         rid = n.get('router_id') or '0.0.0.0'
         lines = [f"EIGRP-IPv4 Topology Table for AS({n['asn']})/ID({rid})",
@@ -3393,14 +3405,15 @@ Link ID         ADV Router      Age         Seq#       Checksum Link count
                          f"FD is {best_fd} via {_via(routes[0])}")
             for r in routes[1:]:
                 lines.append(f"        via {_via(r)}")
-        if not by_dest:
-            lines.append("(経路なし)")
         return "\n".join(lines)
 
     def _show_eigrp_interfaces(self, state):
         n = self._eigrp_node(state)
         if not n:
-            return "% EIGRP is not configured on this device."
+            asn = self._eigrp_header_only(state)
+            if asn is None:
+                return "% EIGRP is not configured on this device."
+            n = {'asn': asn, 'neighbors': {}}
         lines = [f"EIGRP-IPv4 Interfaces for AS({n['asn']})",
                  "                        Xmit Queue   PeerQ        "
                  "Mean   Pacing Time   Multicast    Pending",
