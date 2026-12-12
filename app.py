@@ -1006,6 +1006,17 @@ def _load_config():
 _MAIN_LOOP = [None]
 
 
+# 投げっぱなしの非同期タスクの参照を持っておく。asyncio はタスクを弱参照でしか
+# 持たないため、参照が無いと実行の途中で回収されることがある。終わったら外す。
+_background_tasks: set = set()
+
+
+def _keep_task(task):
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global USE_OLLAMA, USE_GROQ, USE_MISTRAL, LLM_BACKEND, _LLM_CHAIN
@@ -1062,7 +1073,7 @@ async def lifespan(app: FastAPI):
     link_sample_task = asyncio.create_task(_link_sample_loop())
     route_watch_task = asyncio.create_task(_route_watch_loop())
     l2loop_task = asyncio.create_task(_l2loop_loop())
-    ctrl_traffic_task = asyncio.create_task(_control_traffic_loop())  # noqa: F841  (BPDU/Hello/CDP/LLDP をカウンタへ)
+    ctrl_traffic_task = asyncio.create_task(_control_traffic_loop())  # BPDU/Hello/CDP/LLDP をカウンタへ
     valhalla_task = asyncio.create_task(_valhalla_alert_loop())
     board_task = asyncio.create_task(_board_loop())
     world_task = asyncio.create_task(_world_loop())
@@ -1120,8 +1131,11 @@ async def lifespan(app: FastAPI):
         pass
     link_sample_task.cancel()
     route_watch_task.cancel()
+    l2loop_task.cancel()
+    ctrl_traffic_task.cancel()
     valhalla_task.cancel()
     board_task.cancel()
+    world_task.cancel()
     auto_save_task.cancel()
     try:
         await auto_save_task
@@ -8623,7 +8637,7 @@ def _register_icmp(device_id: str):
     # 高頻度で呼ばれても軽量。
     try:
         from engine.snmp_udp_agent import ensure_snmp_agent
-        asyncio.ensure_future(ensure_snmp_agent(device_id, device_sessions, snmp_agent))
+        _keep_task(asyncio.ensure_future(ensure_snmp_agent(device_id, device_sessions, snmp_agent)))
     except RuntimeError:
         pass  # イベントループが無い呼び出し元（起動シーケンス等）からは無視
     # SSH/Telnet の実CLIリスナーも管理IPの変更に追従させる
