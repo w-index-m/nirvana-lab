@@ -5218,7 +5218,7 @@ class RibEngine:
             if best is None or p > int(best['prefix']):
                 best = r
         if best is None:
-            return f'% Network not in table'
+            return '% Network not in table'
         net = f"{best['network']}/{best['prefix']}"
         src = best['source']
         known = {
@@ -5228,8 +5228,8 @@ class RibEngine:
         }.get(src, f'"{src}"')
         out = [f'Routing entry for {net}']
         if src == 'connected':
-            out.append(f'  Known via "connected", distance 0, metric 0 '
-                       f'(connected, via interface)')
+            out.append('  Known via "connected", distance 0, metric 0 '
+                       '(connected, via interface)')
             out.append('  Routing Descriptor Blocks:')
             out.append(f"  * directly connected, via {best['iface']}")
             out.append('      Route metric is 0, traffic share count is 1')
@@ -9810,7 +9810,7 @@ class GlbpEngine:
             lines.append(f'  Weighting {g.weighting} (default 100), '
                          f'thresholds: lower 1, upper 100')
             lines.append(f'  Load balancing: {g.load_balancing}')
-            lines.append(f'  Group members:')
+            lines.append('  Group members:')
             for num, f in sorted(g.forwarders.items()):
                 lines.append(f'    Forwarder {num} - {f["owner"]} '
                              f'({f["vmac"]}) state {f["state"]}')
@@ -12544,8 +12544,8 @@ class MplsEngine:
                          f'Local LDP Ident {local_ip}:0')
             lines.append(f'\tTCP connection: {peer_ip}.646 - {info["iface"]}')
             lines.append(f'\tState: {info["state"]}; Msgs sent/rcvd: 0/0; Downstream')
-            lines.append(f'\tUp time: 00:00:10')
-            lines.append(f'\tLDP discovery sources:')
+            lines.append('\tUp time: 00:00:10')
+            lines.append('\tLDP discovery sources:')
             lines.append(f'\t  {info["iface"]}, Src IP addr: {peer_ip}')
             lines.append('')
         return '\n'.join(lines).rstrip()

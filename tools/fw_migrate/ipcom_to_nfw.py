@@ -249,7 +249,7 @@ def terraform(rule_group, policy):
         '# 模擬 IPCOM から変換した下書き。terraform validate はこのサンドボックスでは未実行。',
         'resource "aws_networkfirewall_rule_group" "ipcom" {',
         f'  name     = {_hcl(rg["RuleGroupName"])}',
-        f'  type     = "STATEFUL"',
+        '  type     = "STATEFUL"',
         f'  capacity = {rg["Capacity"]}',
         '  rule_group {',
         '    stateful_rule_options {',
@@ -436,7 +436,7 @@ def report_md(cfg, rules, mapping, rows, check, src_name):
            f'元の設定: `{src_name}`(模擬 IPCOM。構文の細部は実機と違う可能性がある)', '',
            '## 数', '',
            f'- 元のルール: {len(mapping)} 本 → 新しいルール {len(rules)} 本(ポート・アドレスごとに分けた)',
-           f'- 状態: ' + ' / '.join(f'{k} {sum(1 for m in mapping if m["status"] == k)}' for k in ('移した', '要確認', '移さない')),
+           '- 状態: ' + ' / '.join(f'{k} {sum(1 for m in mapping if m["status"] == k)}' for k in ('移した', '要確認', '移さない')),
            f'- 確認用の通信: {len(rows)} 本、元の機器と結果が違うもの **{len(diff)} 本**', '']
     out += ['## 形の確認(AWS の API の型定義)', '']
     if check:

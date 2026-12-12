@@ -4383,7 +4383,7 @@ Configuration Revision            : 5"""
             out.append('')
             ip = info.get('ip')
             if ip:
-                out.append(f"   Protocols Configured:   Address:          Received:  Transmitted:")
+                out.append("   Protocols Configured:   Address:          Received:  Transmitted:")
                 out.append(f"           IP                {ip}         0          0")
             else:
                 out.append('   Protocols Configured:   (none)')
@@ -4679,7 +4679,7 @@ Configuration Revision            : 5"""
             out.append(f'zone {name}')
             if info.get('description'):
                 out.append(f'  Description: {info["description"]}')
-            out.append(f'  Member Interfaces:')
+            out.append('  Member Interfaces:')
             if members:
                 for m in members:
                     out.append(f'    {m}')
@@ -6072,7 +6072,7 @@ Configuration Revision            : 5"""
         af = bgp.get('l2vpn_evpn')
         if not af or not af.get('enabled'):
             return '% BGP l2vpn evpn address-family is not configured'
-        out = [f'BGP summary information for VRF default, address family L2VPN EVPN',
+        out = ['BGP summary information for VRF default, address family L2VPN EVPN',
                f'BGP router identifier {bgp.get("router_id") or "0.0.0.0"}, '
                f'local AS number {bgp.get("asn") or "?"}',
                'Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd']
@@ -6267,11 +6267,11 @@ Configuration Revision            : 5"""
             return ''
         out = []
         for name, info in svcs.items():
-            out.append(f'Global WCCP information:')
-            out.append(f'    Router information:')
+            out.append('Global WCCP information:')
+            out.append('    Router information:')
             out.append(f'        Service Identifier: {name}')
-            out.append(f'        Number of Service Group Clients: 0')
-            out.append(f'        Number of Service Group Routers: 1')
+            out.append('        Number of Service Group Clients: 0')
+            out.append('        Number of Service Group Routers: 1')
             if info.get('group_address'):
                 out.append(f'        Group Address: {info["group_address"]}')
             if info.get('redirect_list'):
@@ -6916,7 +6916,7 @@ Configuration Revision            : 5"""
         if m_lanvlan and state.device_type in ('sir', 'srs'):
             vid = int(m_lanvlan.group(2))
             if vid > 4094:
-                return f"<ERROR> : 3 : format error\n  (VLAN IDは0〜4094です)"
+                return "<ERROR> : 3 : format error\n  (VLAN IDは0〜4094です)"
             state.sir_lan_vlan[int(m_lanvlan.group(1))] = vid
             return ""
 
@@ -8969,7 +8969,7 @@ Configuration Revision            : 5"""
             return f'% Unknown tunnel: {tun_id}'
         lines = [
             f'TUNNEL[{tun_id}]:',
-            f'  Description     :',
+            '  Description     :',
             f'  Local  ID       : {tun.get("local_ip") or "(未設定)"}',
             f'  Remote ID       : {tun.get("remote_ip") or "(未設定)"}',
             f'  IKE negotiation : {tun.get("phase1", "LARVAL")}',
@@ -10528,8 +10528,8 @@ Key Version         : A
                 return 'socket.gaierror: [Errno -2] Name or service not known'
             ok = ensure_mock_http_server(ip, port, state.hostname)
             if not ok:
-                return (f'Traceback (most recent call last):\n'
-                        f'OSError: [Errno 98] Address already in use')
+                return ('Traceback (most recent call last):\n'
+                        'OSError: [Errno 98] Address already in use')
             return f'Serving HTTP on {ip} port {port} (http://{ip}:{port}/) ...'
 
         # fuser -k <port>/tcp — 実機Linuxでバックグラウンド/フォア
