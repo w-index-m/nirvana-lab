@@ -2435,7 +2435,8 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
             method = "NVRAM" if iface.get("ip") else "unset"
             status = "up" if iface.get("status") in ("up","connected") else "administratively down"
             proto = "up" if iface.get("status") in ("up","connected") else "down"
-            lines.append(f"{name:<23}{ip:<16}{ok:<4}{method:<8}{status:<22}{proto}")
+            # 長いIF名(TenGigabitEthernet1/1/8 等)でもIPの列と1文字空ける
+            lines.append(f"{name:<22} {ip:<16}{ok:<4}{method:<8}{status:<22}{proto}")
         return "\n".join(lines)
 
     def _show_interface_detail(self, ifname, state):
@@ -3515,7 +3516,8 @@ Configuration Revision            : 5"""
                     ('bgp', 'bgp' in feats), ('pim', 'pim' in feats),
                     ('eigrp', 'eigrp' in feats), ('dhcp', 'dhcp' in feats),
                     ('nv overlay', 'nv overlay' in feats),
-                    ('vn-segment-vlan-based', 'vn-segment-vlan-based' in feats)]
+                    ('vn-segment-vlan-based', 'vn-segment-vlan-based' in feats),
+                    ('nxapi', 'nxapi' in feats)]
             lines = ['Feature Name          Instance  State', '-------------------- -------- --------']
             for f, en in base:
                 lines.append(f'{f:<22}1        {"enabled" if en else "disabled"}')
@@ -10809,22 +10811,88 @@ Key Version         : A
                     f"  Local:  {my_ip}:{random.randint(40000,60000)}\n"
                     f"  Remote: {host}:{port}")
 
+    def _pc_http_probe(self, state, host: str, port: int, path: str):
+        """PC からの HTTP 接続を、トポロジーと実際の http.server で判定する。
+
+        戻り値: ('canned', None) / ('noroute', None) / ('refused', None) /
+        ('ok', (status, reason, headers, body))。
+        - 宛先が届かない → noroute（以前は存在しないIPでも 200 を返していた）
+        - 宛先の PC で `python3 -m http.server` が動いていれば本物の GET を送る
+        - 宛先が PC で、そのポートに何も待ち受けていなければ connection refused
+        - トポロジーが無い（単体の PC）・宛先がPC以外 → 従来どおりの固定ページ
+        """
+        from engine.protocols import icmp_engine as _icmp_engine
+        from engine.protocols import vnet as _vnet
+        # 装置として登録された PC だけトポロジーで判定する(IPの一致で他の装置と
+        # 取り違えないよう、ping のような IP からの逆引きはしない)
+        src_id = getattr(state, '_device_id', None)
+        if src_id not in _icmp_engine.device_ips:
+            return 'canned', None
+        trace = _icmp_engine.trace_path(src_id, host)
+        dst_id = next((d for d, info in _icmp_engine.device_ips.items()
+                       if host in info.get('ips', {})), None)
+        # 同じサブネットでも、そのIPを持つ装置が無ければ ARP が返らず届かない
+        if not trace.get('reachable') or (trace.get('reason') == 'connected' and not dst_id):
+            return 'noroute', None
+        from engine.mock_http_server import _servers as _http_servers
+        if (host, port) in _http_servers:
+            import http.client
+            try:
+                conn = http.client.HTTPConnection(host, port, timeout=5)
+                conn.request('GET', path, headers={'User-Agent': 'curl/7.88.1', 'Accept': '*/*'})
+                resp = conn.getresponse()
+                body = resp.read().decode('utf-8', 'replace')
+                result = (resp.status, resp.reason, resp.getheaders(), body)
+                conn.close()
+                return 'ok', result
+            except OSError:
+                return 'refused', None
+        if dst_id and _vnet.ws_send_callbacks.get(f'_type_{dst_id}') == 'pc':
+            return 'refused', None
+        return 'canned', None
+
+    @staticmethod
+    def _pc_parse_url(c: str, tool: str):
+        m = re.match(rf'^{tool}\s+(?:-\S+\s+)*(https?://)?([\d.]+)(?::(\d+))?(/\S*)?', c)
+        if not m:
+            return None
+        scheme = (m.group(1) or 'http://')[:-3]
+        port = int(m.group(3)) if m.group(3) else (443 if scheme == 'https' else 80)
+        return m.group(2), port, m.group(4) or '/'
+
     def _pc_curl(self, cmd, c, state) -> str:
         verbose = '-v' in c or '--verbose' in c
-        m = re.match(r'^curl\s+(?:-\S+\s+)*(?:http://|https://)?([\d.]+\S*)', c)
-        if not m:
+        parsed = self._pc_parse_url(c, 'curl')
+        if not parsed:
             return "curl: try 'curl http://<IP>/'"
-        url_part = m.group(1)
-        host = url_part.split('/')[0]
-        path = '/' + '/'.join(url_part.split('/')[1:]) if '/' in url_part else '/'
+        host, port, path = parsed
+        kind, res = self._pc_http_probe(state, host, port, path)
+        if kind == 'noroute':
+            return f"curl: (7) Failed to connect to {host} port {port} after 3001 ms: No route to host"
+        if kind == 'refused':
+            return f"curl: (7) Failed to connect to {host} port {port} after 0 ms: Connection refused"
+        if kind == 'ok':
+            status, reason, headers, body = res
+            if not verbose:
+                return body.rstrip('\n')
+            hostport = host if port == 80 else f'{host}:{port}'
+            lines = [f"*   Trying {host}:{port}...",
+                     f"* Connected to {host} ({host}) port {port} (#0)",
+                     f"> GET {path} HTTP/1.1", f"> Host: {hostport}",
+                     "> User-Agent: curl/7.88.1", "> Accept: */*", ">",
+                     f"< HTTP/1.0 {status} {reason}"]
+            lines += [f"< {k}: {v}" for k, v in headers]
+            lines += ["<", body.rstrip('\n'), "* Closing connection 0"]
+            return "\n".join(lines)
+        hostport = host if port in (80, 443) else f'{host}:{port}'
         my_ip = self._pc_my_ip(state)
         rtt = round(random.uniform(1.0, 15.0), 3)
         if verbose:
             lines = [
-                f"*   Trying {host}:80...",
-                f"* Connected to {host} ({host}) port 80 (#0)",
+                f"*   Trying {host}:{port}...",
+                f"* Connected to {host} ({host}) port {port} (#0)",
                 f"> GET {path} HTTP/1.1",
-                f"> Host: {host}",
+                f"> Host: {hostport}",
                 "> User-Agent: curl/7.88.1",
                 "> Accept: */*",
                 ">",
@@ -10836,7 +10904,7 @@ Key Version         : A
                 "<!DOCTYPE html>",
                 "<html><head><title>Network Lab Test Page</title></head>",
                 "<body><h1>TCP Connection OK</h1>",
-                f"<p>Server: {host} | Client: {my_ip} | RTT: {rtt}ms</p>",
+                f"<p>Server: {hostport} | Client: {my_ip} | RTT: {rtt}ms</p>",
                 "</body></html>",
                 f"* Connection #0 to host {host} left intact",
             ]
@@ -10845,30 +10913,51 @@ Key Version         : A
                 "<!DOCTYPE html>",
                 "<html><head><title>Network Lab Test Page</title></head>",
                 "<body><h1>TCP Connection OK</h1>",
-                f"<p>Server: {host} | Client: {my_ip} | RTT: {rtt}ms</p>",
+                f"<p>Server: {hostport} | Client: {my_ip} | RTT: {rtt}ms</p>",
                 "</body></html>",
             ]
         return "\n".join(lines)
 
     def _pc_wget(self, cmd, c, state) -> str:
-        m = re.match(r'^wget\s+(?:-\S+\s+)*(?:http://|https://)?([\d.]+\S*)', c)
-        if not m:
+        parsed = self._pc_parse_url(c, 'wget')
+        if not parsed:
             return "wget: missing URL"
-        url_part = m.group(1)
-        host = url_part.split('/')[0]
+        host, port, path = parsed
+        hostport = host if port in (80, 443) else f'{host}:{port}'
+        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        head = [f"--{now}--  http://{hostport}{path}",
+                f"Connecting to {host}:{port}... "]
+        kind, res = self._pc_http_probe(state, host, port, path)
+        if kind == 'noroute':
+            head[-1] += "failed: No route to host."
+            return "\n".join(head)
+        if kind == 'refused':
+            head[-1] += "failed: Connection refused."
+            return "\n".join(head)
+        if kind == 'ok':
+            status, reason, headers, body = res
+            size = len(body.encode())
+            fname = path.rstrip('/').rsplit('/', 1)[-1] or 'index.html'
+            return "\n".join(head[:-1] + [
+                f"Connecting to {host}:{port}... connected.",
+                f"HTTP request sent, awaiting response... {status} {reason}",
+                f"Length: unspecified [{dict(headers).get('Content-Type', 'text/html')}]",
+                f"Saving to: '{fname}'", "",
+                f"{fname:<18}[ <=> ]  {size}  --.-KB/s    in 0s", "",
+                f"{now} ({size} B/s) - '{fname}' saved [{size}]"])
         rtt = round(random.uniform(1.0, 15.0), 3)
         size = random.randint(200, 800)
         lines = [
-            f"--{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}--  http://{url_part}",
+            f"--{now}--  http://{hostport}{path}",
             f"Resolving {host}... {host}",
-            f"Connecting to {host}|{host}|:80... connected.",
+            f"Connecting to {host}|{host}|:{port}... connected.",
             "HTTP request sent, awaiting response... 200 OK",
             f"Length: {size} [text/html]",
             "Saving to: 'index.html'",
             "",
             f"index.html        100%[==========>]  {size}  --.-KB/s    in {rtt}s",
             "",
-            f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ({size/rtt:.0f} B/s) - 'index.html' saved [{size}/{size}]",
+            f"{now} ({size/rtt:.0f} B/s) - 'index.html' saved [{size}/{size}]",
         ]
         return "\n".join(lines)
 

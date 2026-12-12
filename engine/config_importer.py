@@ -143,6 +143,10 @@ def _parse_cisco(config_text: str, state, rule_engine) -> dict:
 
     i = 0
     current_context = None  # 現在のサブコンテキスト行 (interface X など)
+    # 実機の running-config は有効なIFに "no shutdown" を書かない（無いのが既定）。
+    # 上でいったん全IFを down にしているので、interface ブロックに shutdown が
+    # 無かったIFは最後に up へ戻す。
+    seen_ifs, shut_ifs = [], set()
 
     while i < len(lines):
         raw = lines[i]
@@ -194,6 +198,12 @@ def _parse_cisco(config_text: str, state, rule_engine) -> dict:
             commands_applied += 1
             if re.search(r'%|Error|Invalid', result or '', re.IGNORECASE):
                 errors.append(f"WARN [{stripped[:60]}]: {result[:80] if result else ''}")
+            if seen_ifs and current_context.lower().startswith('interface'):
+                low = stripped.lower()
+                if low in ('shutdown', 'shut'):
+                    shut_ifs.add(seen_ifs[-1])
+                elif low in ('no shutdown', 'no shut'):
+                    shut_ifs.discard(seen_ifs[-1])
         else:
             # トップレベルコマンド
             # 前のサブコンテキストを閉じる
@@ -217,6 +227,8 @@ def _parse_cisco(config_text: str, state, rule_engine) -> dict:
                 result = rule_engine.process(stripped, state)
                 commands_applied += 1
                 current_context = stripped
+                if stripped.lower().startswith('interface') and state.current_if:
+                    seen_ifs.append(state.current_if)
                 if re.search(r'%|Error|Invalid', result or '', re.IGNORECASE):
                     errors.append(f"WARN [{stripped[:60]}]: {result[:80] if result else ''}")
                 continue
@@ -233,6 +245,11 @@ def _parse_cisco(config_text: str, state, rule_engine) -> dict:
 
     # コンフィグモードを抜ける
     rule_engine.process('end', state)
+
+    for ifname in seen_ifs:
+        info = state.interfaces.get(ifname)
+        if info is not None and ifname not in shut_ifs and info.get('status') in (None, 'down'):
+            info['status'] = 'up'
 
     return {"ok": True, "commands_applied": commands_applied, "errors": errors}
 

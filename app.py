@@ -5473,6 +5473,11 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
                     'desc': f'LACP {info["mode"]} ({",".join(m.replace("GigabitEthernet1/0/","Gi1/0/") for m in info["members"])})',
                     'type': 'EtherChannel',
                 }
+        # show running-config interface X: 実機はそのIFの設定ブロックだけを出す。
+        # これまでは引数を見ずに全体を返していた。
+        m_rif = re.match(r'^(?:show|sh)\s+run(?:ning-config)?\s+int\w*\s+(.+?)\s*$', c, re.I)
+        if m_rif and state.device_type in ('catalyst', 'cisco', 'arista', 'wlc', 'nexus'):
+            return _running_config_interface(device_id, state, m_rif.group(1))
         return _build_running_config(device_id, state)
 
     # ── prefix-list 表示 ──
@@ -5896,11 +5901,14 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
     m_stp_vlan = re.match(r'^show\s+spanning-tree\s+vlan\s+(\d+)', c)
     if m_stp_vlan:
         return stp_engine.format_show_spanning_tree_vlan(device_id, int(m_stp_vlan.group(1)))
-    if re.match(r'^show\s+spanning-tree', c):
+    if re.match(r'^show\s+spanning-tree', c) or (
+            state.device_type == 'apresia' and re.match(r'^show\s+stp\b', c)):
         n = stp_engine.nodes.get(device_id)
         if n and n.get('enabled'):
             if state.device_type == 'sir':
                 return _format_spanning_tree_sir(device_id, state)
+            if state.device_type == 'apresia':
+                return _format_spanning_tree_apresia(device_id)
             return stp_engine.format_show_spanning_tree(device_id)
 
     # MPLS(LDP)
@@ -6262,6 +6270,48 @@ def _capture_sir_config(state, command: str):
         _sir_event(state, 'CONFIG', f'configuration {"added" if is_new else "changed"}: {disp}')
 
 
+def _match_running_ifname(spec: str, state):
+    """`gi1/0/1` / `Gi 1/0/1` / `e1/1` / `vlan 10` のような短縮名を、
+    装置に実在するIF名へ合わせる。見つからなければ None。"""
+    def split(name):
+        m = re.match(r'^([A-Za-z][A-Za-z-]*)\s*(.*)$', name.strip())
+        return (m.group(1).lower(), m.group(2).replace(' ', '')) if m else (name.lower(), '')
+    if spec in state.interfaces:
+        return spec
+    want_kind, want_num = split(spec)
+    for existing in state.interfaces:
+        kind, num = split(existing)
+        if num == want_num and kind.startswith(want_kind):
+            return existing
+    return None
+
+
+def _running_config_interface(device_id: str, state, spec: str) -> str:
+    """running-config からそのIFの interface ブロックだけを抜き出す。"""
+    ifname = _match_running_ifname(spec, state)
+    if ifname is None:
+        return "% Invalid input detected at '^' marker."
+    full = _build_running_config(device_id, state)
+    block, inside = [], False
+    for line in full.splitlines():
+        if not inside:
+            if line.strip().lower() == f'interface {ifname}'.lower():
+                inside = True
+                block.append(line)
+            continue
+        if line[:1] in (' ', '\t'):
+            block.append(line)
+        else:
+            break
+    if not block:
+        block = [f'interface {ifname}']
+    if state.device_type == 'nexus':
+        return '\n'.join([f'!Command: show running-config interface {ifname}', ''] + block) + '\n'
+    body = '\n'.join(['!'] + block + ['end'])
+    return ('Building configuration...\n\n'
+            f'Current configuration : {len(body) + 1} bytes\n' + body + '\n')
+
+
 def _build_running_config(device_id: str, state) -> str:
     """プロトコルエンジンの状態を反映したrunning-configを生成"""
     is_cisco = state.device_type in ('catalyst', 'cisco', 'arista', 'wlc')
@@ -6325,6 +6375,8 @@ def _build_running_config(device_id: str, state) -> str:
         if 'bgp' in _nxf:
             lines.append('feature bgp')
         lines.append('feature lacp')
+        if 'nxapi' in _nxf:
+            lines.append('feature nxapi')
         lines.append('')
         lines.append(f'hostname {state.hostname}')
         lines.append('')
@@ -8153,6 +8205,50 @@ def _format_spanning_tree_sir(device_id: str, state) -> str:
     return '\n'.join(lines)
 
 
+def _format_spanning_tree_apresia(device_id: str) -> str:
+    """APRESIA形式の show spanning-tree。STPエンジンの実際の状態を、
+    STP未設定時に出している ApresiaLight 風の表と同じ書式で出す
+    （以前はここで Cisco の VLAN 別書式が出ていた）。"""
+    n = stp_engine.nodes.get(device_id)
+    if not n or not n.get('enabled'):
+        return ' Spanning Tree: Disabled'
+    mode = 'RSTP' if n.get('mode') == 'rstp' else 'STP'
+    pri = n.get('bridge_priority', 32768)
+    mac = n.get('bridge_mac', '')
+    root_bid = n.get('root_bridge_id') or n.get('bridge_id') or ''
+    try:
+        root_pri, root_mac = root_bid.split('.', 1)
+        root_pri = int(root_pri)
+    except ValueError:
+        root_pri, root_mac = pri, mac
+    is_root = root_bid == n.get('bridge_id')
+    lines = [f' Spanning Tree: Enabled ({mode})', '',
+             f' Bridge ID     : Priority {pri:<6} Address {mac}',
+             f' Root Bridge   : Priority {root_pri:<6} Address {root_mac}']
+    root_port = n.get('root_port') or next(
+        (p.get('name') for p in (n.get('ports') or {}).values() if p.get('role') == 'ROOT'), '-')
+    if is_root:
+        lines.append(' Root Port     : None (this bridge is the root)')
+    else:
+        lines.append(f' Root Port     : {root_port:<12} '
+                     f'Cost: {n.get("root_path_cost", 0)}   Hello: 2  MaxAge: 20  FwdDly: 15')
+    lines += ['', ' Port        Role       State      Cost   Prio  Type',
+              ' ----------- ---------- ---------- ------ ----- ----------']
+    roles = {'ROOT': 'Root', 'DESIGNATED': 'Designated', 'ALTERNATE': 'Alternate',
+             'BACKUP': 'Backup', 'DISABLED': 'Disabled'}
+    states = {'FORWARDING': 'Forwarding', 'BLOCKING': 'Discarding',
+              'DISCARDING': 'Discarding', 'LEARNING': 'Learning',
+              'LISTENING': 'Listening', 'ROOT_INCONSISTENT': 'Discarding'}
+    for port in (n.get('ports') or {}).values():
+        if str(port.get('name', '')).lower().startswith('vlan'):
+            continue  # SVI は STP のポートではない
+        role = roles.get(port.get('role', ''), str(port.get('role', '')).capitalize())
+        st = states.get(port.get('state', ''), str(port.get('state', '')).capitalize())
+        lines.append(f' {port.get("name", ""):<12}{role:<11}{st:<11}'
+                     f'{str(port.get("cost", "")):<7}{str(port.get("priority", 128)):<6}P2P')
+    return '\n'.join(lines) + '\n'
+
+
 def _format_ospf_neighbor_sir(device_id: str) -> str:
     """Si-R形式の show ip ospf neighbor（コマンドリファレンス 50.1.5）。
 
@@ -9702,8 +9798,10 @@ async def restconf_get_interface(device_id: str, ifname: str, request: Request):
 async def restconf_put_interface(device_id: str, ifname: str, body: dict,
                                  request: Request = None):
     """
-    interfaceのenabled(=shutdown/no shutdown相当)を書き換える。
-    実機RESTCONFの部分実装で、対応しているのは enabled のみ。
+    interface の enabled(=shutdown/no shutdown)・description・IPv4 アドレスを書き換える。
+    以前は enabled しか見ておらず、description や IP を送っても 204 を返して何も変えなかった
+    (NETCONF の edit-config と gNMI の Set は変えられる)。
+    本文に入っている項目だけを変える(NETCONF の merge と同じ。無い項目は今の値のまま)。
 
     RFC 8040準拠: 既存リソースへのPUT成功時は204 No Content（本文なし）
     を返す。実際にIOS-XE機器のRESTCONFを叩いているサンプル実装
@@ -9722,9 +9820,113 @@ async def restconf_put_interface(device_id: str, ifname: str, body: dict,
                 "error-type": "application", "error-tag": "invalid-value",
                 "error-message": f"interface '{ifname}' not found"}]}})
     payload = body.get("ietf-interfaces:interface", body)
+    if isinstance(payload, list):          # {"ietf-interfaces:interface": [{...}]} の形でも受ける
+        payload = payload[0] if payload else {}
+    if not isinstance(payload, dict):
+        return JSONResponse(status_code=400, content={
+            "ietf-restconf:errors": {"error": [{
+                "error-type": "protocol", "error-tag": "malformed-message",
+                "error-message": "body must be an ietf-interfaces:interface object"}]}})
+    if payload.get("name") not in (None, ifname):
+        # RFC 8040: 本文のキーと URL のキーが違えば 400
+        return JSONResponse(status_code=400, content={
+            "ietf-restconf:errors": {"error": [{
+                "error-type": "protocol", "error-tag": "invalid-value",
+                "error-message": f"name '{payload.get('name')}' does not match the URL ('{ifname}')"}]}})
+    new_ip = None
+    v4 = payload.get("ietf-ip:ipv4", payload.get("ipv4"))
+    if isinstance(v4, dict):
+        addrs = v4.get("address") or []
+        if isinstance(addrs, dict):
+            addrs = [addrs]
+        if addrs:
+            a = addrs[0]
+            try:
+                ip = str(ipaddress.IPv4Address(str(a.get("ip", ""))))
+                if "prefix-length" in a:
+                    prefix = int(a["prefix-length"])
+                else:
+                    prefix = ipaddress.IPv4Network(f"0.0.0.0/{a.get('netmask', '255.255.255.0')}").prefixlen
+                if not 0 <= prefix <= 32:
+                    raise ValueError(prefix)
+            except (ValueError, TypeError):
+                return JSONResponse(status_code=400, content={
+                    "ietf-restconf:errors": {"error": [{
+                        "error-type": "application", "error-tag": "invalid-value",
+                        "error-message": f"invalid ipv4 address: {a}"}]}})
+            new_ip = (ip, prefix)
     if "enabled" in payload:
         info["status"] = "up" if payload["enabled"] else "administratively down"
+    if "description" in payload:
+        info["desc"] = str(payload["description"] or "").strip()
+    if new_ip:
+        info["ip"], info["prefix"] = new_ip
+        _register_icmp(device_id)          # ping・経路表に新しい IP を反映(NETCONF/gNMI と同じ)
     return _Response(status_code=204)
+
+
+# ── NX-API(Nexus の HTTP API。feature nxapi で有効) ─────────────────────
+# 実機は /ins だが、1プロセスで複数装置を扱うため RESTCONF と同じく URL に device_id を入れる。
+# 要求の読み取りと応答の組み立ては engine/nxapi.py。
+def _nxapi_check(device_id: str):
+    state = device_sessions.get(device_id)
+    if state is None:
+        return JSONResponse(status_code=404, content={"error": f"device '{device_id}' not found"})
+    if state.device_type != 'nexus':
+        return JSONResponse(status_code=404, content={"error": "NX-API is only supported on nexus device_type"})
+    if 'nxapi' not in getattr(state, 'nx_features', set()):
+        # 実機は feature nxapi が無いと HTTP 自体が待ち受けていない
+        return JSONResponse(status_code=404, content={
+            "error": 'NX-API is not enabled on this device ("feature nxapi" must be configured first)'})
+    return None
+
+
+async def _nxapi_run_show(device_id: str, cmd: str) -> str:
+    state = device_sessions[device_id]
+    prev_mode = state.mode
+    try:
+        state.mode = 'exec'
+        r = await cli_command({"device_id": device_id, "command": cmd})
+        return (r or {}).get("output", "") if isinstance(r, dict) else ""
+    finally:
+        state.mode = prev_mode
+
+
+async def _nxapi_run_conf(device_id: str, cmds: list) -> list:
+    state = device_sessions[device_id]
+    prev_mode = state.mode
+    outs = []
+    try:
+        state.mode = 'exec'
+        await cli_command({"device_id": device_id, "command": "configure terminal"})
+        for c in cmds:
+            r = await cli_command({"device_id": device_id, "command": c})
+            outs.append((r or {}).get("output", "") if isinstance(r, dict) else "")
+        await cli_command({"device_id": device_id, "command": "end"})
+    finally:
+        state.mode = prev_mode
+    return outs
+
+
+@app.post("/ins/{device_id}")
+async def nxapi_ins(device_id: str, request: Request):
+    """NX-API。Content-Type が application/json-rpc なら JSON-RPC、それ以外は ins_api 形式として扱う"""
+    from engine import nxapi as _nx
+    err = _nxapi_check(device_id)
+    if err is not None:
+        return err
+    try:
+        req = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "request body is not valid JSON"})
+    show = lambda c: _nxapi_run_show(device_id, c)   # noqa: E731
+    conf = lambda cs: _nxapi_run_conf(device_id, cs)  # noqa: E731
+    ctype = request.headers.get("content-type", "").lower()
+    if "json-rpc" in ctype or (isinstance(req, list) or (isinstance(req, dict) and "jsonrpc" in req)):
+        code, body = await _nx.handle_jsonrpc(req, show, conf)
+        return JSONResponse(status_code=code, content=body, media_type="application/json-rpc")
+    code, body = await _nx.handle_ins_api(req, show, conf)
+    return JSONResponse(status_code=code, content=body)
 
 
 # device_id -> 直近60件の {t, up, down, cpu, bytes, icmp_total} サンプル
