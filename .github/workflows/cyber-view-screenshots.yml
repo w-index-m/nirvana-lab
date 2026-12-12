@@ -1,0 +1,54 @@
+# cyber view の ROUTER LINKS で、LLDP/CDP の配線チェックの4画面(正常・片側だけ・ポートの食い違い・消えた)を撮る。
+# 撮った画像は artifact に置き、同じリポジトリの PR なら docs/images/neighbor-check/ にコミットして戻す
+# (GITHUB_TOKEN のコミットは他のワークフローを起こさない)。
+name: cyber-view-screenshots
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/cyber-view-screenshots.yml
+      - tools/verification/neighbor_check_screens.py
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          # 画面の日本語が豆腐(□)にならないように
+          sudo apt-get install -y -qq fonts-noto-cjk > /dev/null
+          pip install -q -r requirements.txt
+          pip install -q playwright
+      - name: Start emulator
+        run: |
+          NETLAB_AUTH_DISABLE=1 nohup python -m uvicorn app:app --host 127.0.0.1 --port 8765 > /tmp/server.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8765/api/health && break; sleep 2; done
+      - name: Take screenshots
+        run: python tools/verification/neighbor_check_screens.py --out docs/images/neighbor-check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neighbor-check-screens
+          path: docs/images/neighbor-check/*.jpg
+      - name: Commit screenshots to the PR branch
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A docs/images/neighbor-check
+          git diff --cached --quiet && exit 0
+          git commit -m "cyber view: LLDP/CDP の配線チェックの画面(自動で撮影)"
+          git push
+      - name: Server log
+        if: failure()
+        run: tail -50 /tmp/server.log

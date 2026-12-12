@@ -1664,6 +1664,49 @@
   setInterval(pollNetLinks, 10000); setTimeout(pollNetLinks, 1500);
 
   const plateScr = {};    // リンク中点プレートの画面位置(予測プレートをその上に積む)
+  // ── LLDP/CDP の近隣テーブルによる配線チェック(docs/real-device-ingest.md 4章) ──
+  // 片側だけ・ポートの食い違いは黄、近隣テーブルから消えた組は赤の点線
+  const NBR_YEL = '#ffe14d', NBR_GONE = '#ff3b4e';
+  function nbrChip(x, y, lines, col) {
+    ctx.save(); ctx.font = '600 12px sans-serif';
+    const w = Math.max(...lines.map(s => ctx.measureText(s).width)) + 16, h = lines.length * 16 + 8;
+    ctx.fillStyle = 'rgba(8,12,24,0.88)'; ctx.strokeStyle = col; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.rect(x - w / 2, y, w, h); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    lines.forEach((s, i) => ctx.fillText(s, x, y + 5 + i * 16));
+    ctx.restore();
+  }
+  function nbrMark(l, A, B, Y, t) {
+    const n = l.nbr, proto = (n.proto || 'lldp').toUpperCase();
+    const m = proj((A[0] + B[0]) / 2, Y - 0.6, (A[2] + B[2]) / 2);
+    if (n.status === 'one_side') {
+      const who = n.seen_by[0], other = who === l.host_a ? l.host_b : l.host_a;
+      if (m) nbrChip(m.x, m.y + 6, [`${proto} 片側だけ`, `${who} からは見える / ${other} からは見えない`], NBR_YEL);
+      // 見えている側の端に印(◆)
+      const P = who === l.host_a ? A : B, Q = who === l.host_a ? B : A, u = 0.4;
+      const e = proj(P[0] + (Q[0] - P[0]) * u, Y, P[2] + (Q[2] - P[2]) * u);
+      if (e) { ctx.save(); ctx.fillStyle = NBR_YEL; ctx.shadowColor = NBR_YEL; ctx.shadowBlur = 12 + 6 * Math.sin(t * 0.006);
+        ctx.font = '700 16px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('◆', e.x, e.y); ctx.restore(); }
+    } else if (m) {
+      const lines = [`${proto} ポートの食い違い`];
+      if (shortIf(n.a_says_b || '') !== shortIf(n.b_local || '')) lines.push(`${l.host_a} は相手を ${shortIf(n.a_says_b || '?')} と見る ⇔ ${l.host_b} 側は ${shortIf(n.b_local || '?')}`);
+      if (shortIf(n.b_says_a || '') !== shortIf(n.a_local || '')) lines.push(`${l.host_b} は相手を ${shortIf(n.b_says_a || '?')} と見る ⇔ ${l.host_a} 側は ${shortIf(n.a_local || '?')}`);
+      nbrChip(m.x, m.y + 6, lines, NBR_YEL);
+    }
+  }
+  function drawNbrGone(t, Y) {
+    for (const g of (linkData.nbr_gone || [])) {
+      const A = linkPos[g.a], B = linkPos[g.b];
+      if (!A || !B) continue;
+      const pa = proj(A[0], Y, A[2]), pb = proj(B[0], Y, B[2]);
+      if (!pa || !pb) continue;
+      ctx.save(); ctx.setLineDash([4, 9]); ctx.strokeStyle = NBR_GONE; ctx.lineWidth = 3; ctx.shadowColor = NBR_GONE; ctx.shadowBlur = 14;
+      ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(t * 0.003));
+      ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke(); ctx.restore();
+      const m = proj((A[0] + B[0]) / 2, Y - 0.6, (A[2] + B[2]) / 2);
+      if (m) nbrChip(m.x, m.y + 6, ['近隣から消えた', `${g.host_a} ${shortIf(g.port_a || '?')} ⇔ ${g.host_b} ${shortIf(g.port_b || '?')}`], NBR_GONE);
+    }
+  }
   function drawLinks(t) {
     if (!linkData) return;
     // 床のリング
@@ -1675,8 +1718,10 @@
     }
     const Y = 1.6;
     const items = linkData.links.map(l => ({ l, A: linkPos[l.a], B: linkPos[l.b] })).filter(x => x.A && x.B);
+    const nbrQ = [];
     for (const { l, A, B } of items) {
-      const col = STATE_COL[l.state], sel = selLink === lkey(l);
+      const nbs = l.nbr && l.nbr.status, nbBad = !l.down && (nbs === 'one_side' || nbs === 'port_mismatch');
+      const col = nbBad ? NBR_YEL : STATE_COL[l.state], sel = selLink === lkey(l);
       const pa = proj(A[0], Y, A[2]), pb = proj(B[0], Y, B[2]);
       if (!pa || !pb) continue;
       const tot = l.ab_bps + l.ba_bps;
@@ -1712,6 +1757,7 @@
           ctx.fillStyle = '#fff'; ctx.font = '700 13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText('警', ap.x, ap.y); ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic'; }
       }
+      if (nbBad) nbrQ.push([l, A, B]);
       // 両端: 装置のインタフェースごとの送受信(真ん中のルータはリンクごとに別のIFとして出る)
       for (const [P, Q, ifn, out, inn] of [[A, B, l.iface_a, l.ab_bps, l.ba_bps], [B, A, l.iface_b, l.ba_bps, l.ab_bps]]) {
         const u = 0.24, ix = P[0] + (Q[0] - P[0]) * u, iz = P[2] + (Q[2] - P[2]) * u;
@@ -1719,6 +1765,9 @@
       }
     }
     drawLoops(t, Y);
+    // LLDP/CDP の札は、IF の札に隠れないよう線と札を全部描いた後に重ねる
+    drawNbrGone(t, Y);
+    for (const [l, A, B] of nbrQ) nbrMark(l, A, B, Y, t);
     // ルータ(六角柱)
     const worst = {};
     const rank = { ok: 0, warn: 1, lost: 2, crit: 3, down: 4 };
