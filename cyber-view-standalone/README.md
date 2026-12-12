@@ -94,6 +94,9 @@ ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbi
 - ログ型アイテムを持つ機器以外のホスト(syslog サーバー等)は `sources.zabbix.log_hosts` に入れる
 - API トークンは読み取りだけの権限で足りる(ニルヴァーナは Zabbix に何も書かない)
 
+Zabbix を持っていなければ、操作パネルの「つなぎ先」タブの「検証用の Zabbix を立てる」で、docker に Zabbix 7.0 を立て、
+装置の登録と読み取り専用トークンの保存まで済ませられる(`iac/zabbix-lab`)。
+
 設定画面(`start-nirvana.bat`)を使っている場合は、インストーラーの代わりに `~/.nirvana-gnmi/nirvana.env` に
 `ZABBIX_TOKEN=...`(Zabbix が別の場所なら `ZABBIX_URL=...` も)を書いて「開始」する。装置は管理 IP で Zabbix の
 ホストと結び付く。実機の Catalyst 3650 + Zabbix 7.0 で、流量・Gi1/0/24 の shutdown(Zabbix の問題)まで確認済み。
@@ -330,7 +333,8 @@ The first SNMP poll after a restart only takes a baseline, so it produces no inf
 `ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbix-group Network]` drafts devices from
 hosts that have "Interface …: Bits received" items, fills in interface IPs over SNMP v1/v2c (ipAddrTable) to guess
 links, and puts non-device hosts with log items (e.g. a syslog server) into `sources.zabbix.log_hosts`. A read-only
-API token is enough. With the setup screen (`start-nirvana.bat`), write `ZABBIX_TOKEN=...` into
+API token is enough. Without a Zabbix, the control panel's "Connections" tab can stand up a test Zabbix 7.0 in docker
+("Stand up a test Zabbix", `iac/zabbix-lab`), register the devices and save a read-only token. With the setup screen (`start-nirvana.bat`), write `ZABBIX_TOKEN=...` into
 `~/.nirvana-gnmi/nirvana.env` and press Start instead. Tested with a real Catalyst 3650 and Zabbix 7.0.
 Details (Japanese): `../docs/nirvana-zabbix-addon.md`
 

@@ -9,7 +9,7 @@
   both    両方を並べる             8091 と 8093
 
 やること:
-  1. モードに要るものだけ WSL で起動する(Zabbix は ~/zabbix/compose.yaml を docker compose up -d、
+  1. モードに要るものだけ WSL で起動する(Zabbix は ~/zabbix/compose.yaml(無ければ検証用の ~/nirvana-zabbix)を docker compose up -d、
      ネイティブは gnmic・Prometheus 等を前回の設定のまま gnmi-quickstart.sh restart)
   2. ~/.nirvana-gnmi/nirvana.yaml(設定画面が書いたもの)から、モードごとの設定
      nirvana-native.yaml(Zabbix を外したもの)/ nirvana-zabbix.yaml(Zabbix だけ)を作る
@@ -80,12 +80,18 @@ def ensure_docker():
     return False
 
 
+# Zabbix の compose の場所: 自分で入れた ~/zabbix、無ければ操作パネルで立てた検証用の ~/nirvana-zabbix
+ZBX_CD = ('d=; for x in ~/zabbix ~/nirvana-zabbix; do '
+          'if [ -f "$x/compose.yaml" ] || [ -f "$x/docker-compose.yml" ]; then d=$x; break; fi; done; '
+          '[ -n "$d" ] || exit 9; cd "$d"')
+
+
 def start_zabbix():
-    if wsl_run('[ -f ~/zabbix/compose.yaml ]', timeout=30)[0] == 0:
+    if wsl_run(f'({ZBX_CD})', timeout=30)[0] == 0:
         ensure_docker()
-    code, out = wsl_run('[ -f ~/zabbix/compose.yaml ] || exit 9; cd ~/zabbix && docker compose up -d 2>&1 | tail -n 5')
+    code, out = wsl_run(f'{ZBX_CD} && docker compose up -d 2>&1 | tail -n 5')
     if code == 9:
-        say('  Zabbix: ~/zabbix/compose.yaml が無いので飛ばします')
+        say('  Zabbix: ~/zabbix/compose.yaml も検証用の ~/nirvana-zabbix も無いので飛ばします')
     elif code == 0:
         say('  Zabbix: 起動しました(画面 http://localhost:8080)')
     else:

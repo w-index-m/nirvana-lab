@@ -167,7 +167,7 @@ Zabbix アドオンモードで Zabbix から読むもの:
 
 - **操作パネル(いちばん簡単)**: `cyber-view-standalone\start-nirvana.bat` で開く画面です。タブは「はじめる / つなぎ先 / 稼働状況 / 自動起動」。
   - **はじめる**: モードを選んで「開始」。アドオンモードは装置の IP を空のままにすると、Zabbix・LibreNMS に登録済みの装置とつながりを取り込みます(「取り込める装置を確かめる」で事前に確認)。2 回目からは「前回の設定で起動」。
-  - **つなぎ先**: Zabbix・LibreNMS・AI の URL やトークンを保存し、「つながるか試す」で確認。検証用の LibreNMS をボタン 1 つで立てることもできます(docker を使用。docker が無い・空きが足りないときは、そのためのボタンが出ます)。
+  - **つなぎ先**: Zabbix・LibreNMS・AI の URL やトークンを保存し、「つながるか試す」で確認。検証用の Zabbix・LibreNMS をボタン 1 つで立てることもできます(docker を使用。docker が無い・空きが足りないときは、そのためのボタンが出ます。構成は `iac/zabbix-lab/`・`iac/librenms-lab/`)。
   - **稼働状況**: 項目ごとの起動・停止・ログ。**自動起動**: Windows にサインインしたら自動で起動。
   - 右上の「**更新**」で新しい版に、「**点検**」で WSL・docker・各サービス・Zabbix/LibreNMS・装置からの値・Ollama・ディスクの空きをまとめて確かめ、× には対処のボタンが付きます。WSL が止まった・ニルヴァーナが止まったときは画面上の帯で知らせます。
   - 失敗したときは「**AI(ローカル)に次の手を聞く**」で、この PC の Ollama が次の手と近道のボタンを出します(クラウドには送りません。何も自動では実行しません)。「AI(ローカル)の準備」でモデルの取得もボタンだけでできます。
@@ -240,7 +240,7 @@ What Zabbix add-on mode reads:
 
 - **Control panel (easiest)**: opened by `cyber-view-standalone\start-nirvana.bat`, with tabs "Start / Connections / Status / Autostart".
   - **Start**: choose the mode and press Start. In add-on mode, leave the device IPs empty to import the devices and links already registered in Zabbix / LibreNMS ("Check importable devices" previews them). Afterwards, "Start with the last settings".
-  - **Connections**: save URLs and tokens for Zabbix, LibreNMS and AI, and test them with "Test the connection". A test LibreNMS can be stood up with one button (uses docker; if docker is missing or disk space is short, a button for that appears).
+  - **Connections**: save URLs and tokens for Zabbix, LibreNMS and AI, and test them with "Test the connection". A test Zabbix or LibreNMS can be stood up with one button (uses docker; if docker is missing or disk space is short, a button for that appears; see `iac/zabbix-lab/` and `iac/librenms-lab/`).
   - **Status**: start / stop each component and read its log. **Autostart**: start when you sign in to Windows.
   - **Update** (top right) moves to the latest version. **Check-up** checks WSL, docker, each service, Zabbix / LibreNMS, values from devices, Ollama and free disk space, with a fix-it button next to each ✕. A band at the top warns when WSL or Nirvana has stopped.
   - When something fails, **Ask the local AI for the next step** has this PC's Ollama suggest the next step and a shortcut button (nothing is sent to the cloud and nothing runs automatically). **Prepare the local AI** downloads the model with buttons only.

@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -599,7 +600,7 @@ def test_lab_up_failure_shows_hint_and_prune_on_no_space(tmp_path, monkeypatch):
 def test_lab_job_tracks_stage_and_tail(tmp_path, monkeypatch):
     _lab_env(tmp_path, monkeypatch)
 
-    def fake(action, ips, community, on_line=None, run=None):
+    def fake(action, ips, community, on_line=None, run=None, lab='librenms'):
         for line in ('PRE OK', 'DISK 1 0 /', 'STAGE 1/5 イメージを取ってきます', 'pulling mariadb', 'STAGE 3/5 起動を待っています', 'waiting'):
             on_line(line)
         seen.append((G._lnms_job['stage'], list(G._lnms_job['tail'])))
@@ -809,4 +810,57 @@ def test_checkup_launched_but_stopped_and_actions(tmp_path, monkeypatch):
     assert G.checkup_action('rm -rf')[0] is False
     h = G.page(G.load_defaults())
     for s in ('id="chk"', 'id="alerts"', '/api/checkup', 'runCheckup', 'drawAlerts'):
+        assert s in h
+
+
+# ── 版 27: 検証用の Zabbix もボタンで立てる(iac/zabbix-lab)──
+def test_zabbix_lab_files_and_script():
+    root = Path(__file__).resolve().parent.parent / 'iac' / 'zabbix-lab'
+    compose = (root / 'docker-compose.yml').read_text(encoding='utf-8')
+    up = (root / 'up.sh').read_text(encoding='utf-8')
+    assert 'network_mode: host' in compose and 'alpine-7.0' in compose and '"5433"' in compose
+    # 自分で入れた Zabbix の Admin のパスワードを変えないよう、トークンは nirvana-ro(読み取りだけ)に作る
+    assert "'permission': 2" in up and 'nirvana-ro' in up and '.nirvana_token' in up and 'task.create' in up
+    assert G.lab_images('zabbix') == ('docker.io/library/postgres:16-alpine',
+                                      'docker.io/zabbix/zabbix-server-pgsql:alpine-7.0-latest',
+                                      'docker.io/zabbix/zabbix-web-nginx-pgsql:alpine-7.0-latest')
+    sc = G.librenms_lab_script('up', ['10.0.0.1'], 'c', lab='zabbix').decode()
+    assert 'mkdir -p ~/nirvana-zabbix' in sc and 'ZABBIX_NO_DEFAULT_DEVICES=1' in sc
+    assert "ZABBIX_SNMP_COMMUNITY='c'" in sc and "./up.sh '10.0.0.1'" in sc
+    assert '~/nirvana-zabbix/.nirvana_token' in G.librenms_lab_script('precheck', lab='zabbix').decode()
+    assert 'logs --tail 30 server' in G.librenms_lab_script('log', lab='zabbix').decode()
+    # 稼働状況の Zabbix の行は ~/zabbix が無ければ検証用の ~/nirvana-zabbix を使う
+    assert '~/zabbix ~/nirvana-zabbix' in SN.ZBX_CD
+
+
+def test_zabbix_lab_up_saves_keys_and_refuses_own_zabbix(tmp_path, monkeypatch):
+    _lab_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(G, '_port_is_other_than', lambda lab, port=None: False)
+    # 8080 で自分の Zabbix が動いている(検証用ではない)→ 立てない
+    monkeypatch.setattr(G, 'port_open', lambda port, *a, **k: True)
+    ok, log, _ = G.lab_action('up', '10.0.0.1', lab='zabbix', run=lambda s, t: (0, 'PRE OK'))
+    assert not ok and 'すでに動いています' in log and 'ZABBIX_TOKEN' not in G.load_secrets()
+
+    def run(script, timeout):
+        s = script.decode()
+        if 'PRE OK' in s:
+            return 0, 'LAB EXISTS\nPRE OK'
+        if 'DISK' in s:
+            return 0, 'DISK 9000000 0 /'
+        if 'up.sh' in s:
+            return 0, '登録しています: 10.0.0.1\nホスト名: 10.0.0.1 → CR1\n\n画面: http://127.0.0.1:8080/'
+        return 0, 'TOKEN=zbx-secret-456\nADMIN=pw'
+    ok, log, _ = G.lab_action('up', '10.0.0.1', lab='zabbix', run=run)
+    assert ok and 'zbx-secret-456' not in log and '検証用の Zabbix ができました' in log and 'Admin のパスワード' in log
+    sec = G.load_secrets()
+    assert sec['ZABBIX_URL'] == 'http://127.0.0.1:8080/api_jsonrpc.php' and sec['ZABBIX_TOKEN'] == 'zbx-secret-456'
+    ok, log, _ = G.lab_action('destroy', lab='zabbix', run=lambda s, t: (0, 'removed'))
+    assert ok and 'ZABBIX_TOKEN' not in G.load_secrets()
+    assert G.start_librenms_lab({'action': 'up', 'lab': 'nope'})['started'] is False
+
+
+def test_zabbix_lab_button_on_page():
+    h = G.page(G.load_defaults())
+    for s in ("lab:'zabbix'", "sfx:'_z'", 'id="lab_ips${x}"', 'data-lab="${k}"', "zabbix:{name:'Zabbix'",
+              "body={action,lab:kind}"):
         assert s in h

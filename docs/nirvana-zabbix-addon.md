@@ -264,6 +264,41 @@ no shutdown(13:36:21)→ 13:37:53 に up(SYSLOG は即時、POLL は Zabbix の�
 - このラボでは syslog の送信元が 127.0.0.1(lo 上で送るため)になるので、装置は行の中の装置名(CR3)で決まる。
   実機では送信元 IP で決まる。
 
+## 検証用の Zabbix をボタンで立てる(操作パネル 版 27、2026-12-12)
+
+Zabbix を持っていない人が Zabbix アドオンモードを試せるように、検証用の Zabbix 7.0 を docker で立てる構成を
+`iac/zabbix-lab/`(`docker-compose.yml` と `up.sh`)に入れた。操作パネルの「つなぎ先」タブの Zabbix のまとまりから、
+LibreNMS の検証用と同じ仕組みで立てられる(手順は操作マニュアル 6 章)。手で動かすときは
+`cd iac/zabbix-lab && ./up.sh [装置の IP ...]`(止める `./up.sh down`、消す `./up.sh destroy`)。
+
+| 段階 | すること |
+|---|---|
+| 1〜2 | PostgreSQL 16 / zabbix-server-pgsql / zabbix-web-nginx-pgsql(7.0 LTS)を host network で起動。画面と API は 8080、DB は 127.0.0.1:5433 |
+| 3 | `apiinfo.version` が返るまで待つ(初回は DB の作成で 2〜4 分) |
+| 4 | Admin のパスワードを既定の `zabbix` から変える(`.admin_password`)。読み取り専用の利用者 `nirvana-ro`(グループ Network を読むだけ、User role)とトークン(`.nirvana_token`、表示しない) |
+| 5 | 装置を「Cisco IOS by SNMP」で登録し、IF の発見(LLD)と SNMP の取得をすぐ実行(`task.create` type 6)。sysName が取れたらホスト名を変える |
+
+- 自分で入れた Zabbix が 8080 で動いていて、検証用を作った形跡(`~/nirvana-zabbix/.nirvana_token`)が無いときは立てない。
+  検証用を重ねると、その Zabbix に既定のパスワードでログインして Admin のパスワードを変えてしまうおそれがあるため。
+- 稼働状況タブの「Zabbix(WSL の docker)」の行と、アドオンモードの起動時の Zabbix の起動は、`~/zabbix` が無ければ `~/nirvana-zabbix` を使う。
+- Docker Hub の取得回数の上限に当たるときは `ZBX_REGISTRY=mirror.gcr.io ./up.sh`(Google の Docker Hub ミラー)。
+
+### サンドボックスでの確認(2026-12-12)
+
+エミュレータ(8001 番)の CR1 / CR2 を相手に、操作パネル(版 27)をブラウザ(Playwright)で操作した。
+
+| 操作 | 結果 |
+|---|---|
+| 別の Zabbix が 8080 で動いている状態で「検証用の Zabbix を立てる」 | 「この PC のポート 8080 で Zabbix がすでに動いています(検証用ではないもの)」と出て、何も変えずに止まった |
+| それを止めて、もう一度押す | 約 4 分で完了。Zabbix 7.0.32、ホスト名は sysName の CR1 / CR2 に変わった。nirvana.env に ZABBIX_URL / ZABBIX_TOKEN が入った |
+| 「Zabbix につながるか試す」 | 「見えるホスト 2 台(CR1, CR2)・IF の流量のアイテム 4 個」(読み取り専用のトークンなので Zabbix server 自身は見えない) |
+| 「取り込める装置を確かめる」 | CR1 / CR2 と、cr1 Gi0/0/0 ⇄ cr2 Gi0/0/0 のリンク 1 本 |
+| 稼働状況タブの Zabbix の行で停止 → 起動 | `~/nirvana-zabbix` のコンテナが止まり、起動で 8080 が戻った |
+| 「検証用の Zabbix を消す」 | コンテナとボリュームが消え、nirvana.env の ZABBIX_URL / ZABBIX_TOKEN も外れた |
+
+確かめる中で直したこと: 1 台目の登録(`host.create`)は、Zabbix がテンプレートを展開するので 60 秒を超えることがあり、
+待ち時間の上限を 600 秒にした。登録済みかどうかは、テンプレートの中の `{#IP}` などではなく、実際のホストの IP で判定する。
+
 ## 気をつけること
 
 - 流量・POLL の速さは Zabbix の取得間隔(Cisco テンプレートは 1 分)で決まる。syslog(log[])は数秒で届く。
