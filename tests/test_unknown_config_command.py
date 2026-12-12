@@ -90,3 +90,26 @@ def test_nexus_unmodeled_line_shows_in_running_config():
     run('ntp server 10.0.0.7')
     run('end')
     assert 'ntp server 10.0.0.7' in run('show running-config')
+
+
+def test_modeled_settings_are_not_duplicated_by_remembered_lines():
+    """生成側がすでに出している種類の設定(username / snmp-server community)は、
+    覚えた古い行を足さない。password → secret に変えたら password 行は消える"""
+    run = _config('UC-DUP1', 'catalyst')
+    run('username ops privilege 15 password weak1')
+    run('username ops privilege 15 secret Str0ngP@ss')
+    run('snmp-server community public ro')
+    run('end')
+    cfg = run('show running-config')
+    ops = [ln for ln in cfg.splitlines() if ln.startswith('username ops')]
+    assert len(ops) == 1 and 'secret' in ops[0], ops
+    comm = [ln for ln in cfg.splitlines()
+            if ln.lower().startswith('snmp-server community public')]
+    assert len(comm) == 1, comm
+
+
+def test_line_only_setting_typed_at_global_is_not_shown():
+    run = _config('UC-DUP2', 'catalyst')
+    run('transport input all')
+    run('end')
+    assert 'transport input all' not in run('show running-config')

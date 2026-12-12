@@ -12160,12 +12160,17 @@ Key Version         : A
 
     
     # ─── 作り込んでいない設定コマンドの扱い ─────────
+    _RAW_DATA_MODES = frozenset({'config-ssh-pubkey-key'})
     _UNMODELED_CHECK_TYPES = ('catalyst', 'cisco', 'nexus', 'sir', 'srs', 'apresia')
 
     def _accept_unmodeled_config(self, cmd, state):
         stripped = cmd.strip()
         tokens = stripped.split()
         if not tokens or state.device_type not in self._UNMODELED_CHECK_TYPES:
+            return ""
+        if state.mode in self._RAW_DATA_MODES:
+            # 鍵データなどをそのまま貼り付けるモード。行はコマンドではない
+            # （app.py 側が蓄積済み）ので、語彙で調べず記録もしない
             return ""
         idx = 1 if tokens[0].lower() in ('no', 'default') and len(tokens) > 1 else 0
         word = tokens[idx].lower()
@@ -13103,10 +13108,22 @@ def _unmodeled_section(state):
     return None
 
 
+_SUBMODE_ONLY_WORDS = frozenset({
+    'transport', 'exec-timeout', 'access-class', 'stopbits', 'absolute-timeout',
+    'session-timeout', 'speed', 'duplex', 'mtu', 'shutdown', 'switchport',
+    'channel-group', 'description', 'privilege', 'password',
+})
+
+
 def _remember_unmodeled_config(state, line: str):
     """作り込んでいない設定を running-config 表示用に覚える。"""
     section = _unmodeled_section(state)
     if section is None:
+        return
+    if section == '' and _config_key(line)[:1] and \
+            _config_key(line)[0] in _SUBMODE_ONLY_WORDS:
+        # line / interface の中でしか意味のない設定がグローバルで打たれた。
+        # 実機では効かないので running-config にも出さない
         return
     store = state.__dict__.setdefault('unmodeled_config', [])
     low = line.lower()
@@ -13130,16 +13147,26 @@ def merge_unmodeled_config(text: str, state, indent: str = ' ',
     if not store:
         return text
     lines = text.split('\n')
-    present = {ln.strip() for ln in lines}
+    orig = list(lines)
+    present = {ln.strip().lower() for ln in lines}
+    # 生成側(_build_running_config_base 等)がすでに出している種類の設定は
+    # そちらが正しい値を持っているので足さない。例えば username や
+    # snmp-server community は生成側が最新の値を出すため、覚えた古い行
+    # (password → secret に変えた後の password 行など)を足すと矛盾する
+    base_global = {_config_key(ln) for ln in lines if ln and not ln[0].isspace()}
     global_add = []
     for section, line in store:
-        if line in present:
+        if line.strip().lower() in present:
             continue
         if not section:
+            if _config_key(line) in base_global:
+                continue
             global_add.append(line)
             continue
         hdr = next((i for i, ln in enumerate(lines)
                     if ln.strip().lower() == section.lower()), None)
+        if _config_key(line) in _base_block_keys(orig, section, indent):
+            continue
         if hdr is None:
             insert_at = _end_index(lines, end_marker)
             lines[insert_at:insert_at] = [section, indent + line, '!' if indent == ' ' else '']
@@ -13151,11 +13178,34 @@ def merge_unmodeled_config(text: str, state, indent: str = ' ',
             if end - 1 > hdr and lines[end - 1].strip() in ('shutdown', 'no shutdown'):
                 end -= 1
             lines.insert(end, indent + line)
-        present.add(line)
+        present.add(line.strip().lower())
     if global_add:
         insert_at = _end_index(lines, end_marker)
         lines[insert_at:insert_at] = global_add + (['!'] if indent == ' ' else [''])
     return '\n'.join(lines)
+
+
+def _base_block_keys(orig_lines, section, indent):
+    """生成側が出した節(interface X など)の中身のキー一覧。"""
+    hdr = next((i for i, ln in enumerate(orig_lines)
+                if ln.strip().lower() == section.lower()), None)
+    keys = set()
+    if hdr is None:
+        return keys
+    j = hdr + 1
+    while j < len(orig_lines) and orig_lines[j].startswith(indent) \
+            and orig_lines[j].strip():
+        keys.add(_config_key(orig_lines[j]))
+        j += 1
+    return keys
+
+
+def _config_key(line: str):
+    """設定行の種類を表すキー（先頭2語。no はその次の語と組にする）。"""
+    toks = line.strip().lower().split()
+    if toks and toks[0] in ('no', 'default'):
+        toks = toks[1:]
+    return tuple(toks[:2])
 
 
 def _end_index(lines, end_marker):
