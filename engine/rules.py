@@ -352,12 +352,14 @@ class DeviceState:
         # ように見えてしまう（EIGRPの幽霊ネイバーと同じ問題）
         self.lldp_enabled = False
         self.hsrp = {"group":1,"vip":"192.168.1.254","priority":110,"state":"Active","preempt":True,"iface":"GigabitEthernet1/0/1"}
-        self.ospf = {"process":1,"router_id":"10.0.0.1","area":"0.0.0.0",
-            "neighbors":[{"id":"10.0.0.2","state":"FULL","iface":"Gi1/0/24","dead":"00:00:35"}]}
-        self.bgp = {"asn":65001,"router_id":"10.1.0.1",
-            "neighbors":[{"ip":"10.1.0.2","asn":65002,"state":"Established","uptime":"01:23:45","pfx":12}]}
-        # EIGRPは設定コマンド(router eigrp)・プロトコルエンジンとも未実装。
-        # enabled=False の間、show ip eigrp 系は「未設定」と応答する
+        # OSPF/BGPも空で始める。以前は見本のネイバー(10.0.0.2 FULL /
+        # 10.1.0.2 Established)が入っており、何も設定していない装置で
+        # show ip bgp summary 等が隣接ありに見えていた（EIGRPと同じ問題）。
+        # process/asn は router ospf / router bgp で入る
+        self.ospf = {"process": None, "router_id": "", "area": "0.0.0.0", "neighbors": []}
+        self.bgp = {"asn": None, "router_id": "", "neighbors": []}
+        # EIGRPの実体は engine.protocols.EigrpEngine（router eigrp + network で起動）。
+        # この辞書は旧来の名残で、show ip eigrp 系はエンジンの状態を見る
         # （固定のサンプルネイバーを表示すると、実際には通信していないのに
         #   隣接が確立しているように見えてしまうため）
         self.eigrp = {"enabled": False, "asn": 100, "neighbors": []}
@@ -3251,6 +3253,9 @@ Gi1/0/24            Root FWD 4         128.24   P2p"""
     # ─── show ospf ────────────────────────────
     def _show_ospf(self, state):
         o = state.ospf
+        if not o.get('process'):
+            # 実機はOSPFプロセスが無ければ何も出さない
+            return ""
         return f""" Routing Process "ospf {o['process']}" with ID {o['router_id']}
  Start time: {state.startup_time.strftime('%H:%M:%S.%f')[:15]}, Time elapsed: {state.uptime_str()}
  Supports only single TOS(TOS0) routes
@@ -3263,10 +3268,9 @@ Gi1/0/24            Root FWD 4         128.24   P2p"""
      Number of LSA {random.randint(5,20)}"""
 
     def _show_ospf_neighbor(self, state):
-        lines = ["Neighbor ID     Pri   State           Dead Time   Address         Interface"]
-        for n in state.ospf["neighbors"]:
-            lines.append(f"{n['id']:<16}{1:<6}{('FULL/  -'):<16}{n['dead']:<12}{'192.168.1.'+n['id'].split('.')[-1]:<16}{n['iface']}")
-        return "\n".join(lines)
+        # 隣接の実体は OspfEngine にしか無い。ここは見出しだけ
+        # （以前は state.ospf の見本ネイバーを並べていた）
+        return "Neighbor ID     Pri   State           Dead Time   Address         Interface"
 
     def _show_rip_neighbor(self, state):
         lines = ['Index   IP Address        Last Update   Bad Pkts   Bad Routes']
@@ -3275,18 +3279,23 @@ Gi1/0/24            Root FWD 4         128.24   P2p"""
 
     def _show_ospf_database(self, state):
         o = state.ospf
-        return f"""            OSPF Router with ID ({o['router_id']}) (Process ID {o['process']})
+        if not o.get('process'):
+            return ""
+        rid = o.get('router_id') or '0.0.0.0'
+        # 他ルータのLSA(以前は見本の 10.0.0.2 を出していた)は載せない
+        return f"""            OSPF Router with ID ({rid}) (Process ID {o['process']})
 
 \t\tRouter Link States (Area 0)
 
 Link ID         ADV Router      Age         Seq#       Checksum Link count
-{o['router_id']:<16}{o['router_id']:<16}{random.randint(100,900):<12}0x{random.randint(0x80000001,0x8000ffff):08x}  0x{random.randint(0x1000,0xffff):04x}   3
-10.0.0.2        10.0.0.2        {random.randint(100,900):<12}0x{random.randint(0x80000001,0x8000ffff):08x}  0x{random.randint(0x1000,0xffff):04x}   2"""
+{rid:<16}{rid:<16}{random.randint(100,900):<12}0x{random.randint(0x80000001,0x8000ffff):08x}  0x{random.randint(0x1000,0xffff):04x}   1"""
 
     # ─── show bgp ─────────────────────────────
     def _show_bgp_summary(self, state):
         b = state.bgp
-        lines = [f"BGP router identifier {b['router_id']}, local AS number {b['asn']}",
+        if not b.get('asn'):
+            return "% BGP not active"
+        lines = [f"BGP router identifier {b.get('router_id') or '0.0.0.0'}, local AS number {b['asn']}",
                  "BGP table version is 1, main routing table version 1",
                  "",
                  "Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd"]
@@ -3296,13 +3305,15 @@ Link ID         ADV Router      Age         Seq#       Checksum Link count
 
     def _show_bgp_table(self, state):
         b = state.bgp
-        lines = [f"BGP table version is 1, local router ID is {b['router_id']}",
+        if not b.get('asn'):
+            return "% BGP not active"
+        lines = [f"BGP table version is 1, local router ID is {b.get('router_id') or '0.0.0.0'}",
                  "Status codes: s suppressed, d damped, h history, * valid, > best, i - internal",
                  "Origin codes: i - IGP, e - EGP, ? - incomplete",
                  "",
                  "   Network          Next Hop            Metric LocPrf Weight Path"]
-        lines.append("*> 192.168.1.0/24   0.0.0.0                  0         32768 i")
-        lines.append(f"*> 192.168.2.0/24   10.1.0.2                 0    100      0 {b['neighbors'][0]['asn']} i")
+        # 経路の実体は BgpEngine にしか無い（動いていればそちらが答える）。
+        # 以前はここで見本の 192.168.1.0/24・192.168.2.0/24 を並べていた
         return "\n".join(lines)
 
     # ─── show eigrp ───────────────────────────
