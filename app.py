@@ -2260,9 +2260,57 @@ def _sir_trap_enabled(state, kind: str) -> bool:
     return any(cfg.get(p, {}).get(kind, True) for p in ports)
 
 
+_PEER_LINK_LOG_TYPES = ('cisco', 'catalyst', 'nexus', 'arista', 'asa', 'wlc', 'sir', 'srs')
+
+
+async def _peer_link_event(device_id: str, iface: str, action: str):
+    """相手側(ケーブルの向こう)のポートの down/up を、相手の装置のログ・trap として出す。
+    実機では片側を shutdown すると相手側も %LINK-3-UPDOWN / %LINEPROTO-5-UPDOWN を出して
+    down/down になる。以前は shutdown した側だけがログを出し、相手側は何も起きなかった。
+    相手の側も shutdown 済みなら何も出さない。STP が有効な相手は STP 側がポートの
+    down/up のログを出すので重ねない"""
+    for peer in vnet.get_peers_on_interface(device_id, iface):
+        pst = device_sessions.get(peer)
+        if pst is None or pst.device_type not in _PEER_LINK_LOG_TYPES:
+            continue
+        if stp_engine.nodes.get(peer, {}).get('enabled'):
+            continue
+        downs = {vnet._norm_iface(x) for x in vnet.down_interfaces.get(peer, set())}
+        for pif in vnet.ifaces_between(peer, device_id):
+            if vnet._norm_iface(pif) in downs:
+                continue
+            if pst.device_type in ('sir', 'srs'):
+                msg = (sir_msg.link_down if action == 'down' else sir_msg.link_up)(pst.hostname, pif)
+            else:
+                msg = (f'%LINK-3-UPDOWN: Interface {pif}, changed state to {action}\n'
+                       f'%LINEPROTO-5-UPDOWN: Line protocol on Interface {pif}, changed state to {action}')
+            try:
+                # 相手の装置の show logging にも残す(時刻付きの書式は自分の側と同じ)
+                if pst.device_type in ('catalyst', 'cisco', 'srs'):
+                    for _l in cisco_msg.link_changed(pif, action).split('\n'):
+                        _cisco_log(peer, _l)
+                elif pst.device_type == 'nexus':
+                    for _l in msg.split('\n'):
+                        _nxos_log(peer, _l)
+                elif pst.device_type == 'sir':
+                    _sir_log(peer, 'LINK', f"{pif} Link {'Down' if action == 'down' else 'Up'}")
+                for _line in msg.split('\n'):
+                    await syslog_dispatcher.emit(peer, pst.hostname,
+                                                 'warnings' if action == 'down' else 'notifications', _line)
+                await snmp_dispatcher.emit(peer, pst.hostname,
+                                           '1.3.6.1.6.3.1.1.5.3' if action == 'down' else '1.3.6.1.6.3.1.1.5.4',
+                                           f'{pif} {action}', **_trap_meta(peer, pst, pif))
+            except Exception:  # noqa: BLE001
+                pass
+
+
 async def _flap_interface_down(device_id: str, state, iface_for_flap: str):
     """インタフェースダウン時の共通処理（Cisco系のshutdown / Si-Rのether use off）"""
+    _was_up = vnet._norm_iface(iface_for_flap) not in {
+        vnet._norm_iface(x) for x in vnet.down_interfaces.get(device_id, set())}
     vnet.interface_down(device_id, iface_for_flap)
+    if _was_up:
+        await _peer_link_event(device_id, iface_for_flap, 'down')
     # Si-R: このIFのIPを使っているIPsecトンネルのDPDを起動する。
     # DPDが有効(ike dpd use on)なトンネルだけがdetecting状態に遷移し、
     # 無通信監視時間+再送時間×再送回数の経過後にdownと判定される。
@@ -2330,7 +2378,11 @@ async def _flap_interface_down(device_id: str, state, iface_for_flap: str):
 
 async def _flap_interface_up(device_id: str, state, iface_for_flap: str):
     """インタフェース復旧時の共通処理（Cisco系のno shutdown / Si-Rのether use on）"""
+    _was_down = vnet._norm_iface(iface_for_flap) in {
+        vnet._norm_iface(x) for x in vnet.down_interfaces.get(device_id, set())}
     vnet.interface_up(device_id, iface_for_flap)
+    if _was_down:
+        await _peer_link_event(device_id, iface_for_flap, 'up')
     # Si-R: DPD検知窓の満了前にリンクが戻れば、トンネルは切断されず
     # establishedのまま保たれる（detecting状態を解除する）
     if state.device_type in ('sir', 'srs'):
@@ -7495,9 +7547,17 @@ def _learn_dataplane(src_id: str, dest_ip: str, ping_result: dict,
     if not links:
         # ホップ情報が無い(同一セグメント直結など)場合は従来どおり直結リンクへ
         links = [(src_id, p) for p in vnet.links.get(src_id, set())]
+
+    def _link_down(x, y, xp, yp):
+        # どちらかの端が shutdown のリンクには何も流れない(実機は相手の shutdown でこちらも down/down)
+        dx = {vnet._norm_iface(i) for i in vnet.down_interfaces.get(x, set())}
+        dy = {vnet._norm_iface(i) for i in vnet.down_interfaces.get(y, set())}
+        return bool((xp and vnet._norm_iface(xp) in dx) or (yp and vnet._norm_iface(yp) in dy))
     for x, y in links:
         x_port = vnet.interface_links.get(x, {}).get(y)
         y_port = vnet.interface_links.get(y, {}).get(x)
+        if _link_down(x, y, x_port, y_port):
+            continue
         if x_port:
             dp_engine.bump(x, x_port, 'out', pkts=count, size=size)
         if y_port:

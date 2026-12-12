@@ -135,7 +135,8 @@ def test_recovery_messages_are_not_problems(clean):
     _d, cat = _cat(c)
     ups = [x for x in recorder.logs if '%LINK-3-UPDOWN' in x['msg'] and 'state to up' in x['msg']]
     assert ups and all(x['sev'] == 3 for x in ups)
-    assert len({x['msg'] for x in ups}) == len(ups)       # 時刻付き/無しの二重記録をしない
+    # 時刻付き/無しの二重記録をしない(相手側の装置も実機どおり up を出すので、装置ごとに数える)
+    assert len({(x['dev'], x['msg']) for x in ups}) == len(ups)
     assert cat['syslog']['state'] == 'ok'
 
 

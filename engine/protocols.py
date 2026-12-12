@@ -259,6 +259,23 @@ class VirtualNetwork:
         if changed:
             self._mark_link_change(device_id, iface)
 
+    def peer_shut(self, device_id: str, iface: str) -> bool:
+        """このIFの先(ケーブルの向こう)の相手が、自分の側のポートを shutdown しているか。
+        実機では相手が shutdown すると光/電気が消えるので、こちらのポートも down/down になる。
+        リンクが無いIFや、並列リンクで生きている相手が1台でもいれば False"""
+        try:
+            peers = self.get_peers_on_interface(device_id, iface)
+            if not peers:
+                return False
+            for peer in peers:
+                downs = {self._norm_iface(x) for x in self.down_interfaces.get(peer, set())}
+                pifs = self.ifaces_between(peer, device_id)
+                if not pifs or not all(self._norm_iface(p) in downs for p in pifs):
+                    return False
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def _mark_link_change(self, device_id: str, iface: str):
         """IF-MIB の ifLastChange 用。自分のポートと、つながっている相手のポートの両方(相手も oper が変わる)"""
         try:
@@ -7300,6 +7317,8 @@ class SnmpAgent:
                 status = '1' if (not is_shutdown and ii['linked']) else '2'        # ケーブルが無ければ down
             else:
                 status = '2' if (is_shutdown or not ii.get('ip')) else '1'         # up/down
+            if status == '1' and vnet.peer_shut(device_id, ifn):
+                status = '2'                                                       # 相手が shutdown → こちらも down
             mib.append((f'1.3.6.1.2.1.2.2.1.7.{i}', 'INTEGER', str(admin)))        # ifAdminStatus
             mib.append((f'1.3.6.1.2.1.2.2.1.8.{i}', 'INTEGER', status))            # ifOperStatus
             # ifLastChange: 最後に up/down した時の sysUpTime(それ以前なら 0)

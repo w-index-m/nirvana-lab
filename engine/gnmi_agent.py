@@ -147,6 +147,12 @@ def _oc_state(device_id, name: str, info: dict) -> dict:
     def n(key):
         return str(int(counters.get(key, 0)))
     oper_up = (not shutdown) and (linked or bool(info.get('ip')))
+    if oper_up and device_id:
+        try:
+            from engine.protocols import vnet as _v
+            oper_up = not _v.peer_shut(device_id, name)   # 相手が shutdown していればこちらも DOWN
+        except Exception:  # noqa: BLE001
+            pass
     out = {
         'name': name,
         'type': 'iana-if-type:ethernetCsmacd',

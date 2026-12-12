@@ -166,8 +166,26 @@ Zabbix 7.0(docker、server・web・PostgreSQL)と検証用の LibreNMS 26.11.0 �
 「開始」が `dict() got multiple values for keyword argument 'NIRVANA_SNMP_COMMUNITY'` で落ちていた。画面で community を入れればそれを、
 空なら保存したものを使うようにした(`tests/test_nirvana_setup_gui.py` の `test_start_nirvana_with_saved_community_does_not_crash`)。
 
-気づいたこと(直していない):
+気づいたこと:
 
 - 断の間も流量が約 18 Mbps のまま出ていた。エミュレータは shutdown した側(CR2)だけを down にし、相手側(CR1)の IF は up のままで、
-  届かない ping の送信もカウンタに積むため(実機は両側が down になり流量は止まる)。ニルヴァーナ側の誤りではない
+  届かない ping の送信もカウンタに積んでいた(実機は両側が down になり流量は止まる)。→ **エミュレータを直した**(2026-12-12、下記)
 - 画面の CPU 99% は、試験用に流した大きな ping でエミュレータの CPU を上げたもの
+- 復旧の表示が約 5 分遅れるのは、Zabbix・LibreNMS の取得間隔のため(ニルヴァーナはそれを読むだけ)
+
+### エミュレータ: 相手側の shutdown でこちらも down/down に(2026-12-12)
+
+`vnet.peer_shut(装置, IF)`(ケーブルの向こうの相手が自分の側を shutdown しているか)を足し、次の場所で使う。
+
+| 場所 | 直す前 | 直した後 |
+|---|---|---|
+| SNMP の ifOperStatus(CR1 Gi0/0/0) | 1(up) | 2(down)、戻すと 1 |
+| `show ip interface brief` | up / up | down / down(administratively ではない) |
+| `show interfaces Gi0/0/0` | is up, line protocol is up | is down, line protocol is down (notconnect) |
+| gNMI の oper-status | UP | DOWN |
+| 届かない ping の流量(ifHCOutOctets) | 送信分が増え続けた | 増えない。戻して ping 100 発×1500 バイトで 150000 増える |
+| CR1 の `show logging`・syslog・trap | 何も出ない | `%LINK-3-UPDOWN … down` と `%LINEPROTO-5-UPDOWN … down`、戻すと up(trap は linkDown/linkUp) |
+
+相手側も shutdown 済みなら重ねて出さない。STP が有効な相手は STP 側がポートの down/up を出すので重ねない。
+ログを出す相手は cisco/catalyst/nexus/arista/asa/wlc/sir/srs。本物の snmpget で CR1 の ifOperStatus・ifHCOutOctets を確認した。
+テストは `tests/test_peer_shutdown_link_down.py`。

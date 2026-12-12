@@ -1952,6 +1952,8 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
             prefix = iface.get("prefix",24)
             mac = iface.get("mac","00:00:00:00:00:00")
             up = "up" if status in ("up","connected") else "down"
+            if up == "up" and self._peer_shut(state, name):
+                up = "down"
             lines.append(f"""{name}                MTU 1500      <{'UP' if up=='up' else 'DOWN'},BROADCAST,{'RUNNING,' if up=='up' else ''}MULTICAST>
      Status: {up} since {state.startup_time.strftime('%b %d %H:%M:%S %Y')}
      MAC address: {mac}""")
@@ -2423,6 +2425,18 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
             L.append(f'{star}{size:>13}{free:>14}{typ:>10}{flags:>7}   {pfx}')
         return "\n".join(L)
 
+    @staticmethod
+    def _peer_shut(state, name):
+        """ケーブルの向こうの相手が shutdown していれば、こちらは down/down(実機と同じ)"""
+        did = getattr(state, '_device_id', None)
+        if not did:
+            return False
+        try:
+            from engine.protocols import vnet
+            return vnet.peer_shut(did, name)
+        except Exception:  # noqa: BLE001
+            return False
+
     def _show_ip_int_brief(self, state):
         lines = ["Interface              IP-Address      OK? Method Status                Protocol"]
         for name, iface in state.interfaces.items():
@@ -2431,6 +2445,8 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
             method = "NVRAM" if iface.get("ip") else "unset"
             status = "up" if iface.get("status") in ("up","connected") else "administratively down"
             proto = "up" if iface.get("status") in ("up","connected") else "down"
+            if status == "up" and self._peer_shut(state, name):
+                status, proto = "down", "down"
             lines.append(f"{name:<23}{ip:<16}{ok:<4}{method:<8}{status:<22}{proto}")
         return "\n".join(lines)
 
@@ -2450,6 +2466,8 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
         name, iface = target
         status = iface.get("status","notconnect")
         up = status in ("up","connected")
+        if up and self._peer_shut(state, name):
+            up, status = False, "notconnect"
         line_proto = "up (connected)" if up else ("down (notconnect)" if status=="notconnect"
                      else "down (err-disabled)" if status=="err-disabled" else "administratively down")
         mac = "5061.bfda." + f"{abs(hash(name))%10000:04d}"
