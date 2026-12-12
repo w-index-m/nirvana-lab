@@ -17,6 +17,7 @@ IOS-XE 17.3以降のCLIは gnmi-yang ではなく gnxi 系:
     gnxi secure-init / secure-server / secure-port <n>  … TLS(既定 9339)
 """
 
+import logging
 import json
 import os
 import sys
@@ -393,8 +394,9 @@ if _HAS_GRPC:
             if changed and self.on_change:
                 try:
                     self.on_change()
-                except Exception:
-                    pass
+                except Exception:  # noqa: BLE001
+                    logging.getLogger(__name__).exception(
+                        'gNMI Set on_change callback failed')
             return resp
 
         # -- Subscribe -----------------------------------
