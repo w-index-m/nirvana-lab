@@ -30,10 +30,14 @@ from cvs import config as sa_config  # noqa: E402
 def test_shared_files_are_in_sync_with_the_lab():
     """画面と検知ルールはラボ版と同じファイル。片方だけ直すとずれるので固定する"""
     assert filecmp.cmp(os.path.join(ROOT, 'static', 'cyber_view.html'), os.path.join(SA, 'web', 'cyber_view.html'), shallow=False)
-    for f in ('flap_rules.py', 'link_evidence.py', 'attack_map.py', 'darknet.py', 'nexus.py', 'wan_watch.py',
-              'flow_collector.py', 'sensor_syslog.py', 'route_watch.py', 'log_ai.py', 'world_sources.py', 'world_geo.py', 'snmp_usm.py',
-              'world_samples.py'):
+    assert filecmp.cmp(os.path.join(ROOT, 'static', 'nirvana_board.js'), os.path.join(SA, 'web', 'nirvana_board.js'), shallow=False)
+    # cvs/ にあって engine/ にも同じ名前があるものは全部比べる(一覧を手で持つと、増えたときに漏れる)
+    shared = sorted(f for f in os.listdir(os.path.join(SA, 'cvs'))
+                    if f.endswith('.py') and os.path.exists(os.path.join(ROOT, 'engine', f)))
+    assert len(shared) >= 17, shared
+    for f in shared:
         assert filecmp.cmp(os.path.join(ROOT, 'engine', f), os.path.join(SA, 'cvs', f), shallow=False), f
+    assert not filecmp.dircmp(os.path.join(ROOT, 'static', 'world'), os.path.join(SA, 'web', 'world')).diff_files
     assert filecmp.cmp(os.path.join(ROOT, 'static', 'world', 'world.json'), os.path.join(SA, 'web', 'world', 'world.json'), shallow=False)
 
 
