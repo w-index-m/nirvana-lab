@@ -5473,6 +5473,11 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
                     'desc': f'LACP {info["mode"]} ({",".join(m.replace("GigabitEthernet1/0/","Gi1/0/") for m in info["members"])})',
                     'type': 'EtherChannel',
                 }
+        # show running-config interface X: 実機はそのIFの設定ブロックだけを出す。
+        # これまでは引数を見ずに全体を返していた。
+        m_rif = re.match(r'^(?:show|sh)\s+run(?:ning-config)?\s+int\w*\s+(.+?)\s*$', c, re.I)
+        if m_rif and state.device_type in ('catalyst', 'cisco', 'arista', 'wlc', 'nexus'):
+            return _running_config_interface(device_id, state, m_rif.group(1))
         return _build_running_config(device_id, state)
 
     # ── prefix-list 表示 ──
@@ -5896,11 +5901,14 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
     m_stp_vlan = re.match(r'^show\s+spanning-tree\s+vlan\s+(\d+)', c)
     if m_stp_vlan:
         return stp_engine.format_show_spanning_tree_vlan(device_id, int(m_stp_vlan.group(1)))
-    if re.match(r'^show\s+spanning-tree', c):
+    if re.match(r'^show\s+spanning-tree', c) or (
+            state.device_type == 'apresia' and re.match(r'^show\s+stp\b', c)):
         n = stp_engine.nodes.get(device_id)
         if n and n.get('enabled'):
             if state.device_type == 'sir':
                 return _format_spanning_tree_sir(device_id, state)
+            if state.device_type == 'apresia':
+                return _format_spanning_tree_apresia(device_id)
             return stp_engine.format_show_spanning_tree(device_id)
 
     # MPLS(LDP)
@@ -6260,6 +6268,48 @@ def _capture_sir_config(state, command: str):
         state.sir_config[key] = disp
         # 設定変更をイベントログに記録
         _sir_event(state, 'CONFIG', f'configuration {"added" if is_new else "changed"}: {disp}')
+
+
+def _match_running_ifname(spec: str, state):
+    """`gi1/0/1` / `Gi 1/0/1` / `e1/1` / `vlan 10` のような短縮名を、
+    装置に実在するIF名へ合わせる。見つからなければ None。"""
+    def split(name):
+        m = re.match(r'^([A-Za-z][A-Za-z-]*)\s*(.*)$', name.strip())
+        return (m.group(1).lower(), m.group(2).replace(' ', '')) if m else (name.lower(), '')
+    if spec in state.interfaces:
+        return spec
+    want_kind, want_num = split(spec)
+    for existing in state.interfaces:
+        kind, num = split(existing)
+        if num == want_num and kind.startswith(want_kind):
+            return existing
+    return None
+
+
+def _running_config_interface(device_id: str, state, spec: str) -> str:
+    """running-config からそのIFの interface ブロックだけを抜き出す。"""
+    ifname = _match_running_ifname(spec, state)
+    if ifname is None:
+        return "% Invalid input detected at '^' marker."
+    full = _build_running_config(device_id, state)
+    block, inside = [], False
+    for line in full.splitlines():
+        if not inside:
+            if line.strip().lower() == f'interface {ifname}'.lower():
+                inside = True
+                block.append(line)
+            continue
+        if line[:1] in (' ', '\t'):
+            block.append(line)
+        else:
+            break
+    if not block:
+        block = [f'interface {ifname}']
+    if state.device_type == 'nexus':
+        return '\n'.join([f'!Command: show running-config interface {ifname}', ''] + block) + '\n'
+    body = '\n'.join(['!'] + block + ['end'])
+    return ('Building configuration...\n\n'
+            f'Current configuration : {len(body) + 1} bytes\n' + body + '\n')
 
 
 def _build_running_config(device_id: str, state) -> str:
@@ -8143,6 +8193,50 @@ def _format_spanning_tree_sir(device_id: str, state) -> str:
         lines.append(f'{iface_disp:<16}128.1    {pstate}({role})'
                      f'{"":<10}{n["bridge_priority"]} {n["bridge_mac"]}')
     return '\n'.join(lines)
+
+
+def _format_spanning_tree_apresia(device_id: str) -> str:
+    """APRESIA形式の show spanning-tree。STPエンジンの実際の状態を、
+    STP未設定時に出している ApresiaLight 風の表と同じ書式で出す
+    （以前はここで Cisco の VLAN 別書式が出ていた）。"""
+    n = stp_engine.nodes.get(device_id)
+    if not n or not n.get('enabled'):
+        return ' Spanning Tree: Disabled'
+    mode = 'RSTP' if n.get('mode') == 'rstp' else 'STP'
+    pri = n.get('bridge_priority', 32768)
+    mac = n.get('bridge_mac', '')
+    root_bid = n.get('root_bridge_id') or n.get('bridge_id') or ''
+    try:
+        root_pri, root_mac = root_bid.split('.', 1)
+        root_pri = int(root_pri)
+    except ValueError:
+        root_pri, root_mac = pri, mac
+    is_root = root_bid == n.get('bridge_id')
+    lines = [f' Spanning Tree: Enabled ({mode})', '',
+             f' Bridge ID     : Priority {pri:<6} Address {mac}',
+             f' Root Bridge   : Priority {root_pri:<6} Address {root_mac}']
+    root_port = n.get('root_port') or next(
+        (p.get('name') for p in (n.get('ports') or {}).values() if p.get('role') == 'ROOT'), '-')
+    if is_root:
+        lines.append(' Root Port     : None (this bridge is the root)')
+    else:
+        lines.append(f' Root Port     : {root_port:<12} '
+                     f'Cost: {n.get("root_path_cost", 0)}   Hello: 2  MaxAge: 20  FwdDly: 15')
+    lines += ['', ' Port        Role       State      Cost   Prio  Type',
+              ' ----------- ---------- ---------- ------ ----- ----------']
+    roles = {'ROOT': 'Root', 'DESIGNATED': 'Designated', 'ALTERNATE': 'Alternate',
+             'BACKUP': 'Backup', 'DISABLED': 'Disabled'}
+    states = {'FORWARDING': 'Forwarding', 'BLOCKING': 'Discarding',
+              'DISCARDING': 'Discarding', 'LEARNING': 'Learning',
+              'LISTENING': 'Listening', 'ROOT_INCONSISTENT': 'Discarding'}
+    for port in (n.get('ports') or {}).values():
+        if str(port.get('name', '')).lower().startswith('vlan'):
+            continue  # SVI は STP のポートではない
+        role = roles.get(port.get('role', ''), str(port.get('role', '')).capitalize())
+        st = states.get(port.get('state', ''), str(port.get('state', '')).capitalize())
+        lines.append(f' {port.get("name", ""):<12}{role:<11}{st:<11}'
+                     f'{str(port.get("cost", "")):<7}{str(port.get("priority", 128)):<6}P2P')
+    return '\n'.join(lines) + '\n'
 
 
 def _format_ospf_neighbor_sir(device_id: str) -> str:
