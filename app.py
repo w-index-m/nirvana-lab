@@ -445,6 +445,54 @@ def _nac_persist_restore(state, dev_data: dict) -> None:
             state.interfaces['wlan0'] = {'ip': '', 'prefix': 0, 'status': 'down', 'speed': '', 'duplex': ''}
 
 
+# ルーティングプロセス設定(router ブロック)を保存・復元する装置タイプ。
+# IOS 形式の CLI でそのまま打ち直せるものに限る。
+_ROUTING_CLI_TYPES = ("cisco", "catalyst")
+_ROUTING_BLOCK_RE = re.compile(r"^router\s+(rip|ospf|bgp|eigrp)\b")
+
+
+def _extract_routing_cli(running_config: str) -> list:
+    """running-config から router rip/ospf/bgp/eigrp ブロックの行だけを取り出す。
+
+    ブロックは "router ..." 行から次の "!" 行(または字下げの無い行)の直前まで。
+    """
+    out, in_block = [], False
+    for line in (running_config or "").splitlines():
+        if _ROUTING_BLOCK_RE.match(line):
+            in_block = True
+            out.append(line.rstrip())
+            continue
+        if in_block:
+            if line.startswith(" ") and line.strip():
+                out.append(line.rstrip())
+            else:
+                in_block = False
+    return out
+
+
+async def _replay_routing_cli():
+    """_load_config() で読み込んだ router ブロックを CLI として打ち直す。
+
+    実リスナー起動後に呼ぶ(router ospf 投入で実OSPFリスナー、router bgp
+    投入で実BGPリスナーが起動済みかどうかを確かめる既存の仕組みに乗る)。
+    打ち直した後は装置のモードを起動直後の状態に戻す。
+    """
+    for dev_id, state in list(device_sessions.items()):
+        lines = getattr(state, "_pending_routing_cli", None)
+        if not lines:
+            continue
+        prev_mode = state.mode
+        try:
+            for cmd in ["enable", "configure terminal", *[ln.strip() for ln in lines], "end"]:
+                await cli_command({"device_id": dev_id, "command": cmd})
+            print(f"[Config] {dev_id} ルーティング設定を復元しました ({len(lines)}行)")
+        except Exception as e:
+            print(f"[Config] {dev_id} ルーティング設定の復元に失敗: {e}")
+        finally:
+            state.mode = prev_mode
+            state._pending_routing_cli = None
+
+
 def _save_config():
     """現在のデバイス設定・リンクをJSONに保存"""
     data = {"devices": {}, "links": []}
@@ -579,6 +627,21 @@ def _save_config():
                     "br_ipv6":         mape_srv.get("br_ipv6", ""),
                     "ports_per_user":  mape_srv.get("ports_per_user", 4096),
                 }
+        # Cisco/Catalyst のルーティングプロセス設定(router rip / ospf / bgp /
+        # eigrp)。RIP/OSPF/BGP エンジンの設定は今まで保存しておらず、
+        # 再起動すると running-config から router ブロックが消えていた
+        # (ルートインジェクター確認で発見)。running-config に表示される
+        # router ブロックをそのまま保存し、起動時に CLI として打ち直す。
+        if state.device_type in _ROUTING_CLI_TYPES:
+            # 起動直後でまだ打ち直していない装置は、読み込んだ行をそのまま残す
+            _rcli = getattr(state, "_pending_routing_cli", None) or []
+            if not _rcli:
+                try:
+                    _rcli = _extract_routing_cli(_build_running_config(dev_id, state))
+                except Exception as e:
+                    print(f"[Config] {dev_id} ルーティング設定の保存に失敗: {e}")
+            if _rcli:
+                dev_data["routing_cli"] = _rcli
         # BGP: 設定済みneighbor（トポロジー上ピア未解決でもrunning-config
         # に残すためのもの。実セッション状態はbgp_engine側が別途持つ）
         if getattr(state, "_bgp_configured_neighbors", None):
@@ -752,6 +815,9 @@ def _load_config():
             state.threat_detection = dev_data["threat_detection"]
         if dev_data.get("login_block"):
             state.login_block = dev_data["login_block"]
+        # router ブロックは実リスナー起動後に _replay_routing_cli() で打ち直す
+        if dev_data["type"] in _ROUTING_CLI_TYPES and dev_data.get("routing_cli"):
+            state._pending_routing_cli = list(dev_data["routing_cli"])
         if isinstance(dev_data.get("snmp_v3"), dict):
             state.snmp_v3 = dev_data["snmp_v3"]
         for _k in ("storm_control", "errdisable_recovery", "loopdetect"):
@@ -1028,6 +1094,8 @@ async def lifespan(app: FastAPI):
     ospf_responders = start_all_ospf_agents(device_sessions, _ospf_engine_instance)
     print(f"[OSPF] 実リスナー起動: {len(ospf_responders)}台 "
           f"({', '.join(ospf_responders.keys())})")
+    # 保存済みの router ブロックを打ち直す(実リスナー起動後に行う)
+    await _replay_routing_cli()
 
     _darknet_init()
     _nexus_init()

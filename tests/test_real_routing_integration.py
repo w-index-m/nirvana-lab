@@ -163,6 +163,14 @@ async def test_real_bgp_listener_learns_route():
             f'show ip bgp neighbors に Established が出ていない:\n{detail}'
         assert 'remote AS 65001' in detail
         assert '1 received' in detail, f'受信prefix数が出ていない:\n{detail}'
+        # 相手がOPENで名乗ったrouter ID を出す(接続元アドレスで代用しない)
+        assert 'remote router ID 10.9.9.100' in detail, detail
+
+        # show ip bgp の Next Hop は経路の NEXT_HOP 属性(10.9.9.100)。
+        # 接続元アドレス(127.0.0.1)ではない
+        table = bgp_engine.format_show_bgp_table(device_id)
+        row = next(ln for ln in table.splitlines() if '172.16.60.0/24' in ln)
+        assert row.split()[2] == '10.9.9.100', table
     finally:
         speaker.close(send_cease=False)
         server.close()
