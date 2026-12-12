@@ -4668,7 +4668,7 @@ class StpEngine:
         if not n or not n['enabled']:
             return '% Spanning tree is not configured.'
         mode = n['mode']
-        mode_str = 'rapid-pvst' if mode == 'rstp' else mode
+        mode_str = n.get('display_mode') or ('rapid-pvst' if mode == 'rstp' else mode)
         pf_default = 'enabled' if n.get('portfast_default') else 'disabled'
         bg_default = 'enabled' if n.get('bpduguard_default') else 'disabled'
 

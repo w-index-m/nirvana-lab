@@ -4691,12 +4691,19 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
     stp_mode = re.match(r'^spanning-tree\s+mode\s+(rapid-pvst|pvst|rstp|mst|stp)', c)
     if stp_mode:
         mode = 'rstp' if stp_mode.group(1) in ('rapid-pvst', 'rstp') else 'stp'
+        # 表示上のモード名（MST は STP エンジンでは 802.1D として動かすが、
+        # show spanning-tree summary には入れたモード名を出す。以前は
+        # "spanning-tree mode mst" でも "Switch is in stp mode" と出ていた）
+        _stp_display = {'rstp': 'rapid-pvst', 'stp': 'pvst'}.get(
+            stp_mode.group(1), stp_mode.group(1))
         # 既に "spanning-tree vlan X priority Y" などで優先度を設定済みなら維持する
         n = stp_engine.nodes.get(device_id)
         pri = getattr(state, '_stp_priority', None)
         if pri is None:
             pri = n['bridge_priority'] if (n and n.get('bridge_priority', 32768) != 32768) else 32768
         await stp_engine.start(device_id, hostname, mode, pri)
+        if device_id in stp_engine.nodes:
+            stp_engine.nodes[device_id]['display_mode'] = _stp_display
         return
     # Si-R: "stp mode disable|stp"（マニュアル5.1.1。rstpは実機には無いが
     # 後方互換のため許容しておく）
@@ -5460,8 +5467,12 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
         )
 
     # ── show running-config（プロトコル設定を反映した動的生成）──
+    # Si-R の show candidate-config も同じ内容を返す（このエミュレータは設定を
+    # 即時に反映するため候補と実行中が一致する）。以前は rules.py の固定の
+    # 見本（192.168.1.1/24 や wan 1 ppp…）を返していた。
     if re.match(r'^(show\s+(run(ning-config)?|start(up-config)?)|sh\s+run|wr\s+t)\b', c) \
-       or c in ('show run', 'sh run'):
+       or c in ('show run', 'sh run') \
+       or (state.device_type in ('sir', 'srs') and re.match(r'^show\s+candidate-config\s*$', c)):
         # show interfaces statusにPort-channelを追加（LACPで生成された論理IF）
         lag_ifaces = lacp_engine.get_show_interfaces_lines(device_id, state.device_type)
         for ifname, info in lag_ifaces.items():
@@ -6376,9 +6387,14 @@ def _build_running_config_base(device_id: str, state) -> str:
         if vpc_engine.feature_enabled.get(device_id):
             lines.append('feature vpc')
         _on_feat = ospf_engine.nodes.get(device_id)
-        if _on_feat and _on_feat.get('enabled'):
-            lines.append('feature ospf')
         _nxf = getattr(state, 'nx_features', set())
+        # "feature ospf" だけ打って router ospf をまだ作っていない状態でも
+        # 実機は feature 行を出す。以前は OSPF エンジンが動くまで出なかった。
+        if (_on_feat and _on_feat.get('enabled')) or 'ospf' in _nxf:
+            lines.append('feature ospf')
+        for _f in ('interface-vlan', 'hsrp', 'pim', 'eigrp', 'dhcp', 'lldp', 'nxapi'):
+            if _f in _nxf:
+                lines.append(f'feature {_f}')
         if 'nv overlay' in _nxf:
             lines.append('feature nv overlay')
         if 'vn-segment-vlan-based' in _nxf:
@@ -6422,10 +6438,19 @@ def _build_running_config_base(device_id: str, state) -> str:
         # NX-OSはOSPFへの参加をインターフェース配下の
         # "ip router ospf <tag> area <area>" で指定するため、
         # インターフェース節が無いとOSPF設定を再現できない
+        _nx_ports = vlan_engine.ports.get(device_id, {})
         for ifname, iinfo in (getattr(state, 'interfaces', {}) or {}).items():
             body = []
-            if iinfo.get('description'):
-                body.append(f'  description {iinfo["description"]}')
+            # rules.py は description を 'desc' に入れる（以前はここが
+            # 'description' しか見ておらず、入れた説明が出なかった）
+            _nx_desc = iinfo.get('description') or iinfo.get('desc')
+            if _nx_desc:
+                body.append(f'  description {_nx_desc}')
+            _nx_port = _nx_ports.get(ifname)
+            if _nx_port is not None and getattr(_nx_port, 'mode', '') == 'trunk':
+                body.append('  switchport mode trunk')
+            elif _nx_port is not None and getattr(_nx_port, 'access_vlan', 1) not in (1, None):
+                body.append(f'  switchport access vlan {_nx_port.access_vlan}')
             if iinfo.get('ip'):
                 body.append(
                     f'  ip address {iinfo["ip"]}/{iinfo.get("prefix", 24)}')
@@ -6453,11 +6478,25 @@ def _build_running_config_base(device_id: str, state) -> str:
             if iinfo.get('status') in ('up', 'connected'):
                 lines.append('  no shutdown')
             lines.append('')
+        # スタティックルート（以前は ip route を入れても running-config に出なかった）。
+        # 直結の登録（next-hop 0.0.0.0 / AD 0）は設定ではないので出さない。
+        _nx_rib = rib_engine.nodes.get(device_id) if hasattr(rib_engine, 'nodes') else None
+        _nx_static = [r for r in (_nx_rib or {}).get('static_routes', [])
+                      if r.ad > 0 and r.next_hop not in ('', '0.0.0.0')]
+        for r in _nx_static:
+            _ad = f' {r.ad}' if r.ad != 1 else ''
+            lines.append(f'ip route {r.network}/{r.prefix} {r.next_hop}{_ad}')
+        if _nx_static:
+            lines.append('')
         # OSPF
         # NX-OSの router ospf 配下には network 文が無い（IOSとの違い）
+        # 参加インタフェースがまだ無くても router ospf と router-id は出す
+        # （以前はエンジンが動き出すまで何も出なかった）
         on = ospf_engine.nodes.get(device_id)
-        if on and on.get('enabled'):
+        if on and (on.get('enabled') or on.get('process_id')):
             lines.append(f'router ospf {on["process_id"]}')
+            if on.get('router_id_manual') and on.get('router_id'):
+                lines.append(f'  router-id {on["router_id"]}')
             lines.append('')
         # BGP
         bn = bgp_engine.nodes.get(device_id)
@@ -6792,6 +6831,30 @@ def _build_running_config_base(device_id: str, state) -> str:
             lines.append(f'vlan configuration {vid}')
             lines.append(f' member evpn-instance {vni} vni {vni}')
             lines.append('!')
+        # VRF・DHCPプール・STPモード。以前は受け付けるだけで running-config に
+        # 出なかった（show ip dhcp pool には出るのに設定として残らない等）。
+        if state.device_type in ('catalyst', 'cisco'):
+            _vrf_lines = rule_engine.ios_vrf_running_config(state)
+            lines.extend(_vrf_lines)
+            for _lo, _hi in getattr(state, 'dhcp_excluded', []) or []:
+                lines.append(f'ip dhcp excluded-address {_lo}' + (f' {_hi}' if _hi != _lo else ''))
+            for _pname, _p in (getattr(state, 'dhcp_pools', {}) or {}).items():
+                lines.append(f'ip dhcp pool {_pname}')
+                if _p.get('network'):
+                    lines.append(f' network {_p["network"]} {_p.get("mask", "")}'.rstrip())
+                if _p.get('router'):
+                    lines.append(f' default-router {_p["router"]}')
+                if _p.get('dns'):
+                    lines.append(f' dns-server {_p["dns"]}')
+                if _p.get('domain'):
+                    lines.append(f' domain-name {_p["domain"]}')
+                if _p.get('lease') and _p['lease'] != '1 0 0':
+                    lines.append(f' lease {_p["lease"]}')
+                lines.append('!')
+            _stp_cfg = getattr(state, 'stp', None) or {}
+            if _stp_cfg.get('mode_configured') and _stp_cfg.get('mode'):
+                lines.append(f'spanning-tree mode {_stp_cfg["mode"]}')
+                lines.append('!')
         # インタフェース（state.interfacesの全ポートを表示）
         info = icmp_engine.device_ips.get(device_id, {})
         ip_map = {}
