@@ -6612,9 +6612,17 @@ def _build_running_config(device_id: str, state) -> str:
         for _aid, _app in (app_hosting_engine.apps.get(device_id, {})
                            or {}).items():
             lines.append(f'app-hosting appid {_aid}')
-            if _app['vnics']:
+            _gw_vnics = [_v for _v in _app['vnics'] if _v.get('kind') == 'gateway']
+            _tr_vnics = [_v for _v in _app['vnics'] if _v.get('kind') != 'gateway']
+            for _v in _gw_vnics:
+                lines.append(f' app-vnic gateway{_v["gateway"]} virtualportgroup '
+                             f'{_v["vpg"]} guest-interface {_v["guest_interface"]}')
+                if _v.get('ip'):
+                    lines.append(f'  guest-ipaddress {_v["ip"]} '
+                                 f'netmask {_v["netmask"]}')
+            if _tr_vnics:
                 lines.append(' app-vnic AppGigabitEthernet trunk')
-                for _v in _app['vnics']:
+                for _v in _tr_vnics:
                     lines.append(f'  vlan {_v["vlan"]} guest-interface '
                                  f'{_v["guest_interface"]}')
                     if _v.get('ip'):
@@ -6625,6 +6633,8 @@ def _build_running_config(device_id: str, state) -> str:
                              f'guest-interface {_app["gateway_gi"]}')
             if _app['type'] == 'docker':
                 lines.append(' app-resource docker')
+                if _app['run_opts']:
+                    lines.append(f'  run-opts 1 "{_app["run_opts"]}"')
             if _app['profile'] and _app['profile'] != 'default':
                 lines.append(f' app-resource profile {_app["profile"]}')
                 for _k, _lbl in (('cpu', 'cpu'), ('memory', 'memory'),
@@ -9383,10 +9393,62 @@ def _handle_programmability(device_id, command, orig, c, state):
         state._app_id = m.group(2)
         return ''
 
+    # ── サブモード（ISR/C1100 の gateway vNIC、app-resource docker / profile）──
+    # 実機はサブモードで受け付けない行を打つと親モード（config-app-hosting）の
+    # コマンドとして解釈し直す。ここでも同じく、サブモードで処理できなければ
+    # 親モードに戻して下の config-app-hosting の処理に流す。
+    _ah_sub = ('config-app-hosting-gateway', 'config-app-resource-docker',
+               'config-app-resource-profile-custom')
+    if state.mode in _ah_sub and not re.match(r'^(exit|end|do\s)', c):
+        app = app_hosting_engine._dev(device_id).get(
+            getattr(state, '_app_id', ''))
+        if app is not None:
+            if state.mode == 'config-app-hosting-gateway':
+                m = re.match(r'^guest-ipaddress\s+([\d.]+)\s+netmask\s+([\d.]+)\s*$', c)
+                if m:
+                    gi = getattr(state, '_app_vnic_gi', None)
+                    for v in app['vnics']:
+                        if v['guest_interface'] == gi:
+                            v['ip'], v['netmask'] = m.group(1), m.group(2)
+                    return ''
+                m = re.match(r'^app-default-gateway\s+([\d.]+)'
+                             r'\s+guest-interface\s+(\d+)\s*$', c)
+                if m:
+                    app['gateway'], app['gateway_gi'] = m.group(1), m.group(2)
+                    return ''
+            elif state.mode == 'config-app-resource-docker':
+                m = re.match(r'^run-opts\s+\d+\s+"(.*)"\s*$', orig, re.I)
+                if m:
+                    app['run_opts'] = m.group(1)
+                    return ''
+            else:
+                m = re.match(r'^(cpu|memory|persist-disk|vcpu)\s+(\d+)\s*$', c)
+                if m:
+                    key = {'cpu': 'cpu', 'memory': 'memory',
+                           'persist-disk': 'disk', 'vcpu': 'vcpu'}[m.group(1)]
+                    app[key] = int(m.group(2))
+                    return ''
+        state.mode = 'config-app-hosting'
+
     if state.mode == 'config-app-hosting':
         app = app_hosting_engine._dev(device_id).get(
             getattr(state, '_app_id', ''))
         if app is not None:
+            # ISR 4000 / ISR 1100(C1111X 等) / IR1101 は AppGigabitEthernet が無く、
+            # VirtualPortGroup を介して IOS-XE とアプリをつなぐ
+            #   app-vnic gateway0 virtualportgroup 0 guest-interface 0
+            m = re.match(r'^app-vnic\s+gateway(\d+)\s+virtualportgroup\s+(\d+)'
+                         r'\s+guest-interface\s+(\d+)\s*$', c)
+            if m:
+                gw, vpg, gi = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                app['vnics'] = [v for v in app['vnics']
+                                if v['guest_interface'] != gi]
+                app['vnics'].append({'kind': 'gateway', 'gateway': gw,
+                                     'vpg': vpg, 'guest_interface': gi,
+                                     'ip': '', 'netmask': ''})
+                state._app_vnic_gi = gi
+                state.mode = 'config-app-hosting-gateway'
+                return ''
             m = re.match(r'^app-vnic\s+AppGigabitEthernet\s+(trunk|vlan-access)',
                          orig, re.I)
             if m:
@@ -9417,10 +9479,13 @@ def _handle_programmability(device_id, command, orig, c, state):
             m = re.match(r'^app-resource\s+docker\s*$', c)
             if m:
                 app['type'] = 'docker'
+                state.mode = 'config-app-resource-docker'
                 return ''
             m = re.match(r'^app-resource\s+profile\s+(\S+)\s*$', c)
             if m:
                 app['profile'] = m.group(1)
+                if m.group(1).lower() == 'custom':
+                    state.mode = 'config-app-resource-profile-custom'
                 return ''
             m = re.match(r'^(cpu|memory|persist-disk|vcpu)\s+(\d+)\s*$', c)
             if m:
