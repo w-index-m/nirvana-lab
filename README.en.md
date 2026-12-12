@@ -147,7 +147,10 @@ Open http://localhost:8000. On Windows, double-click `start.bat`.
 
 - Python 3.10+ / 1 GB RAM / Windows, macOS, Linux
 - Default login is `admin` / `admin` (override with `NETLAB_AUTH_USER` /
-  `NETLAB_AUTH_PASS`, or disable with `NETLAB_AUTH_DISABLE=1`)
+  `NETLAB_AUTH_PASS`, or disable with `NETLAB_AUTH_DISABLE=1` for automated tests only)
+- On a public deployment (Render etc.), set `NETLAB_AUTH_PASS` and a long random
+  `NETLAB_SECRET` (signs the session tokens). Without `NETLAB_SECRET` the server
+  derives one from the password, or creates a random `.netlab_secret` file on first start
 - The **real protocol listeners** (OSPF raw sockets, TCP 830, UDP 161, …) need
   elevated privileges. Without them the CLI emulation still works
 - gNMI additionally needs `grpcio` / `grpcio-tools`; if they are missing, only the

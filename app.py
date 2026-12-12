@@ -1152,11 +1152,65 @@ _TOKEN_ABS_TTL = int(os.environ.get("NETLAB_TOKEN_TTL", str(12 * 3600)))  # 既�
 
 import hashlib as _hashlib
 
-# 署名用シークレット（環境変数で固定推奨。未設定でも固定既定値で再起動をまたいで有効）
-_TOKEN_SECRET = os.environ.get(
-    "NETLAB_SECRET",
-    "netlab-default-secret-change-me"
-).encode("utf-8")
+# 署名用シークレットの決め方（上から順に使う）:
+#   1. NETLAB_SECRET が設定されていればその値。
+#   2. NETLAB_AUTH_PASS が既定値以外なら、ユーザー名とパスワードから導出する。
+#      再起動をまたいでトークンが有効なまま、パスワードを知らない人は署名を作れない。
+#   3. どちらも無ければランダムな値を作り、アプリと同じフォルダの
+#      .netlab_secret に保存して使い回す（同時に起動した複数ワーカーでも共有）。
+#      以前のように公開ソースに書かれた固定値は使わない（誰でもトークンを偽造できたため）。
+_SECRET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".netlab_secret")
+
+
+def _load_or_create_secret_file(path: str) -> bytes | None:
+    try:
+        with open(path, "rb") as f:
+            data = f.read().strip()
+        if len(data) >= 32:
+            return data
+    except OSError:
+        pass
+    data = _secrets.token_hex(32).encode("ascii")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        return data
+    except FileExistsError:
+        # 別ワーカーが先に作った値を読む
+        try:
+            with open(path, "rb") as f:
+                existing = f.read().strip()
+            if len(existing) >= 32:
+                return existing
+        except OSError:
+            pass
+    except OSError:
+        pass
+    return None
+
+
+def _resolve_token_secret() -> tuple[bytes, str]:
+    env_secret = os.environ.get("NETLAB_SECRET", "")
+    if env_secret:
+        return env_secret.encode("utf-8"), "env"
+    if "NETLAB_AUTH_PASS" in os.environ and _AUTH_PASS != "admin":
+        derived = _hashlib.sha256(
+            f"netlab-token-v1|{_AUTH_USER}|{_AUTH_PASS}".encode("utf-8")).hexdigest()
+        return derived.encode("ascii"), "derived"
+    from_file = _load_or_create_secret_file(_SECRET_FILE)
+    if from_file:
+        return from_file, "file"
+    # ファイルに書けない環境ではプロセスごとの値（再起動で再ログインが必要）
+    return _secrets.token_hex(32).encode("ascii"), "random"
+
+
+_TOKEN_SECRET, _TOKEN_SECRET_SOURCE = _resolve_token_secret()
+
+if not _AUTH_DISABLED and _AUTH_USER == "admin" and _AUTH_PASS == "admin":
+    print("[auth] 警告: ログインが既定の admin / admin のままです。"
+          "公開する環境では NETLAB_AUTH_PASS（と NETLAB_SECRET）を設定してください。",
+          flush=True)
 
 def _sign(payload: str) -> str:
     import hmac as _hmac
