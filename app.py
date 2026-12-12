@@ -1154,6 +1154,25 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 #   セッショントークン有効期限: 10分（無操作時）
 # ══════════════════════════════════════════
 import secrets as _secrets
+import logging as _logging
+
+
+class _HideTokenInAccessLog(_logging.Filter):
+    """アクセスログの URL に入った ?token=... を伏せる。
+
+    WebSocket はヘッダーを付けられないため URL でトークンを受け付けるが、
+    そのままだとアクセスログにトークンが残る。"""
+    _pat = re.compile(r'([?&]token=)[^&\s"]*')
+
+    def filter(self, record):
+        if isinstance(record.args, tuple) and record.args:
+            record.args = tuple(self._pat.sub(r'\1***', a) if isinstance(a, str) else a for a in record.args)
+        elif isinstance(record.msg, str):
+            record.msg = self._pat.sub(r'\1***', record.msg)
+        return True
+
+
+_logging.getLogger("uvicorn.access").addFilter(_HideTokenInAccessLog())
 from fastapi import Response as _Response
 
 _AUTH_USER = os.environ.get("NETLAB_AUTH_USER", "admin")
@@ -1339,7 +1358,9 @@ async def logout(body: dict):
 
 
 @app.get("/api/session/refresh")
-async def session_refresh(token: str = ""):
+async def session_refresh(request: Request, token: str = ""):
+    # ヘッダー(X-Session-Token)を優先。URL の ?token= は古い画面のためだけに残す
+    token = request.headers.get("X-Session-Token", "") or token
     # 署名トークンを検証（サーバー再起動をまたいでも有効）。
     if _valid_token(token):
         return {"ok": True, "remaining": _SESSION_TTL}
