@@ -5851,6 +5851,9 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
     # ── 統合ルーティングテーブル（スタティック+動的、AD比較済み）──
     # スタティックルートか動的ルートがあればRIBエンジンの出力を使う
     if re.match(r'^show\s+ip\s+route\s+static', c):
+        # IOS系は実機と同じ「コード付きの経路表」をSだけに絞って出す
+        if state.device_type in ('catalyst', 'cisco'):
+            return rib_engine.format_show_ip_route_proto(device_id, 'static')
         return rib_engine.format_show_static(device_id)
     if re.match(r'^show\s+ip\s+route$', c) or re.match(r'^show\s+ip\s+route\s', c):
         has_static = bool(rib_engine.nodes.get(device_id, {}).get('static_routes'))

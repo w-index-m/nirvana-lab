@@ -6,7 +6,7 @@ Si-R / SR-S / Catalyst 9300 / Cisco IOS の出力を決定論的に生成
 import re
 import random
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from engine.ike_engine import (
     DEFAULT_DPD_IDLE, DEFAULT_DPD_RETRY_COUNT, DEFAULT_DPD_RETRY_TIME,
     DEFAULT_IKE_RETRY_COUNT, DEFAULT_IKE_RETRY_TIME,
@@ -1686,6 +1686,21 @@ class RuleEngine:
             return self._show_lldp_local(state)
         if re.match(r'^show\s+lldp', c):
             return self._show_lldp(state)
+
+        # ── show clock ──
+        # 以前は IOS/NX-OS で Invalid input になっていた。NTPで同期していない
+        # ことを示す * を付ける（このエミュレータは時刻同期をしない）
+        if re.match(r'^show\s+clock(\s+detail)?$', c) and \
+                state.device_type in ('catalyst', 'cisco', 'nexus'):
+            now = datetime.now(timezone.utc)
+            stamp = (f"{now:%H:%M:%S}.{now.microsecond // 1000:03d} UTC "
+                     f"{now:%a %b} {now.day} {now:%Y}")
+            if state.device_type == 'nexus':
+                return f"{stamp}\nTime source is local"
+            out = '*' + stamp
+            if c.endswith('detail'):
+                out += '\nNo time source'
+            return out
 
         # ── show standby (HSRP) ──
         if re.match(r'^show\s+standby', c):

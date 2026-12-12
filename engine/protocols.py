@@ -5340,7 +5340,13 @@ class RibEngine:
         # 宛先ごとにグループ化してアクティブ/フローティング判定
         by_dest = defaultdict(list)
         for r in n['static_routes']:
+            # AD 0 はインターフェースの接続経路を内部的に載せているもの。
+            # スタティックではないので出さない
+            if r.ad == 0:
+                continue
             by_dest[f'{r.network}/{r.prefix}'].append(r)
+        if not by_dest:
+            return '(No static routes configured)'
         for dest, rlist in by_dest.items():
             rlist_sorted = sorted(rlist, key=lambda x: x.ad)
             # 最小ADでactiveなものが使用中
