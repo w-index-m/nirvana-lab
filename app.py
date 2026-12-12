@@ -36,7 +36,7 @@ except ImportError:
 # ルールベースエンジン
 import sys
 sys.path.insert(0, str(Path(__file__).parent))
-from engine.rules import RuleEngine, DeviceState, _expand_port_list
+from engine.rules import RuleEngine, DeviceState, _expand_port_list, merge_unmodeled_config
 from engine.protocols import (
     vnet, rip_engine, ospf_engine, bgp_engine, eigrp_engine, stp_engine, rib_engine,
     icmp_engine, ipv6_engine, redistribute, filter_engine, arp_engine, ipfilter_engine,
@@ -2209,7 +2209,7 @@ async def cli_command(body: dict):
         reconcile_ports(device_id, state)
 
     # ── Si-R/SR-S: 投入した設定コマンドをキャプチャ（show running-config で忠実再現）──
-    if state.device_type in ('sir', 'srs'):
+    if state.device_type in ('sir', 'srs') and not str(output or '').startswith('%'):
         _capture_sir_config(state, command)
 
     # ── GRE トンネル: source/destination/ip設定後に対向を探して仮想隣接を確立 ──
@@ -6314,6 +6314,17 @@ def _running_config_interface(device_id: str, state, spec: str) -> str:
 
 def _build_running_config(device_id: str, state) -> str:
     """プロトコルエンジンの状態を反映したrunning-configを生成"""
+    text = _build_running_config_base(device_id, state)
+    # 個別に作り込んでいない設定（ntp server, banner など）も、受け付けた
+    # 以上は running-config に出す。以前は黙って捨てていた。
+    if state.device_type in ('catalyst', 'cisco'):
+        text = merge_unmodeled_config(text, state, indent=' ', end_marker='end')
+    elif state.device_type == 'nexus':
+        text = merge_unmodeled_config(text, state, indent='  ', end_marker='! end')
+    return text
+
+
+def _build_running_config_base(device_id: str, state) -> str:
     is_cisco = state.device_type in ('catalyst', 'cisco', 'arista', 'wlc')
     is_apresia = state.device_type == 'apresia'
     is_nexus = state.device_type == 'nexus'

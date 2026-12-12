@@ -7462,8 +7462,15 @@ Configuration Revision            : 5"""
         if re.match(r'^neighbor\s+', c):
             return ""
 
-        # 不明な設定コマンドは静かに受け付け
-        return ""
+        # 不明な設定コマンド。以前はどんな文字列でも黙って受け付けて
+        # 捨てていたため、タイプミスに気付けず、入れた設定も表示されなかった。
+        #   - 先頭の単語がこのエミュレータのどこにも出てこない語なら、実機と
+        #     同じくエラーにする（"foobar xyz" など）。
+        #   - 既知の語で始まるが個別に作り込んでいない設定は受け付け、
+        #     グローバル設定とインタフェース設定は show running-config に
+        #     そのまま出るように覚えておく（app.py の前段ハンドラが処理する
+        #     コマンドもここに来るため、エラーにはしない）。
+        return self._accept_unmodeled_config(cmd, state)
 
     # ─── ping ─────────────────────────────────
     def _cmd_ping(self, cmd, state):
@@ -12152,6 +12159,23 @@ Key Version         : A
         return None
 
     
+    # ─── 作り込んでいない設定コマンドの扱い ─────────
+    _UNMODELED_CHECK_TYPES = ('catalyst', 'cisco', 'nexus', 'sir', 'srs', 'apresia')
+
+    def _accept_unmodeled_config(self, cmd, state):
+        stripped = cmd.strip()
+        tokens = stripped.split()
+        if not tokens or state.device_type not in self._UNMODELED_CHECK_TYPES:
+            return ""
+        idx = 1 if tokens[0].lower() in ('no', 'default') and len(tokens) > 1 else 0
+        word = tokens[idx].lower()
+        if re.fullmatch(r'[a-z][a-z0-9_.-]*', word) and not _is_known_config_keyword(word):
+            pos = stripped.lower().find(word, len(tokens[0]) if idx else 0)
+            return self._cmd_error(stripped, state, reason='invalid', position=pos)
+        if state.device_type in ('catalyst', 'cisco', 'nexus'):
+            _remember_unmodeled_config(state, stripped)
+        return ""
+
     def _unknown(self, cmd: str, state) -> str:
         """不明コマンドの汎用フォールバック → _cmd_error へ委譲"""
         return self._cmd_error(cmd, state, reason='invalid')
@@ -12984,3 +13008,161 @@ class CliCompletion:
 
 
 cli_completion = CliCompletion()
+
+
+# 実機にはあるが、このエミュレータでは個別に作り込んでいない設定の語。
+# 下の語彙はソース中の文字列から作るので、ここに書いておけば語彙に入り、
+# 'no auto-summary' のような実機のコマンドをエラーにしない。
+_EXTRA_CONFIG_KEYWORDS = (
+    'aaa absolute-timeout access-class access-list access-session acl '
+    'address-family alias archive arp as-path authentication auto auto-cost '
+    'auto-recovery auto-summary autostate bandwidth banner bfd boot bridge '
+    'buffers call-home carrier-delay cdp certificate cfs channel-group '
+    'channel-protocol charset class class-map clock community-list config- '
+    'register consoleinfo control-plane copp cost crypto databits dead- '
+    'interval default default-information default-metric delay delay- '
+    'restore deny description device-tracking dhcp diagnostic distance '
+    'distribute-list dns domain-lookup domain-name dot1x duplex ebgp- '
+    'multihop eigrp enable encapsulation end enrollment erps errdisable '
+    'escape-character ether evaluate event evpn exception exec exec-timeout '
+    'exit exit-address-family fabric fall-over fdb feature fhrp file flow '
+    'flowcontrol ftp glbp hardware hello-interval history hold-queue host- '
+    'reachability hostname hsrp http https hw-module ike incoming ingress- '
+    'replication interface-vlan ip ip-arp-sync ipif ipif-mgmt ipsec ipv6 '
+    'isakmp isis keepalive key kron l2protocol-tunnel lacp lan layer3 '
+    'license line link-state lldp load-interval location logging logging- '
+    'synchronous login login-banner loop-detect mac mac-address macro '
+    'maximum-paths maximum-prefix mcast-group mdix media-type member memory '
+    'metric mka mls monitor motd mpls mstp mtu multilink name name-server '
+    'napt nat negotiation neighbor netconf network next-hop-self no ntp nv '
+    'object-group offset-list pager parity passive-interface password peer- '
+    'gateway peer-group peer-keepalive peer-link permit pki platform police '
+    'policy-map port-channel port-security power pp prefix-list priority '
+    'priority-queue privilege process-max-time proxydns qos queue-set '
+    'redistribute redundancy reflect refuse-message remark remote remote-as '
+    'resolver revocation-check ring rmon role route-map route-reflector- '
+    'client router router-id rsa scheduler scp secure send-community '
+    'sequence service service-policy session session-timeout sftp shutdown '
+    'snmp snmp-server sntp soft-reconfiguration source source-interface '
+    'spanning-tree speed srr-queue ssh standby stopbits storm-control stp '
+    'subscriber summary-address summertime switchport synchronization '
+    'syslog system tacacs tacacs-server tag telnetinfo terminal tftp '
+    'timeout timers timezone track transport trustpoint tunnel udld udld- '
+    'aggressive update-source username vacant-message version vlan vn- '
+    'segment vpc vrf vrrp vtp wan wrr-queue zone zone-pair '
+)
+
+# ─── 設定コマンドの語彙（不明コマンドの判定用）──────────
+# このエミュレータのソース中の文字列に出てくる語を集めたもの。先頭の単語が
+# どの語の前方一致にもならないコマンドだけを「不明」とみなす（実機の省略形
+# "int" "host" なども通る）。新しいハンドラを足すと自動的に語彙に入る。
+_CONFIG_VOCAB = None
+
+
+def _config_vocab():
+    global _CONFIG_VOCAB
+    if _CONFIG_VOCAB is None:
+        import glob
+        import io
+        import os
+        import tokenize
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        files = [os.path.join(base, 'app.py')] + sorted(
+            glob.glob(os.path.join(base, 'engine', '*.py')))
+        word_re = re.compile(r'[a-z][a-z0-9_.-]*')
+        words = set()
+        for path in files:
+            try:
+                with open(path, encoding='utf-8') as f:
+                    src = f.read()
+                toks = tokenize.generate_tokens(io.StringIO(src).readline)
+                for tok in toks:
+                    if tok.type == tokenize.STRING:
+                        text = re.sub(r'\\[sSdDwWbB]', ' ', tok.string.lower())
+                        words.update(word_re.findall(text))
+            except (OSError, SyntaxError, tokenize.TokenError):
+                continue
+        _CONFIG_VOCAB = sorted(words)
+    return _CONFIG_VOCAB
+
+
+def _is_known_config_keyword(word: str) -> bool:
+    import bisect
+    vocab = _config_vocab()
+    if not vocab:
+        return True   # 語彙が作れない環境では従来どおり受け付ける
+    i = bisect.bisect_left(vocab, word)
+    return i < len(vocab) and vocab[i].startswith(word)
+
+
+def _unmodeled_section(state):
+    if state.mode == 'config':
+        return ''
+    if state.mode == 'config-if' and getattr(state, 'current_if', None):
+        return f"interface {state.current_if}"
+    return None
+
+
+def _remember_unmodeled_config(state, line: str):
+    """作り込んでいない設定を running-config 表示用に覚える。"""
+    section = _unmodeled_section(state)
+    if section is None:
+        return
+    store = state.__dict__.setdefault('unmodeled_config', [])
+    low = line.lower()
+    if low.startswith('no ') or low.startswith('default '):
+        target = low.split(' ', 1)[1]
+        store[:] = [(sec, ln) for sec, ln in store
+                    if not (sec == section and ln.lower().startswith(target))]
+        return
+    if (section, line) not in store:
+        store.append((section, line))
+
+
+def merge_unmodeled_config(text: str, state, indent: str = ' ',
+                           end_marker: str = 'end') -> str:
+    """覚えておいた設定行を running-config の該当箇所に差し込む。
+
+    すでに同じ行が出ている場合は重複させない。インタフェース配下の行は
+    そのインタフェースの節の直後に、グローバルの行は end の前に入れる。
+    """
+    store = getattr(state, 'unmodeled_config', None)
+    if not store:
+        return text
+    lines = text.split('\n')
+    present = {ln.strip() for ln in lines}
+    global_add = []
+    for section, line in store:
+        if line in present:
+            continue
+        if not section:
+            global_add.append(line)
+            continue
+        hdr = next((i for i, ln in enumerate(lines)
+                    if ln.strip().lower() == section.lower()), None)
+        if hdr is None:
+            insert_at = _end_index(lines, end_marker)
+            lines[insert_at:insert_at] = [section, indent + line, '!' if indent == ' ' else '']
+        else:
+            # 節の本文の末尾（shutdown / no shutdown があればその手前）に足す
+            end = hdr + 1
+            while end < len(lines) and lines[end].startswith(indent) and lines[end].strip():
+                end += 1
+            if end - 1 > hdr and lines[end - 1].strip() in ('shutdown', 'no shutdown'):
+                end -= 1
+            lines.insert(end, indent + line)
+        present.add(line)
+    if global_add:
+        insert_at = _end_index(lines, end_marker)
+        lines[insert_at:insert_at] = global_add + (['!'] if indent == ' ' else [''])
+    return '\n'.join(lines)
+
+
+def _end_index(lines, end_marker):
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].strip() == end_marker:
+            return i
+    n = len(lines)
+    while n > 0 and not lines[n - 1].strip():
+        n -= 1
+    return n
