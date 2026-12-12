@@ -358,6 +358,15 @@ python -m uvicorn app:app --host 0.0.0.0 --port 8000
 http://localhost:8000
 ```
 
+既定のログインは `admin` / `admin` です。インターネットに公開する環境（Render など）では、次の環境変数を必ず設定してください。
+
+| 環境変数 | 内容 |
+|---|---|
+| `NETLAB_AUTH_PASS` | ログインのパスワード（`NETLAB_AUTH_USER` でユーザー名も変えられる） |
+| `NETLAB_SECRET` | ログイン後のトークンに署名する秘密の文字列（長いランダムな値。例 `python -c "import secrets;print(secrets.token_hex(32))"`） |
+
+`NETLAB_SECRET` を設定しない場合は、パスワードから導出した値か、初回起動時に作る `.netlab_secret` ファイルの値を使います（以前の版はソースに書かれた固定値を使っていたため、誰でもトークンを作れました）。`NETLAB_AUTH_DISABLE=1` はログインを無くす設定なので、自動テスト以外では使わないでください。
+
 ### 3. ランチャーで装置選択
 
 - 起動時のランチャーで装置を選択
@@ -596,6 +605,8 @@ python -m uvicorn app:app --host 0.0.0.0 --port 8000
 # open http://localhost:8000          (login admin / admin by default; NETLAB_AUTH_DISABLE=1 skips login)
 # open http://localhost:8000/cyber-view for Nirvana
 ```
+
+On a public deployment (Render etc.), set `NETLAB_AUTH_PASS` (and optionally `NETLAB_AUTH_USER`) and a long random `NETLAB_SECRET`, which signs the session tokens.
 
 In the launcher, choose devices, add connections and open CLI terminals; create links between devices in the topology editor.
 
