@@ -119,8 +119,9 @@ def _cisco_peer_info(state, local_ip: str, remote_ip: str) -> Optional[dict]:
 
     # transform の解析 (Phase2用, e.g. ["esp-aes-256","esp-sha-hmac"])
     transforms = ts.get('transforms', [])
-    ph2_enc  = next((_norm_enc(t) for t in transforms if 'aes' in t or '3des' in t or 'des' in t), None)
-    ph2_hsh  = next((_norm_hash(t) for t in transforms if 'sha' in t or 'md5' in t), None)
+    # Phase2 の暗号・ハッシュは読み取るが、まだ相手との照合には使っていない(未実装)
+    ph2_enc  = next((_norm_enc(t) for t in transforms if 'aes' in t or '3des' in t or 'des' in t), None)  # noqa: F841
+    ph2_hsh  = next((_norm_hash(t) for t in transforms if 'sha' in t or 'md5' in t), None)  # noqa: F841
 
     # Phase1 用は IKE ポリシーから取得
     ph1_enc = _norm_enc(ike_pol.get('encryption', DEFAULT_ENCRYPTION))
@@ -511,11 +512,9 @@ def negotiate_ipsec(device_sessions: dict, initiator_id: str) -> Dict[str, Negot
             if pdt in ('sir', 'srs', 'yamaha', 'fortigate'):
                 peer_d = _sir_tunnel_info(peer_state, remote_ip, local_ip)
                 peer_ike_ok = getattr(peer_state, 'ike_enabled', False)
-                peer_ipsec_ok = getattr(peer_state, 'ipsec_enabled', False)
             else:  # Cisco IOS / ASA
                 peer_d = _cisco_peer_info(peer_state, remote_ip, local_ip)
                 peer_ike_ok   = bool(peer_d and peer_d.get('isakmp_enabled'))
-                peer_ipsec_ok = True  # crypto map があれば OK
 
             if not peer_d:
                 local_t.update({'status': 'wait', 'phase1': 'LARVAL'})

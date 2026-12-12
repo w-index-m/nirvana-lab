@@ -444,7 +444,6 @@ async def test_ospf():
     await asyncio.sleep(6)
 
     n1 = ospf_engine.nodes.get('nx1', {})
-    n2 = ospf_engine.nodes.get('nx2', {})
 
     section("ネイバー確立確認")
     nbr_full = any(v.state == 'Full' for v in n1.get('neighbors', {}).values())

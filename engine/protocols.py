@@ -1760,9 +1760,6 @@ class OspfEngine:
         src_hostname = msg.get('src_hostname', src_id)
         router_id = msg.get('router_id', src_id)
         area_id = msg.get('area_id')
-        src_priority = msg.get('priority', 1)
-        src_dr = msg.get('dr')
-        src_bdr = msg.get('bdr')
 
         # 802.1Qタグ不一致 → 実機ではフレームが受信側で捨てられる
         if src_id and not vnet.vlan_tags_compatible(receiver_id, src_id):
@@ -1951,7 +1948,6 @@ class OspfEngine:
         n['dr'] = dr_candidate['device_id']
         n['bdr'] = bdr_candidate['device_id'] if bdr_candidate else None
         if prev_dr != n['dr']:
-            role = 'DR' if n['dr'] == device_id else 'non-DR'
             await vnet.send_to(device_id, {
                 'type': 'ospf_log',
                 'message': vendor_log.ospf_dr_elected(
@@ -2081,7 +2077,6 @@ class OspfEngine:
         for nid, nbr in n['neighbors'].items():
             if nbr.state != 'Full':
                 continue
-            nbr_node = self.nodes.get(nid, {})
             dr = n.get('dr')
             if dr:
                 # Broadcast ネットワーク → Transit リンク
@@ -2705,8 +2700,6 @@ class OspfEngine:
         if not n or not n['enabled']:
             return '% OSPF is not configured on this device.'
         passive = self.passive_ifaces.get(device_id, set())
-        dr_str = n['dr'] if n['dr'] else 'none'
-        bdr_str = n['bdr'] if n['bdr'] else 'none'
         is_dr = (n['dr'] == device_id)
         is_bdr = (n['bdr'] == device_id)
         role = 'DR' if is_dr else ('BDR' if is_bdr else 'DROther')
@@ -4270,10 +4263,8 @@ class StpEngine:
             root_cost + port['cost'] < receiver['root_path_cost']
         )
         if better_root or same_root_better_cost:
-            prev_root = receiver['root_bridge_id']
             receiver['root_bridge_id'] = root_bid
             receiver['root_path_cost'] = root_cost + port['cost']
-            src_hostname = msg.get('src_hostname', src_id)
             if better_root:
                 await vnet.send_to(receiver_id, {
                     'type': 'stp_log',
@@ -4430,7 +4421,6 @@ class StpEngine:
             return
 
         was_root_port = (down_port['role'] == 'ROOT')
-        was_alt_port = (down_port['role'] == 'ALTERNATE')
         del n['ports'][down_port_name]
 
         await vnet.send_to(device_id, {
@@ -9123,7 +9113,6 @@ class VrrpEngine:
         group_id = msg.get('group_id')
         src_id = msg.get('src_id')
         peer_priority = msg.get('priority', 100)
-        peer_state = msg.get('state', 'Init')
 
         g = self.vrrp.get(receiver_id, {}).get(group_id)
         if not g:
@@ -9136,7 +9125,6 @@ class VrrpEngine:
             g.peer_priority = peer_priority
 
         my_priority = g.priority
-        prev_state = g.state
 
         if g.state == 'Init':
             # 初回受信→選出
@@ -9267,7 +9255,6 @@ class VrrpEngine:
         g = self.vrrp.get(device_id, {}).get(group_id)
         if not g or g.state != 'Master':
             return
-        prev = g.state
         g.state = 'Init'
         if g.hello_task:
             g.hello_task.cancel()
@@ -9559,7 +9546,6 @@ class VrrpEngine:
             return '% VRRP is not configured on this device.'
         lines = []
         for gid, g in sorted(groups.items()):
-            elapsed = int(time.time() - g.advert_time) if g.advert_time else 0
             lines.append(f'GigabitEthernet0/0/0 - Group {gid}')
             lines.append(f'  State is {g.state}')
             lines.append(f'  Virtual IP address is {g.vip}')
@@ -10725,11 +10711,6 @@ class VpcEngine:
             return '% vPC not configured. Use: feature vpc → vpc domain <id>'
         if not self.feature_enabled.get(device_id):
             return '% vPC feature not enabled. Use: feature vpc'
-
-        peer_id = self.peers.get(device_id)
-        peer_role = 'N/A'
-        if peer_id and peer_id in self.domains:
-            peer_role = self.domains[peer_id].role
 
         # 実機は「Peer status」と「vPC keep-alive status」で別々の文言を使う
         # （同じ内部状態でもフィールドごとに表現が異なる）。以前はどちらも
@@ -12203,7 +12184,6 @@ class NxosMessageEngine:
         """
         %BGP-5-ADJCHANGE: bgp-65001 [default] neighbor 10.0.0.2 (AS 65002) Up
         """
-        local_as = 0
         return self._fmt(hostname, 'BGP', 5, 'ADJCHANGE',
                          f'neighbor {neighbor} (AS {remote_as}) {state}')
 

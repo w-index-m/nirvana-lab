@@ -217,7 +217,7 @@ class TestDeviceAndAlertLifecycle:
         body_str = _json.dumps({'name': 'lm-test-device', '_device_id': 'lm-test'})
         r = client.post('/santaba/rest/device/devices', content=body_str,
                         headers=_lm_headers('POST', '/device/devices', body_str))
-        lm_id = r.json()['id']
+        r.json()['id']
 
         r = client.get('/santaba/rest/alert/alerts',
                        headers=_lm_headers('GET', '/alert/alerts'))

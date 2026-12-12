@@ -353,7 +353,6 @@ class NtpClient:
         """NTPサーバー全員にリクエストを1回送信、結果リストを返す"""
         servers = self._servers.get(device_id, [])
         results = []
-        loop = asyncio.get_running_loop()
         for s in servers:
             ok = await send_ntp_request_async(s['host'], s.get('port', 123))
             results.append({'host': s['host'], 'sent': ok})
