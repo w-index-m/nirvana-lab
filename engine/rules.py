@@ -621,6 +621,8 @@ CONFIG_SUBMODES = {
     "config-vs-domain":        ("config",            ()),
     "config-vpc-domain":       ("config",            ()),
     "config-dhcp":             ("config",            ('_dhcp_pool',)),
+    "config-vrf":              ("config",            ('_vrf_name',)),
+    "config-vrf-af":           ("config-vrf",        ()),
     "config-tftp-file":        ("config",            ('_tftp_file',)),
     "config-dhcpv6":           ("config",            ('_dhcpv6_pool',)),
     "config-bba":              ("config",            ('_bba_group',)),
@@ -1438,6 +1440,9 @@ class RuleEngine:
             return self._show_switch_detail(state)
         if re.match(r'^show\s+switch', c):
             return self._show_switch(state)
+
+        if state.device_type in ('catalyst', 'cisco') and re.match(r'^show\s+(ip\s+)?vrf$', c):
+            return self._ios_show_vrf(state)
 
         # ── IOS Management（3.2章）──
         if re.match(r'^show\s+ntp\s+status', c):
@@ -2479,7 +2484,9 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
             L.append(f"  Hardware is Gigabit Ethernet, address is {mac} (bia {mac})")
             if desc:
                 L.append(f"  Description: {desc}")
-            L.append("  MTU 1500 bytes, BW 1000000 Kbit/sec, DLY 10 usec,")
+            _mtu = iface.get("mtu", 1500)
+            _bw = (int(speed) * 1000) if str(speed).isdigit() else 1000000
+            L.append(f"  MTU {_mtu} bytes, BW {_bw} Kbit/sec, DLY 10 usec,")
             L.append("     reliability 255/255, txload 1/255, rxload 1/255")
             L.append("  Encapsulation ARPA, loopback not set")
             L.append("  Keepalive set (10 sec)")
@@ -6529,6 +6536,46 @@ Configuration Revision            : 5"""
         # 実装がApresia専用ハンドラにしか無く、Cisco/Catalystでは
         # _cmd_config 末尾の「不明な設定コマンドは静かに受け付け」に
         # 落ちて黙って捨てられていた（既定の説明のまま残る）。
+        # IOS: speed / duplex / mtu。以前は受け付けるだけで show interfaces は
+        # 1500 bytes・Auto のままだった。running-config にも同じ行を出す。
+        if (state.mode == 'config-if' and state.current_if
+                and state.device_type in ('catalyst', 'cisco')):
+            _ifd = state.interfaces.setdefault(state.current_if, {})
+            m_spd = re.match(r'^(no\s+)?(speed|duplex|mtu)(?:\s+(\S+))?$', c)
+            if m_spd and (m_spd.group(1) or m_spd.group(3)):
+                key, val = m_spd.group(2), m_spd.group(3)
+                if m_spd.group(1):
+                    _ifd.pop(key, None)
+                elif key == 'speed' and val in ('10', '100', '1000', '2500', '5000',
+                                                '10000', 'auto'):
+                    _ifd['speed'] = val
+                elif key == 'duplex' and val in ('full', 'half', 'auto'):
+                    _ifd['duplex'] = val
+                elif key == 'mtu' and val.isdigit() and 1500 <= int(val) <= 9216:
+                    _ifd['mtu'] = int(val)
+                else:
+                    return self._cmd_error(cmd.strip(), state, reason='invalid',
+                                           position=len(cmd.strip()) - len(val))
+                _remember_unmodeled_config(state, cmd.strip())
+                return ""
+            m_vrf_if = re.match(r'^(no\s+)?vrf\s+forwarding(?:\s+(\S+))?$', cmd.strip(), re.I)
+            if m_vrf_if:
+                if m_vrf_if.group(1):
+                    _ifd.pop('vrf', None)
+                elif m_vrf_if.group(2) in getattr(state, 'vrfs', {}):
+                    _ifd['vrf'] = m_vrf_if.group(2)
+                else:
+                    return f"% VRF {m_vrf_if.group(2)} not configured."
+                _remember_unmodeled_config(state, cmd.strip())
+                return ""
+
+        # IOS: vrf definition <name>（VRF-lite の定義）。以前は受け付けるだけで
+        # show vrf が Invalid になっていた。経路表の分離までは再現しない。
+        if state.device_type in ('catalyst', 'cisco'):
+            vrf_out = self._ios_vrf_config(cmd, c, state)
+            if vrf_out is not None:
+                return vrf_out
+
         if state.mode == 'config-if' and state.current_if:
             _if = state.current_if
             m_desc = re.match(r'^description\s+(.+)$', cmd.strip(), re.I)
@@ -6767,6 +6814,7 @@ Configuration Revision            : 5"""
             m = re.match(r'^spanning-tree\s+mode\s+(\S+)', c)
             if m:
                 state.stp["mode"] = m.group(1)
+                state.stp["mode_configured"] = True
             return ""
 
         # Si-R: ether <group> <port> use <on|off>（マニュアル 4.1.2）
@@ -11652,6 +11700,22 @@ Key Version         : A
 
     # ─── IOS Management（3.2章）──────────────
     def _show_ntp_status(self, state):
+        # このエミュレータは NTP で時刻を合わせないので、サーバーを設定しても
+        # 同期はしない（実機で応答が無いときと同じ表示）。以前は設定に関係なく
+        # 192.168.1.1 に同期済みという固定の表示だった。
+        if state.device_type in ('catalyst', 'cisco'):
+            if not _configured_ntp_servers(state):
+                return '%NTP is not enabled.'
+            return ("Clock is unsynchronized, stratum 16, no reference clock\n"
+                    "nominal freq is 250.0000 Hz, actual freq is 250.0000 Hz, precision is 2**10\n"
+                    "ntp uptime is 0 (1/100 of seconds), resolution is 4000\n"
+                    "reference time is 00000000.00000000 (00:00:00.000 UTC Mon Jan 1 1900)\n"
+                    "clock offset is 0.0000 msec, root delay is 0.00 msec\n"
+                    "root dispersion is 0.00 msec, peer dispersion is 0.00 msec\n"
+                    "loopfilter state is 'NSET' (Never set), drift is 0.000000000 s/s")
+        return self._show_ntp_status_sample()
+
+    def _show_ntp_status_sample(self):
         return ("Clock is synchronized, stratum 3, reference is 192.168.1.1\n"
                 "nominal freq is 250.0000 Hz, actual freq is 250.0001 Hz, precision is 2**10\n"
                 "ntp uptime is 3600 (1/100 of seconds), resolution is 4004\n"
@@ -11661,6 +11725,15 @@ Key Version         : A
                 "loopfilter state is 'CTRL' (Normal Controlled Loop), drift is 0.000000001 s/s")
 
     def _show_ntp_associations(self, state):
+        if state.device_type in ('catalyst', 'cisco'):
+            servers = _configured_ntp_servers(state)
+            if not servers:
+                return '%NTP is not enabled.'
+            lines = ["  address         ref clock       st   when   poll reach  delay  offset   disp"]
+            for srv in servers:
+                lines.append(f" ~{srv:<15} .INIT.          16      -     64    0  0.000   0.000 15937.")
+            lines.append("* sys.peer, # selected, + candidate, - outlyer, x falseticker, ~ configured")
+            return "\n".join(lines)
         lines = [
             "  address         ref clock       st   when   poll reach  delay  offset   disp",
             "*~192.168.1.1    .GPS.           1   58     64  377     1.0    0.50    1.75",
@@ -12159,6 +12232,83 @@ Key Version         : A
         return None
 
     
+    # ─── IOS VRF-lite（vrf definition）─────────────
+    def _ios_vrf_config(self, cmd, c, state):
+        vrfs = state.__dict__.setdefault('vrfs', {})
+        m = re.match(r'^(no\s+)?(?:vrf\s+definition|ip\s+vrf)\s+(\S+)$', cmd.strip(), re.I)
+        if m and state.mode == 'config':
+            name = m.group(2)
+            if m.group(1):
+                vrfs.pop(name, None)
+                return ""
+            vrfs.setdefault(name, {'rd': '', 'afs': [], 'description': '',
+                                   'route_targets': []})
+            state._vrf_name = name
+            state.mode = 'config-vrf'
+            return ""
+        if state.mode not in ('config-vrf', 'config-vrf-af'):
+            return None
+        v = vrfs.get(getattr(state, '_vrf_name', ''), None)
+        if v is None:
+            return None
+        if state.mode == 'config-vrf-af':
+            if c == 'exit-address-family':
+                state.mode = 'config-vrf'
+                return ""
+            m_rt = re.match(r'^route-target\s+(import|export|both)\s+(\S+)$', c)
+            if m_rt:
+                v['route_targets'].append((v['afs'][-1] if v['afs'] else 'ipv4',
+                                           m_rt.group(1), m_rt.group(2)))
+                return ""
+            return None
+        m_rd = re.match(r'^rd\s+(\S+)$', c)
+        if m_rd:
+            if v['rd'] and v['rd'] != m_rd.group(1):
+                return f"% Can't change RD of VRF {state._vrf_name}; remove the VRF first"
+            v['rd'] = m_rd.group(1)
+            return ""
+        m_af = re.match(r'^address-family\s+(ipv4|ipv6)(?:\s+unicast)?$', c)
+        if m_af:
+            if m_af.group(1) not in v['afs']:
+                v['afs'].append(m_af.group(1))
+            state.mode = 'config-vrf-af'
+            return ""
+        m_desc = re.match(r'^description\s+(.+)$', cmd.strip(), re.I)
+        if m_desc:
+            v['description'] = m_desc.group(1).strip()
+            return ""
+        return None
+
+    def _ios_show_vrf(self, state):
+        vrfs = getattr(state, 'vrfs', {}) or {}
+        if not vrfs:
+            return ""
+        lines = ["  Name                             Default RD            Protocols   Interfaces"]
+        for name, v in sorted(vrfs.items()):
+            ifs = [n for n, i in state.interfaces.items() if i.get('vrf') == name]
+            protos = ','.join(v['afs'])
+            rd = v['rd'] or '<not set>'
+            lines.append(f"  {name:<32} {rd:<21} {protos:<11} {' '.join(ifs)}".rstrip())
+        return "\n".join(lines)
+
+    def ios_vrf_running_config(self, state):
+        lines = []
+        for name, v in sorted((getattr(state, 'vrfs', {}) or {}).items()):
+            lines.append(f"vrf definition {name}")
+            if v.get('description'):
+                lines.append(f" description {v['description']}")
+            if v.get('rd'):
+                lines.append(f" rd {v['rd']}")
+            for af in v.get('afs', []):
+                lines.append(" !")
+                lines.append(f" address-family {af}")
+                for af2, kind, rt in v.get('route_targets', []):
+                    if af2 == af:
+                        lines.append(f"  route-target {kind} {rt}")
+                lines.append(" exit-address-family")
+            lines.append("!")
+        return lines
+
     # ─── 作り込んでいない設定コマンドの扱い ─────────
     _RAW_DATA_MODES = frozenset({'config-ssh-pubkey-key'})
     _UNMODELED_CHECK_TYPES = ('catalyst', 'cisco', 'nexus', 'sir', 'srs', 'apresia')
@@ -13216,3 +13366,12 @@ def _end_index(lines, end_marker):
     while n > 0 and not lines[n - 1].strip():
         n -= 1
     return n
+
+
+def _configured_ntp_servers(state):
+    servers = []
+    for section, line in getattr(state, 'unmodeled_config', None) or []:
+        m = re.match(r'^ntp\s+server\s+(?:vrf\s+\S+\s+)?(\S+)', line, re.I)
+        if not section and m and m.group(1) not in servers:
+            servers.append(m.group(1))
+    return servers

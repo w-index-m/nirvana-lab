@@ -1185,13 +1185,17 @@ class TestMiscAdvanced:
         assert 'Stack Port' in out or 'Active' in out
 
     def test_show_ntp_status(self, fresh_engines):
-        """show ntp status にsynchronizedが出る"""
+        """show ntp status: NTPサーバ未設定なら実機同様「無効」、設定後は
+        状態を出す（このエミュレータは時刻同期しないので unsynchronized）。
+        以前は何も設定していなくても同期済みの見本を出していた"""
         import sys; sys.path.insert(0,'..')
         from engine.rules import DeviceState, RuleEngine
         eng = RuleEngine()
         state = DeviceState('catalyst','SW1')
+        assert 'NTP is not enabled' in eng.process('show ntp status', state)
+        state.unmodeled_config = [('', 'ntp server 10.0.0.5')]
         out = eng.process('show ntp status', state)
-        assert 'synchronized' in out or 'stratum' in out
+        assert 'unsynchronized' in out and 'stratum' in out
 
     def test_show_port_security(self, fresh_engines):
         """show port-security にMaxSecureAddrが出る"""
