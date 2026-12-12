@@ -185,3 +185,20 @@ class TestEigrpNexus:
             ])
         assert _wait(lambda: '10.93.1.2' in _cli('eig-nx2', 'show ip eigrp neighbors')), \
             _cli('eig-nx2', 'show ip eigrp neighbors')
+
+
+class TestEigrpConfiguredWithoutNetwork:
+    """router eigrp だけ入れて network 文がまだの状態。実機は見出しだけを出す。"""
+
+    def test_header_only_before_network_statement(self):
+        _dev('EH1', 'cisco')
+        _run('EH1', ['enable', 'configure terminal', 'router eigrp 77', 'end'])
+        out = _cli('EH1', 'show ip eigrp neighbors')
+        assert 'not configured' not in out
+        assert 'EIGRP-IPv4 Neighbors for AS(77)' in out
+        topo = _cli('EH1', 'show ip eigrp topology')
+        assert 'EIGRP-IPv4 Topology Table for AS(77)' in topo
+        intf = _cli('EH1', 'show ip eigrp interfaces')
+        assert 'EIGRP-IPv4 Interfaces for AS(77)' in intf
+        for text in (out, topo):
+            assert 'ネイバーなし' not in text and '経路なし' not in text
