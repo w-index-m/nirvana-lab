@@ -20,7 +20,7 @@ const THEME = {
 const HEX = THEME.colors;
 // Usage: node tools/decks/ai_driven_network_lab_deck.js [out.pptx]
 //        python3 tools/decks/fixfont_meiryo.py out.pptx   (sets the East Asian font to Meiryo)
-// English version: python3 tools/decks/ai_driven_network_lab_en.py writes ai_driven_network_lab_en_deck.js
+// English version: python3 tools/decks/ai_driven_network_lab_en.py writes ai_driven_network_lab_deck_en.js
 const REPO = path.resolve(__dirname, "..", "..");
 const NB = path.join(REPO, "docs", "images", "neighbor-check") + path.sep;
 const IMG = path.join(REPO, "docs", "images") + path.sep;

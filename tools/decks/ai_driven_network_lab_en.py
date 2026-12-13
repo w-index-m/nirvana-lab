@@ -2,12 +2,12 @@
 
 EN lists the English text for each Japanese string literal in
 ai_driven_network_lab_deck.js, in order of first appearance. Running this
-file writes ai_driven_network_lab_en_deck.js; build it the same way as the
+file writes ai_driven_network_lab_deck_en.js; build it the same way as the
 Japanese deck:
 
     python3 tools/decks/ai_driven_network_lab_en.py
-    node tools/decks/ai_driven_network_lab_en_deck.js docs/ai-driven-network-lab-en.pptx
-    python3 tools/decks/fixfont_meiryo.py docs/ai-driven-network-lab-en.pptx
+    node tools/decks/ai_driven_network_lab_deck_en.js docs/ai-driven-network-lab.en.pptx
+    python3 tools/decks/fixfont_meiryo.py docs/ai-driven-network-lab.en.pptx
 """
 EN = [
 "メイリオ",
@@ -299,7 +299,7 @@ import os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "ai_driven_network_lab_deck.js")
-DST = os.path.join(HERE, "ai_driven_network_lab_en_deck.js")
+DST = os.path.join(HERE, "ai_driven_network_lab_deck_en.js")
 LIT = r'"((?:[^"\\\n]|\\.)*)"'
 JP = r"[\u3040-\u30ff\u4e00-\u9fff\uff01-\uff60\u2460-\u2473]"
 
@@ -315,7 +315,7 @@ def main():
         t = table.get(m.group(1))
         return '"' + t.replace('"', '\\"') + '"' if t is not None else m.group(0)
 
-    s = re.sub(LIT, rep, s).replace('"ai-driven-network-lab.pptx"', '"ai-driven-network-lab-en.pptx"')
+    s = re.sub(LIT, rep, s).replace('"ai-driven-network-lab.pptx"', '"ai-driven-network-lab.en.pptx"')
     open(DST, "w", encoding="utf-8").write(s)
     print("wrote", DST)
 
