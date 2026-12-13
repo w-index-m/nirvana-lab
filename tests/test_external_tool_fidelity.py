@@ -142,7 +142,7 @@ class TestOspfMultiAreaAbr:
         return client
 
     def test_abr_adjacency_on_backbone_link(self, lab):
-        o1, o2 = self.o1, self.o2
+        o1, _o2 = self.o1, self.o2
         out = _cli(lab, o1, 'show ip ospf neighbor')
         assert re.search(r'10\.229\.12\.2\s+1\s+FULL|10\.229\.12\.2\s+1\s+Full', out)
 
@@ -154,20 +154,20 @@ class TestOspfMultiAreaAbr:
         assert re.search(r'^O\s+10\.229\.1\.0/24', out2, re.M)
 
     def test_show_ip_ospf_interface_area_per_interface(self, lab):
-        o1, o2 = self.o1, self.o2
+        _o1, o2 = self.o1, self.o2
         out = _cli(lab, o2, 'show ip ospf interface brief')
         assert 'Internet Address 10.229.12.2/30, Area 0.0.0.0' in out
         assert 'Internet Address 10.229.2.1/24, Area 0.0.0.1' in out
 
     def test_running_config_area_per_network_as_entered(self, lab):
-        o1, o2 = self.o1, self.o2
+        _o1, o2 = self.o1, self.o2
         rc = _cli(lab, o2, 'show running-config')
         assert 'network 10.229.12.0 0.0.0.3 area 0\n' in rc + '\n'
         assert 'network 10.229.2.0 0.0.0.255 area 1' in rc
         assert 'area 0.0.0.0' not in rc
 
     def test_dead_time_counts_down_from_last_hello(self, lab):
-        o1, o2 = self.o1, self.o2
+        o1, _o2 = self.o1, self.o2
         out = _cli(lab, o1, 'show ip ospf neighbor')
         m = re.search(r'10\.229\.12\.2\s+\d+\s+\S+\s+(\d\d):(\d\d):(\d\d)', out)
         assert m, out

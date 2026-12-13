@@ -196,10 +196,10 @@ def _show_session_detail(state, ifname: str) -> str:
            f'         IPv4 Address:  {s.get("ip") or "Unknown"}',
            f'            User-Name:  {s["user"]}',
            f'               Status:  {s["status"]}',
-           f'               Domain:  DATA',
-           f'       Oper host mode:  single-host',
-           f'     Oper control dir:  both',
-           f'      Session timeout:  N/A',
+           '               Domain:  DATA',
+           '       Oper host mode:  single-host',
+           '     Oper control dir:  both',
+           '      Session timeout:  N/A',
            f'    Common Session ID:  {s["session_id"]}',
            f'      Acct Session ID:  {s.get("acct_session_id") or "Unknown"}',
            f'           EAP Method:  {s.get("eap_desc", "")}',
@@ -222,8 +222,8 @@ def _show_dot1x(state) -> str:
         out += [f'Dot1x Info for {ifname}', '-----------------------------------',
                 f'PAE                       = {"AUTHENTICATOR" if p.get("pae") else "NONE"}',
                 f'PortControl               = {(p.get("port_control") or "force-authorized").upper()}',
-                f'ControlDirection          = Both',
-                f'HostMode                  = SINGLE_HOST',
+                'ControlDirection          = Both',
+                'HostMode                  = SINGLE_HOST',
                 f'Status                    = {s["status"].upper() if s else "UNAUTHORIZED"}', '']
     return '\n'.join(out).rstrip()
 
@@ -446,11 +446,11 @@ def _show_client_detail(state, mac_q: str) -> str:
                 f'WLAN Profile Name: {cl["wlan"]}',
                 f'Wireless LAN Network Name (SSID): {cl["ssid"]}',
                 f'Policy Profile : {cl["policy"]}',
-                f'Client State : Associated',
+                'Client State : Associated',
                 f'Policy Manager State: {cl["state"]}',
                 f'VLAN : {cl["vlan"]}',
-                f'Policy Type : WPA2',
-                f'Encryption Cipher : CCMP (AES)',
+                'Policy Type : WPA2',
+                'Encryption Cipher : CCMP (AES)',
                 f'Authentication Key Management : {"802.1x" if cl["method"] == "Dot1x" else "PSK"}',
                 f'EAP Type : {cl.get("eap_desc") or "Not Applicable"}',
                 f'AAA Override Passed : {"Yes" if cl.get("aaa_override_applied") else "No"}',
@@ -623,7 +623,7 @@ def _nm_device_status(device_id, state) -> str:
         st = 'connected' if con else ('disconnected' if typ == 'wifi' or state.interfaces[ifname].get('ip')
                                       else 'unavailable')
         if typ == 'ethernet' and not con and state.interfaces[ifname].get('ip'):
-            st, con = 'connected', f'Wired connection 1'
+            st, con = 'connected', 'Wired connection 1'
         out.append(f'{ifname:<7} {typ:<9} {st:<13} {con or "--"}')
     out.append(f'{"lo":<7} {"loopback":<9} {"unmanaged":<13} --')
     return '\n'.join(out)

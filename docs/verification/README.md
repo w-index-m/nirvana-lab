@@ -14,6 +14,8 @@
 
 再実行: `python3 tools/verification/scenario_report.py all [--devices N]`(1シナリオずつエミュレータを立ち上げ直して実行。ライブのエミュレータや全体テストとは同時に動かさない)
 
+経路の非対称チェックと OSPF NSSA(ABR の変換・no-summary): [path-symmetry-nssa.md](path-symmetry-nssa.md)(✅ 15/15。`python3 tools/verification/path_symmetry_nssa_live.py`)
+
 台数を変えた例: [Catalyst × OSPF 4台](catalyst-ospf-4dev.md)(`--devices 4`。アドレスとリンクは台数から自動で割り当て)
 
 ## 各レポートの見方

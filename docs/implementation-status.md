@@ -8,10 +8,10 @@
 |--------|---------|--------|------|
 | **1-1. BGP Community 属性** | ✅ **完了** | 2026-08-30 | route-map set community + send-community neighbor |
 | **1-2. distribute-list CLI** | ✅ **完了** | 2026-08-30 | RIP（既存）+ OSPF SPF結果へのフィルタ適用 |
-| **1-3. OSPF NSSA** | ⏳ 計画中 | TBD | マルチエリア LSA Type 7 変換 |
+| **1-3. OSPF NSSA** | ✅ **完了** | 2026-09-04 / 2026-12-12 | N2 表示、ABR の Type-7→Type-5 変換、no-summary（docs/ospf-nssa.md） |
 | **1-4. Big-IP Test Tool** | ✅ **完了** | 2026-08-30 | Pool/VIP/Member 管理テスト 7 シナリオ |
 
-**完了率: 3/4 (75%)** → 次は 1-3 (OSPF NSSA) を実装予定
+**完了率: 4/4 (100%)**
 
 ---
 

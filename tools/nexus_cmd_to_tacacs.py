@@ -12,6 +12,9 @@ TACACS+サーバーに「コマンド認可(authorize)」「アカウンティ�
 サーバー（tools/... で起動したtac_plus-ng等）へ転送し、サーバー側の
 ログ(author.log/accounting.log)に記録されることを確認できる。
 
+必要なもの(requirements.txt には入っていない。このツールだけで使う):
+  pip install tacacs_plus
+
 使い方:
   # コマンド認可+アカウンティング(操作ログ相当)
   python tools/nexus_cmd_to_tacacs.py \
@@ -30,11 +33,17 @@ TACACS+サーバーに「コマンド認可(authorize)」「アカウンティ�
 import argparse
 import sys
 
-from tacacs_plus.client import TACACSClient
-from tacacs_plus.flags import TAC_PLUS_ACCT_FLAG_START, TAC_PLUS_ACCT_FLAG_STOP
+try:
+    from tacacs_plus.client import TACACSClient
+    from tacacs_plus.flags import TAC_PLUS_ACCT_FLAG_START, TAC_PLUS_ACCT_FLAG_STOP
+except ImportError:  # このツールだけで使うパッケージ。無ければ main() で案内する
+    TACACSClient = None
+    TAC_PLUS_ACCT_FLAG_START = TAC_PLUS_ACCT_FLAG_STOP = None
+
+MISSING_PACKAGE_MESSAGE = '❌ tacacs_plus が入っていません。先に pip install tacacs_plus を実行してください'
 
 
-def send_command_accounting(client: TACACSClient, args) -> int:
+def send_command_accounting(client: 'TACACSClient', args) -> int:
     """コマンド認可(authorize) + アカウンティング(操作ログ相当)"""
     cmd_parts = args.command.split()
     cmd_name = cmd_parts[0]
@@ -64,7 +73,7 @@ def send_command_accounting(client: TACACSClient, args) -> int:
     return 0
 
 
-def send_session_accounting(client: TACACSClient, args) -> int:
+def send_session_accounting(client: 'TACACSClient', args) -> int:
     """ログイン(EXEC start)/ログアウト(EXEC stop)のアカウンティング
     (aaa accounting default group <name> 相当)"""
     session_args = [b'service=shell', b'task_id=1']
@@ -99,6 +108,10 @@ def main():
     if not args.command and not args.session:
         print('❌ --command か --session のどちらかを指定してください', file=sys.stderr)
         return 1
+
+    if TACACSClient is None:
+        print(MISSING_PACKAGE_MESSAGE, file=sys.stderr)
+        return 2
 
     client = TACACSClient(args.tacacs_host, args.tacacs_port, args.tacacs_key, timeout=5)
 

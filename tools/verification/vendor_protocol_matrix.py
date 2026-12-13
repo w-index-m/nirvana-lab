@@ -238,7 +238,6 @@ def run_stp(v):
     lks = [link_of(a, b), link_of(b, c), link_of(c, a)]
     check(scn, '正常: links API に3本 ok', all(lks) and all(x['state'] == 'ok' for x in lks), [x and x['state'] for x in lks])
     # 障害: ブロックしていないリンク(ルート A の A-B)を落とす → 迂回
-    blk_dev = blk[0] if blk else c
     shut(v, a, i0, True)
     time.sleep(8)
     st2 = {d: cli(d, 'show spanning-tree') for d in ids}

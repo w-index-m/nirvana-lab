@@ -36,7 +36,7 @@ except ImportError:
 # ルールベースエンジン
 import sys
 sys.path.insert(0, str(Path(__file__).parent))
-from engine.rules import RuleEngine, DeviceState, _expand_port_list
+from engine.rules import RuleEngine, DeviceState, _expand_port_list, merge_unmodeled_config
 from engine.protocols import (
     vnet, rip_engine, ospf_engine, bgp_engine, eigrp_engine, stp_engine, rib_engine,
     icmp_engine, ipv6_engine, redistribute, filter_engine, arp_engine, ipfilter_engine,
@@ -445,6 +445,54 @@ def _nac_persist_restore(state, dev_data: dict) -> None:
             state.interfaces['wlan0'] = {'ip': '', 'prefix': 0, 'status': 'down', 'speed': '', 'duplex': ''}
 
 
+# ルーティングプロセス設定(router ブロック)を保存・復元する装置タイプ。
+# IOS 形式の CLI でそのまま打ち直せるものに限る。
+_ROUTING_CLI_TYPES = ("cisco", "catalyst")
+_ROUTING_BLOCK_RE = re.compile(r"^router\s+(rip|ospf|bgp|eigrp)\b")
+
+
+def _extract_routing_cli(running_config: str) -> list:
+    """running-config から router rip/ospf/bgp/eigrp ブロックの行だけを取り出す。
+
+    ブロックは "router ..." 行から次の "!" 行(または字下げの無い行)の直前まで。
+    """
+    out, in_block = [], False
+    for line in (running_config or "").splitlines():
+        if _ROUTING_BLOCK_RE.match(line):
+            in_block = True
+            out.append(line.rstrip())
+            continue
+        if in_block:
+            if line.startswith(" ") and line.strip():
+                out.append(line.rstrip())
+            else:
+                in_block = False
+    return out
+
+
+async def _replay_routing_cli():
+    """_load_config() で読み込んだ router ブロックを CLI として打ち直す。
+
+    実リスナー起動後に呼ぶ(router ospf 投入で実OSPFリスナー、router bgp
+    投入で実BGPリスナーが起動済みかどうかを確かめる既存の仕組みに乗る)。
+    打ち直した後は装置のモードを起動直後の状態に戻す。
+    """
+    for dev_id, state in list(device_sessions.items()):
+        lines = getattr(state, "_pending_routing_cli", None)
+        if not lines:
+            continue
+        prev_mode = state.mode
+        try:
+            for cmd in ["enable", "configure terminal", *[ln.strip() for ln in lines], "end"]:
+                await cli_command({"device_id": dev_id, "command": cmd})
+            print(f"[Config] {dev_id} ルーティング設定を復元しました ({len(lines)}行)")
+        except Exception as e:
+            print(f"[Config] {dev_id} ルーティング設定の復元に失敗: {e}")
+        finally:
+            state.mode = prev_mode
+            state._pending_routing_cli = None
+
+
 def _save_config():
     """現在のデバイス設定・リンクをJSONに保存"""
     data = {"devices": {}, "links": []}
@@ -579,6 +627,21 @@ def _save_config():
                     "br_ipv6":         mape_srv.get("br_ipv6", ""),
                     "ports_per_user":  mape_srv.get("ports_per_user", 4096),
                 }
+        # Cisco/Catalyst のルーティングプロセス設定(router rip / ospf / bgp /
+        # eigrp)。RIP/OSPF/BGP エンジンの設定は今まで保存しておらず、
+        # 再起動すると running-config から router ブロックが消えていた
+        # (ルートインジェクター確認で発見)。running-config に表示される
+        # router ブロックをそのまま保存し、起動時に CLI として打ち直す。
+        if state.device_type in _ROUTING_CLI_TYPES:
+            # 起動直後でまだ打ち直していない装置は、読み込んだ行をそのまま残す
+            _rcli = getattr(state, "_pending_routing_cli", None) or []
+            if not _rcli:
+                try:
+                    _rcli = _extract_routing_cli(_build_running_config(dev_id, state))
+                except Exception as e:
+                    print(f"[Config] {dev_id} ルーティング設定の保存に失敗: {e}")
+            if _rcli:
+                dev_data["routing_cli"] = _rcli
         # BGP: 設定済みneighbor（トポロジー上ピア未解決でもrunning-config
         # に残すためのもの。実セッション状態はbgp_engine側が別途持つ）
         if getattr(state, "_bgp_configured_neighbors", None):
@@ -752,6 +815,9 @@ def _load_config():
             state.threat_detection = dev_data["threat_detection"]
         if dev_data.get("login_block"):
             state.login_block = dev_data["login_block"]
+        # router ブロックは実リスナー起動後に _replay_routing_cli() で打ち直す
+        if dev_data["type"] in _ROUTING_CLI_TYPES and dev_data.get("routing_cli"):
+            state._pending_routing_cli = list(dev_data["routing_cli"])
         if isinstance(dev_data.get("snmp_v3"), dict):
             state.snmp_v3 = dev_data["snmp_v3"]
         for _k in ("storm_control", "errdisable_recovery", "loopdetect"):
@@ -940,6 +1006,17 @@ def _load_config():
 _MAIN_LOOP = [None]
 
 
+# 投げっぱなしの非同期タスクの参照を持っておく。asyncio はタスクを弱参照でしか
+# 持たないため、参照が無いと実行の途中で回収されることがある。終わったら外す。
+_background_tasks: set = set()
+
+
+def _keep_task(task):
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global USE_OLLAMA, USE_GROQ, USE_MISTRAL, LLM_BACKEND, _LLM_CHAIN
@@ -948,6 +1025,13 @@ async def lifespan(app: FastAPI):
     # （このアプリは lifespan を使っているので @app.on_event("startup")
     #   は呼ばれない。そちらに書いてもループは None のままになる）
     _MAIN_LOOP[0] = asyncio.get_running_loop()
+    # NIRVANA_OPENSEARCH_URL があれば、アプリ自身のログ(エラー・API 記録)を OpenSearch へ送る
+    try:
+        from engine.opensearch_sink import install_from_env as _os_install
+        if _os_install():
+            print(f"[opensearch] アプリのログを {os.environ.get('NIRVANA_OPENSEARCH_URL')} へ送ります")
+    except Exception as _e:  # noqa: BLE001
+        print(f"[opensearch] 送信の準備に失敗: {_e}")
     # 優先順位: Groq(ローカルインストール不要・高速) > Mistral(Groqの
     # クォータ超過時のフォールバック) > Ollama(オフライン可だが
     # インストールが要る) > ルールベース(完全オフライン)。
@@ -989,7 +1073,7 @@ async def lifespan(app: FastAPI):
     link_sample_task = asyncio.create_task(_link_sample_loop())
     route_watch_task = asyncio.create_task(_route_watch_loop())
     l2loop_task = asyncio.create_task(_l2loop_loop())
-    ctrl_traffic_task = asyncio.create_task(_control_traffic_loop())  # noqa: F841  (BPDU/Hello/CDP/LLDP をカウンタへ)
+    ctrl_traffic_task = asyncio.create_task(_control_traffic_loop())  # BPDU/Hello/CDP/LLDP をカウンタへ
     valhalla_task = asyncio.create_task(_valhalla_alert_loop())
     board_task = asyncio.create_task(_board_loop())
     world_task = asyncio.create_task(_world_loop())
@@ -1028,6 +1112,8 @@ async def lifespan(app: FastAPI):
     ospf_responders = start_all_ospf_agents(device_sessions, _ospf_engine_instance)
     print(f"[OSPF] 実リスナー起動: {len(ospf_responders)}台 "
           f"({', '.join(ospf_responders.keys())})")
+    # 保存済みの router ブロックを打ち直す(実リスナー起動後に行う)
+    await _replay_routing_cli()
 
     _darknet_init()
     _nexus_init()
@@ -1045,8 +1131,11 @@ async def lifespan(app: FastAPI):
         pass
     link_sample_task.cancel()
     route_watch_task.cancel()
+    l2loop_task.cancel()
+    ctrl_traffic_task.cancel()
     valhalla_task.cancel()
     board_task.cancel()
+    world_task.cancel()
     auto_save_task.cancel()
     try:
         await auto_save_task
@@ -1065,6 +1154,25 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 #   セッショントークン有効期限: 10分（無操作時）
 # ══════════════════════════════════════════
 import secrets as _secrets
+import logging as _logging
+
+
+class _HideTokenInAccessLog(_logging.Filter):
+    """アクセスログの URL に入った ?token=... を伏せる。
+
+    WebSocket はヘッダーを付けられないため URL でトークンを受け付けるが、
+    そのままだとアクセスログにトークンが残る。"""
+    _pat = re.compile(r'([?&]token=)[^&\s"]*')
+
+    def filter(self, record):
+        if isinstance(record.args, tuple) and record.args:
+            record.args = tuple(self._pat.sub(r'\1***', a) if isinstance(a, str) else a for a in record.args)
+        elif isinstance(record.msg, str):
+            record.msg = self._pat.sub(r'\1***', record.msg)
+        return True
+
+
+_logging.getLogger("uvicorn.access").addFilter(_HideTokenInAccessLog())
 from fastapi import Response as _Response
 
 _AUTH_USER = os.environ.get("NETLAB_AUTH_USER", "admin")
@@ -1077,11 +1185,65 @@ _TOKEN_ABS_TTL = int(os.environ.get("NETLAB_TOKEN_TTL", str(12 * 3600)))  # 既�
 
 import hashlib as _hashlib
 
-# 署名用シークレット（環境変数で固定推奨。未設定でも固定既定値で再起動をまたいで有効）
-_TOKEN_SECRET = os.environ.get(
-    "NETLAB_SECRET",
-    "netlab-default-secret-change-me"
-).encode("utf-8")
+# 署名用シークレットの決め方（上から順に使う）:
+#   1. NETLAB_SECRET が設定されていればその値。
+#   2. NETLAB_AUTH_PASS が既定値以外なら、ユーザー名とパスワードから導出する。
+#      再起動をまたいでトークンが有効なまま、パスワードを知らない人は署名を作れない。
+#   3. どちらも無ければランダムな値を作り、アプリと同じフォルダの
+#      .netlab_secret に保存して使い回す（同時に起動した複数ワーカーでも共有）。
+#      以前のように公開ソースに書かれた固定値は使わない（誰でもトークンを偽造できたため）。
+_SECRET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".netlab_secret")
+
+
+def _load_or_create_secret_file(path: str) -> bytes | None:
+    try:
+        with open(path, "rb") as f:
+            data = f.read().strip()
+        if len(data) >= 32:
+            return data
+    except OSError:
+        pass
+    data = _secrets.token_hex(32).encode("ascii")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        return data
+    except FileExistsError:
+        # 別ワーカーが先に作った値を読む
+        try:
+            with open(path, "rb") as f:
+                existing = f.read().strip()
+            if len(existing) >= 32:
+                return existing
+        except OSError:
+            pass
+    except OSError:
+        pass
+    return None
+
+
+def _resolve_token_secret() -> tuple[bytes, str]:
+    env_secret = os.environ.get("NETLAB_SECRET", "")
+    if env_secret:
+        return env_secret.encode("utf-8"), "env"
+    if "NETLAB_AUTH_PASS" in os.environ and _AUTH_PASS != "admin":
+        derived = _hashlib.sha256(
+            f"netlab-token-v1|{_AUTH_USER}|{_AUTH_PASS}".encode("utf-8")).hexdigest()
+        return derived.encode("ascii"), "derived"
+    from_file = _load_or_create_secret_file(_SECRET_FILE)
+    if from_file:
+        return from_file, "file"
+    # ファイルに書けない環境ではプロセスごとの値（再起動で再ログインが必要）
+    return _secrets.token_hex(32).encode("ascii"), "random"
+
+
+_TOKEN_SECRET, _TOKEN_SECRET_SOURCE = _resolve_token_secret()
+
+if not _AUTH_DISABLED and _AUTH_USER == "admin" and _AUTH_PASS == "admin":
+    print("[auth] 警告: ログインが既定の admin / admin のままです。"
+          "公開する環境では NETLAB_AUTH_PASS（と NETLAB_SECRET）を設定してください。",
+          flush=True)
 
 def _sign(payload: str) -> str:
     import hmac as _hmac
@@ -1196,7 +1358,9 @@ async def logout(body: dict):
 
 
 @app.get("/api/session/refresh")
-async def session_refresh(token: str = ""):
+async def session_refresh(request: Request, token: str = ""):
+    # ヘッダー(X-Session-Token)を優先。URL の ?token= は古い画面のためだけに残す
+    token = request.headers.get("X-Session-Token", "") or token
     # 署名トークンを検証（サーバー再起動をまたいでも有効）。
     if _valid_token(token):
         return {"ok": True, "remaining": _SESSION_TTL}
@@ -2141,7 +2305,7 @@ async def cli_command(body: dict):
         reconcile_ports(device_id, state)
 
     # ── Si-R/SR-S: 投入した設定コマンドをキャプチャ（show running-config で忠実再現）──
-    if state.device_type in ('sir', 'srs'):
+    if state.device_type in ('sir', 'srs') and not str(output or '').startswith('%'):
         _capture_sir_config(state, command)
 
     # ── GRE トンネル: source/destination/ip設定後に対向を探して仮想隣接を確立 ──
@@ -3199,7 +3363,7 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
         return  # 有効化フラグ（次のコマンドで実設定）
     sir_vrrp = re.match(r'^lan\s+(\d+)\s+vrrp\s+group\s+(\d+)\s+id\s+(\d+)\s+(\d+)\s+([\d.]+)', c)
     if sir_vrrp:
-        gid, vrid, pri, vip = (int(sir_vrrp.group(2)), int(sir_vrrp.group(3)),
+        gid, _vrid, pri, vip = (int(sir_vrrp.group(2)), int(sir_vrrp.group(3)),
                                 int(sir_vrrp.group(4)), sir_vrrp.group(5))
         await vrrp_engine.vrrp_start(device_id, gid, vip, pri,
                                       interface=f'lan{sir_vrrp.group(1)}')
@@ -4468,10 +4632,16 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
         return
     # "area <id> nssa [no-summary]" / "area <id> stub [no-summary]"
     ospf_area_type = re.match(
-        r'^area\s+(\S+)\s+(nssa|stub)(?:\s+no-summary)?', c)
+        r'^area\s+(\S+)\s+(nssa|stub)(\s+no-summary)?', c)
     if ospf_area_type and getattr(state, '_routing_mode', '') == 'ospf':
         ospf_engine.set_area_type(device_id, ospf_area_type.group(1),
-                                  ospf_area_type.group(2))
+                                  ospf_area_type.group(2),
+                                  no_summary=bool(ospf_area_type.group(3)))
+        return
+    # "no area <id> nssa|stub"
+    no_area_type = re.match(r'^no\s+area\s+(\S+)\s+(nssa|stub)\b', c)
+    if no_area_type and getattr(state, '_routing_mode', '') == 'ospf':
+        ospf_engine.clear_area_type(device_id, no_area_type.group(1))
         return
 
     # ── BGP ──
@@ -4669,12 +4839,19 @@ async def handle_protocol_config(device_id: str, command: str, state: DeviceStat
     stp_mode = re.match(r'^spanning-tree\s+mode\s+(rapid-pvst|pvst|rstp|mst|stp)', c)
     if stp_mode:
         mode = 'rstp' if stp_mode.group(1) in ('rapid-pvst', 'rstp') else 'stp'
+        # 表示上のモード名（MST は STP エンジンでは 802.1D として動かすが、
+        # show spanning-tree summary には入れたモード名を出す。以前は
+        # "spanning-tree mode mst" でも "Switch is in stp mode" と出ていた）
+        _stp_display = {'rstp': 'rapid-pvst', 'stp': 'pvst'}.get(
+            stp_mode.group(1), stp_mode.group(1))
         # 既に "spanning-tree vlan X priority Y" などで優先度を設定済みなら維持する
         n = stp_engine.nodes.get(device_id)
         pri = getattr(state, '_stp_priority', None)
         if pri is None:
             pri = n['bridge_priority'] if (n and n.get('bridge_priority', 32768) != 32768) else 32768
         await stp_engine.start(device_id, hostname, mode, pri)
+        if device_id in stp_engine.nodes:
+            stp_engine.nodes[device_id]['display_mode'] = _stp_display
         return
     # Si-R: "stp mode disable|stp"（マニュアル5.1.1。rstpは実機には無いが
     # 後方互換のため許容しておく）
@@ -5438,8 +5615,12 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
         )
 
     # ── show running-config（プロトコル設定を反映した動的生成）──
+    # Si-R の show candidate-config も同じ内容を返す（このエミュレータは設定を
+    # 即時に反映するため候補と実行中が一致する）。以前は rules.py の固定の
+    # 見本（192.168.1.1/24 や wan 1 ppp…）を返していた。
     if re.match(r'^(show\s+(run(ning-config)?|start(up-config)?)|sh\s+run|wr\s+t)\b', c) \
-       or c in ('show run', 'sh run'):
+       or c in ('show run', 'sh run') \
+       or (state.device_type in ('sir', 'srs') and re.match(r'^show\s+candidate-config\s*$', c)):
         # show interfaces statusにPort-channelを追加（LACPで生成された論理IF）
         lag_ifaces = lacp_engine.get_show_interfaces_lines(device_id, state.device_type)
         for ifname, info in lag_ifaces.items():
@@ -5451,6 +5632,11 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
                     'desc': f'LACP {info["mode"]} ({",".join(m.replace("GigabitEthernet1/0/","Gi1/0/") for m in info["members"])})',
                     'type': 'EtherChannel',
                 }
+        # show running-config interface X: 実機はそのIFの設定ブロックだけを出す。
+        # これまでは引数を見ずに全体を返していた。
+        m_rif = re.match(r'^(?:show|sh)\s+run(?:ning-config)?\s+int\w*\s+(.+?)\s*$', c, re.I)
+        if m_rif and state.device_type in ('catalyst', 'cisco', 'arista', 'wlc', 'nexus'):
+            return _running_config_interface(device_id, state, m_rif.group(1))
         return _build_running_config(device_id, state)
 
     # ── prefix-list 表示 ──
@@ -5613,13 +5799,9 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
             lines.append('  Outgoing update filter list for all interfaces is not set')
             lines.append('  Incoming update filter list for all interfaces is not set')
             lines.append(f'  Router ID {on.get("router_id", "0.0.0.0")}')
-            _area_types = on.get('area_types', {})
-            _this_area = on.get('area_id', '0.0.0.0')
-            _kind = _area_types.get(_this_area, 'normal')
-            _counts = {'normal': 0, 'stub': 0, 'nssa': 0}
-            _counts[_kind] = 1
+            _counts = ospf_engine.area_counts(device_id)
             lines.append(
-                f'  Number of areas in this router is 1. '
+                f'  Number of areas in this router is {sum(_counts.values())}. '
                 f'{_counts["normal"]} normal {_counts["stub"]} stub '
                 f'{_counts["nssa"]} nssa')
             lines.append('  Distance: (default is 110)')
@@ -5756,6 +5938,9 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
     # ── 統合ルーティングテーブル（スタティック+動的、AD比較済み）──
     # スタティックルートか動的ルートがあればRIBエンジンの出力を使う
     if re.match(r'^show\s+ip\s+route\s+static', c):
+        # IOS系は実機と同じ「コード付きの経路表」をSだけに絞って出す
+        if state.device_type in ('catalyst', 'cisco'):
+            return rib_engine.format_show_ip_route_proto(device_id, 'static')
         return rib_engine.format_show_static(device_id)
     if re.match(r'^show\s+ip\s+route$', c) or re.match(r'^show\s+ip\s+route\s', c):
         has_static = bool(rib_engine.nodes.get(device_id, {}).get('static_routes'))
@@ -5804,6 +5989,12 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
         return ospf_engine.format_show_ospf_neighbor(device_id, device_sessions)
     if re.match(r'^show\s+ip\s+ospf\s+database', c):
         return ospf_engine.format_show_ospf_database(device_id)
+    # サフィックス無しの show ip ospf。以前は rules.py の固定テンプレート
+    # (エリア種別を見ない)が答えていた
+    if re.match(r'^show\s+ip\s+ospf\s*$', c) and state.device_type != 'sir':
+        _on = ospf_engine.nodes.get(device_id)
+        if _on and _on.get('enabled'):
+            return ospf_engine.format_show_ospf(device_id)
     if re.match(r'^show\s+ip\s+ospf\s+route', c):
         n = ospf_engine.nodes.get(device_id)
         if n and n.get('enabled'):
@@ -5872,11 +6063,14 @@ async def handle_protocol_show(device_id: str, command: str, state: DeviceState)
     m_stp_vlan = re.match(r'^show\s+spanning-tree\s+vlan\s+(\d+)', c)
     if m_stp_vlan:
         return stp_engine.format_show_spanning_tree_vlan(device_id, int(m_stp_vlan.group(1)))
-    if re.match(r'^show\s+spanning-tree', c):
+    if re.match(r'^show\s+spanning-tree', c) or (
+            state.device_type == 'apresia' and re.match(r'^show\s+stp\b', c)):
         n = stp_engine.nodes.get(device_id)
         if n and n.get('enabled'):
             if state.device_type == 'sir':
                 return _format_spanning_tree_sir(device_id, state)
+            if state.device_type == 'apresia':
+                return _format_spanning_tree_apresia(device_id)
             return stp_engine.format_show_spanning_tree(device_id)
 
     # MPLS(LDP)
@@ -6238,8 +6432,61 @@ def _capture_sir_config(state, command: str):
         _sir_event(state, 'CONFIG', f'configuration {"added" if is_new else "changed"}: {disp}')
 
 
+def _match_running_ifname(spec: str, state):
+    """`gi1/0/1` / `Gi 1/0/1` / `e1/1` / `vlan 10` のような短縮名を、
+    装置に実在するIF名へ合わせる。見つからなければ None。"""
+    def split(name):
+        m = re.match(r'^([A-Za-z][A-Za-z-]*)\s*(.*)$', name.strip())
+        return (m.group(1).lower(), m.group(2).replace(' ', '')) if m else (name.lower(), '')
+    if spec in state.interfaces:
+        return spec
+    want_kind, want_num = split(spec)
+    for existing in state.interfaces:
+        kind, num = split(existing)
+        if num == want_num and kind.startswith(want_kind):
+            return existing
+    return None
+
+
+def _running_config_interface(device_id: str, state, spec: str) -> str:
+    """running-config からそのIFの interface ブロックだけを抜き出す。"""
+    ifname = _match_running_ifname(spec, state)
+    if ifname is None:
+        return "% Invalid input detected at '^' marker."
+    full = _build_running_config(device_id, state)
+    block, inside = [], False
+    for line in full.splitlines():
+        if not inside:
+            if line.strip().lower() == f'interface {ifname}'.lower():
+                inside = True
+                block.append(line)
+            continue
+        if line[:1] in (' ', '\t'):
+            block.append(line)
+        else:
+            break
+    if not block:
+        block = [f'interface {ifname}']
+    if state.device_type == 'nexus':
+        return '\n'.join([f'!Command: show running-config interface {ifname}', ''] + block) + '\n'
+    body = '\n'.join(['!'] + block + ['end'])
+    return ('Building configuration...\n\n'
+            f'Current configuration : {len(body) + 1} bytes\n' + body + '\n')
+
+
 def _build_running_config(device_id: str, state) -> str:
     """プロトコルエンジンの状態を反映したrunning-configを生成"""
+    text = _build_running_config_base(device_id, state)
+    # 個別に作り込んでいない設定（ntp server, banner など）も、受け付けた
+    # 以上は running-config に出す。以前は黙って捨てていた。
+    if state.device_type in ('catalyst', 'cisco'):
+        text = merge_unmodeled_config(text, state, indent=' ', end_marker='end')
+    elif state.device_type == 'nexus':
+        text = merge_unmodeled_config(text, state, indent='  ', end_marker='! end')
+    return text
+
+
+def _build_running_config_base(device_id: str, state) -> str:
     is_cisco = state.device_type in ('catalyst', 'cisco', 'arista', 'wlc')
     is_apresia = state.device_type == 'apresia'
     is_nexus = state.device_type == 'nexus'
@@ -6291,9 +6538,14 @@ def _build_running_config(device_id: str, state) -> str:
         if vpc_engine.feature_enabled.get(device_id):
             lines.append('feature vpc')
         _on_feat = ospf_engine.nodes.get(device_id)
-        if _on_feat and _on_feat.get('enabled'):
-            lines.append('feature ospf')
         _nxf = getattr(state, 'nx_features', set())
+        # "feature ospf" だけ打って router ospf をまだ作っていない状態でも
+        # 実機は feature 行を出す。以前は OSPF エンジンが動くまで出なかった。
+        if (_on_feat and _on_feat.get('enabled')) or 'ospf' in _nxf:
+            lines.append('feature ospf')
+        for _f in ('interface-vlan', 'hsrp', 'pim', 'eigrp', 'dhcp', 'lldp', 'nxapi'):
+            if _f in _nxf:
+                lines.append(f'feature {_f}')
         if 'nv overlay' in _nxf:
             lines.append('feature nv overlay')
         if 'vn-segment-vlan-based' in _nxf:
@@ -6301,6 +6553,8 @@ def _build_running_config(device_id: str, state) -> str:
         if 'bgp' in _nxf:
             lines.append('feature bgp')
         lines.append('feature lacp')
+        if 'nxapi' in _nxf:
+            lines.append('feature nxapi')
         lines.append('')
         lines.append(f'hostname {state.hostname}')
         lines.append('')
@@ -6335,10 +6589,19 @@ def _build_running_config(device_id: str, state) -> str:
         # NX-OSはOSPFへの参加をインターフェース配下の
         # "ip router ospf <tag> area <area>" で指定するため、
         # インターフェース節が無いとOSPF設定を再現できない
+        _nx_ports = vlan_engine.ports.get(device_id, {})
         for ifname, iinfo in (getattr(state, 'interfaces', {}) or {}).items():
             body = []
-            if iinfo.get('description'):
-                body.append(f'  description {iinfo["description"]}')
+            # rules.py は description を 'desc' に入れる（以前はここが
+            # 'description' しか見ておらず、入れた説明が出なかった）
+            _nx_desc = iinfo.get('description') or iinfo.get('desc')
+            if _nx_desc:
+                body.append(f'  description {_nx_desc}')
+            _nx_port = _nx_ports.get(ifname)
+            if _nx_port is not None and getattr(_nx_port, 'mode', '') == 'trunk':
+                body.append('  switchport mode trunk')
+            elif _nx_port is not None and getattr(_nx_port, 'access_vlan', 1) not in (1, None):
+                body.append(f'  switchport access vlan {_nx_port.access_vlan}')
             if iinfo.get('ip'):
                 body.append(
                     f'  ip address {iinfo["ip"]}/{iinfo.get("prefix", 24)}')
@@ -6366,11 +6629,25 @@ def _build_running_config(device_id: str, state) -> str:
             if iinfo.get('status') in ('up', 'connected'):
                 lines.append('  no shutdown')
             lines.append('')
+        # スタティックルート（以前は ip route を入れても running-config に出なかった）。
+        # 直結の登録（next-hop 0.0.0.0 / AD 0）は設定ではないので出さない。
+        _nx_rib = rib_engine.nodes.get(device_id) if hasattr(rib_engine, 'nodes') else None
+        _nx_static = [r for r in (_nx_rib or {}).get('static_routes', [])
+                      if r.ad > 0 and r.next_hop not in ('', '0.0.0.0')]
+        for r in _nx_static:
+            _ad = f' {r.ad}' if r.ad != 1 else ''
+            lines.append(f'ip route {r.network}/{r.prefix} {r.next_hop}{_ad}')
+        if _nx_static:
+            lines.append('')
         # OSPF
         # NX-OSの router ospf 配下には network 文が無い（IOSとの違い）
+        # 参加インタフェースがまだ無くても router ospf と router-id は出す
+        # （以前はエンジンが動き出すまで何も出なかった）
         on = ospf_engine.nodes.get(device_id)
-        if on and on.get('enabled'):
+        if on and (on.get('enabled') or on.get('process_id')):
             lines.append(f'router ospf {on["process_id"]}')
+            if on.get('router_id_manual') and on.get('router_id'):
+                lines.append(f'  router-id {on["router_id"]}')
             lines.append('')
         # BGP
         bn = bgp_engine.nodes.get(device_id)
@@ -6588,9 +6865,17 @@ def _build_running_config(device_id: str, state) -> str:
         for _aid, _app in (app_hosting_engine.apps.get(device_id, {})
                            or {}).items():
             lines.append(f'app-hosting appid {_aid}')
-            if _app['vnics']:
+            _gw_vnics = [_v for _v in _app['vnics'] if _v.get('kind') == 'gateway']
+            _tr_vnics = [_v for _v in _app['vnics'] if _v.get('kind') != 'gateway']
+            for _v in _gw_vnics:
+                lines.append(f' app-vnic gateway{_v["gateway"]} virtualportgroup '
+                             f'{_v["vpg"]} guest-interface {_v["guest_interface"]}')
+                if _v.get('ip'):
+                    lines.append(f'  guest-ipaddress {_v["ip"]} '
+                                 f'netmask {_v["netmask"]}')
+            if _tr_vnics:
                 lines.append(' app-vnic AppGigabitEthernet trunk')
-                for _v in _app['vnics']:
+                for _v in _tr_vnics:
                     lines.append(f'  vlan {_v["vlan"]} guest-interface '
                                  f'{_v["guest_interface"]}')
                     if _v.get('ip'):
@@ -6601,6 +6886,8 @@ def _build_running_config(device_id: str, state) -> str:
                              f'guest-interface {_app["gateway_gi"]}')
             if _app['type'] == 'docker':
                 lines.append(' app-resource docker')
+                if _app['run_opts']:
+                    lines.append(f'  run-opts 1 "{_app["run_opts"]}"')
             if _app['profile'] and _app['profile'] != 'default':
                 lines.append(f' app-resource profile {_app["profile"]}')
                 for _k, _lbl in (('cpu', 'cpu'), ('memory', 'memory'),
@@ -6695,6 +6982,30 @@ def _build_running_config(device_id: str, state) -> str:
             lines.append(f'vlan configuration {vid}')
             lines.append(f' member evpn-instance {vni} vni {vni}')
             lines.append('!')
+        # VRF・DHCPプール・STPモード。以前は受け付けるだけで running-config に
+        # 出なかった（show ip dhcp pool には出るのに設定として残らない等）。
+        if state.device_type in ('catalyst', 'cisco'):
+            _vrf_lines = rule_engine.ios_vrf_running_config(state)
+            lines.extend(_vrf_lines)
+            for _lo, _hi in getattr(state, 'dhcp_excluded', []) or []:
+                lines.append(f'ip dhcp excluded-address {_lo}' + (f' {_hi}' if _hi != _lo else ''))
+            for _pname, _p in (getattr(state, 'dhcp_pools', {}) or {}).items():
+                lines.append(f'ip dhcp pool {_pname}')
+                if _p.get('network'):
+                    lines.append(f' network {_p["network"]} {_p.get("mask", "")}'.rstrip())
+                if _p.get('router'):
+                    lines.append(f' default-router {_p["router"]}')
+                if _p.get('dns'):
+                    lines.append(f' dns-server {_p["dns"]}')
+                if _p.get('domain'):
+                    lines.append(f' domain-name {_p["domain"]}')
+                if _p.get('lease') and _p['lease'] != '1 0 0':
+                    lines.append(f' lease {_p["lease"]}')
+                lines.append('!')
+            _stp_cfg = getattr(state, 'stp', None) or {}
+            if _stp_cfg.get('mode_configured') and _stp_cfg.get('mode'):
+                lines.append(f'spanning-tree mode {_stp_cfg["mode"]}')
+                lines.append('!')
         # インタフェース（state.interfacesの全ポートを表示）
         info = icmp_engine.device_ips.get(device_id, {})
         ip_map = {}
@@ -6879,7 +7190,9 @@ def _build_running_config(device_id: str, state) -> str:
                 lines.append(f' auto-cost reference-bandwidth {on["ref_bw"]}')
             for _aid, _atype in sorted(on.get('area_types', {}).items()):
                 if _atype in ('nssa', 'stub'):
-                    lines.append(f' area {_aid} {_atype}')
+                    _aid_d = on.get('area_display', {}).get(_aid, _aid)
+                    _ns = ' no-summary' if _aid in on.get('area_no_summary', set()) else ''
+                    lines.append(f' area {_aid_d} {_atype}{_ns}')
         # BGP
         bn = bgp_engine.nodes.get(device_id)
         if bn and bn.get('enabled'):
@@ -7910,7 +8223,6 @@ def _format_ping(dest: str, result: dict, device_type: str,
     """ping結果を実機風フォーマットで整形"""
     if result['reachable']:
         rtts = result['rtts']
-        ttl = result['ttl']
         if device_type in ('catalyst', 'cisco'):
             # Cisco形式: 成功は感嘆符
             success = _ios_marks('!', count)
@@ -8123,6 +8435,50 @@ def _format_spanning_tree_sir(device_id: str, state) -> str:
         lines.append(f'{iface_disp:<16}128.1    {pstate}({role})'
                      f'{"":<10}{n["bridge_priority"]} {n["bridge_mac"]}')
     return '\n'.join(lines)
+
+
+def _format_spanning_tree_apresia(device_id: str) -> str:
+    """APRESIA形式の show spanning-tree。STPエンジンの実際の状態を、
+    STP未設定時に出している ApresiaLight 風の表と同じ書式で出す
+    （以前はここで Cisco の VLAN 別書式が出ていた）。"""
+    n = stp_engine.nodes.get(device_id)
+    if not n or not n.get('enabled'):
+        return ' Spanning Tree: Disabled'
+    mode = 'RSTP' if n.get('mode') == 'rstp' else 'STP'
+    pri = n.get('bridge_priority', 32768)
+    mac = n.get('bridge_mac', '')
+    root_bid = n.get('root_bridge_id') or n.get('bridge_id') or ''
+    try:
+        root_pri, root_mac = root_bid.split('.', 1)
+        root_pri = int(root_pri)
+    except ValueError:
+        root_pri, root_mac = pri, mac
+    is_root = root_bid == n.get('bridge_id')
+    lines = [f' Spanning Tree: Enabled ({mode})', '',
+             f' Bridge ID     : Priority {pri:<6} Address {mac}',
+             f' Root Bridge   : Priority {root_pri:<6} Address {root_mac}']
+    root_port = n.get('root_port') or next(
+        (p.get('name') for p in (n.get('ports') or {}).values() if p.get('role') == 'ROOT'), '-')
+    if is_root:
+        lines.append(' Root Port     : None (this bridge is the root)')
+    else:
+        lines.append(f' Root Port     : {root_port:<12} '
+                     f'Cost: {n.get("root_path_cost", 0)}   Hello: 2  MaxAge: 20  FwdDly: 15')
+    lines += ['', ' Port        Role       State      Cost   Prio  Type',
+              ' ----------- ---------- ---------- ------ ----- ----------']
+    roles = {'ROOT': 'Root', 'DESIGNATED': 'Designated', 'ALTERNATE': 'Alternate',
+             'BACKUP': 'Backup', 'DISABLED': 'Disabled'}
+    states = {'FORWARDING': 'Forwarding', 'BLOCKING': 'Discarding',
+              'DISCARDING': 'Discarding', 'LEARNING': 'Learning',
+              'LISTENING': 'Listening', 'ROOT_INCONSISTENT': 'Discarding'}
+    for port in (n.get('ports') or {}).values():
+        if str(port.get('name', '')).lower().startswith('vlan'):
+            continue  # SVI は STP のポートではない
+        role = roles.get(port.get('role', ''), str(port.get('role', '')).capitalize())
+        st = states.get(port.get('state', ''), str(port.get('state', '')).capitalize())
+        lines.append(f' {port.get("name", ""):<12}{role:<11}{st:<11}'
+                     f'{str(port.get("cost", "")):<7}{str(port.get("priority", 128)):<6}P2P')
+    return '\n'.join(lines) + '\n'
 
 
 def _format_ospf_neighbor_sir(device_id: str) -> str:
@@ -8361,7 +8717,7 @@ def _register_icmp(device_id: str):
     # 高頻度で呼ばれても軽量。
     try:
         from engine.snmp_udp_agent import ensure_snmp_agent
-        asyncio.ensure_future(ensure_snmp_agent(device_id, device_sessions, snmp_agent))
+        _keep_task(asyncio.ensure_future(ensure_snmp_agent(device_id, device_sessions, snmp_agent)))
     except RuntimeError:
         pass  # イベントループが無い呼び出し元（起動シーケンス等）からは無視
     # SSH/Telnet の実CLIリスナーも管理IPの変更に追従させる
@@ -9365,10 +9721,62 @@ def _handle_programmability(device_id, command, orig, c, state):
         state._app_id = m.group(2)
         return ''
 
+    # ── サブモード（ISR/C1100 の gateway vNIC、app-resource docker / profile）──
+    # 実機はサブモードで受け付けない行を打つと親モード（config-app-hosting）の
+    # コマンドとして解釈し直す。ここでも同じく、サブモードで処理できなければ
+    # 親モードに戻して下の config-app-hosting の処理に流す。
+    _ah_sub = ('config-app-hosting-gateway', 'config-app-resource-docker',
+               'config-app-resource-profile-custom')
+    if state.mode in _ah_sub and not re.match(r'^(exit|end|do\s)', c):
+        app = app_hosting_engine._dev(device_id).get(
+            getattr(state, '_app_id', ''))
+        if app is not None:
+            if state.mode == 'config-app-hosting-gateway':
+                m = re.match(r'^guest-ipaddress\s+([\d.]+)\s+netmask\s+([\d.]+)\s*$', c)
+                if m:
+                    gi = getattr(state, '_app_vnic_gi', None)
+                    for v in app['vnics']:
+                        if v['guest_interface'] == gi:
+                            v['ip'], v['netmask'] = m.group(1), m.group(2)
+                    return ''
+                m = re.match(r'^app-default-gateway\s+([\d.]+)'
+                             r'\s+guest-interface\s+(\d+)\s*$', c)
+                if m:
+                    app['gateway'], app['gateway_gi'] = m.group(1), m.group(2)
+                    return ''
+            elif state.mode == 'config-app-resource-docker':
+                m = re.match(r'^run-opts\s+\d+\s+"(.*)"\s*$', orig, re.I)
+                if m:
+                    app['run_opts'] = m.group(1)
+                    return ''
+            else:
+                m = re.match(r'^(cpu|memory|persist-disk|vcpu)\s+(\d+)\s*$', c)
+                if m:
+                    key = {'cpu': 'cpu', 'memory': 'memory',
+                           'persist-disk': 'disk', 'vcpu': 'vcpu'}[m.group(1)]
+                    app[key] = int(m.group(2))
+                    return ''
+        state.mode = 'config-app-hosting'
+
     if state.mode == 'config-app-hosting':
         app = app_hosting_engine._dev(device_id).get(
             getattr(state, '_app_id', ''))
         if app is not None:
+            # ISR 4000 / ISR 1100(C1111X 等) / IR1101 は AppGigabitEthernet が無く、
+            # VirtualPortGroup を介して IOS-XE とアプリをつなぐ
+            #   app-vnic gateway0 virtualportgroup 0 guest-interface 0
+            m = re.match(r'^app-vnic\s+gateway(\d+)\s+virtualportgroup\s+(\d+)'
+                         r'\s+guest-interface\s+(\d+)\s*$', c)
+            if m:
+                gw, vpg, gi = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                app['vnics'] = [v for v in app['vnics']
+                                if v['guest_interface'] != gi]
+                app['vnics'].append({'kind': 'gateway', 'gateway': gw,
+                                     'vpg': vpg, 'guest_interface': gi,
+                                     'ip': '', 'netmask': ''})
+                state._app_vnic_gi = gi
+                state.mode = 'config-app-hosting-gateway'
+                return ''
             m = re.match(r'^app-vnic\s+AppGigabitEthernet\s+(trunk|vlan-access)',
                          orig, re.I)
             if m:
@@ -9399,10 +9807,13 @@ def _handle_programmability(device_id, command, orig, c, state):
             m = re.match(r'^app-resource\s+docker\s*$', c)
             if m:
                 app['type'] = 'docker'
+                state.mode = 'config-app-resource-docker'
                 return ''
             m = re.match(r'^app-resource\s+profile\s+(\S+)\s*$', c)
             if m:
                 app['profile'] = m.group(1)
+                if m.group(1).lower() == 'custom':
+                    state.mode = 'config-app-resource-profile-custom'
                 return ''
             m = re.match(r'^(cpu|memory|persist-disk|vcpu)\s+(\d+)\s*$', c)
             if m:
@@ -9619,8 +10030,10 @@ async def restconf_get_interface(device_id: str, ifname: str, request: Request):
 async def restconf_put_interface(device_id: str, ifname: str, body: dict,
                                  request: Request = None):
     """
-    interfaceのenabled(=shutdown/no shutdown相当)を書き換える。
-    実機RESTCONFの部分実装で、対応しているのは enabled のみ。
+    interface の enabled(=shutdown/no shutdown)・description・IPv4 アドレスを書き換える。
+    以前は enabled しか見ておらず、description や IP を送っても 204 を返して何も変えなかった
+    (NETCONF の edit-config と gNMI の Set は変えられる)。
+    本文に入っている項目だけを変える(NETCONF の merge と同じ。無い項目は今の値のまま)。
 
     RFC 8040準拠: 既存リソースへのPUT成功時は204 No Content（本文なし）
     を返す。実際にIOS-XE機器のRESTCONFを叩いているサンプル実装
@@ -9639,9 +10052,113 @@ async def restconf_put_interface(device_id: str, ifname: str, body: dict,
                 "error-type": "application", "error-tag": "invalid-value",
                 "error-message": f"interface '{ifname}' not found"}]}})
     payload = body.get("ietf-interfaces:interface", body)
+    if isinstance(payload, list):          # {"ietf-interfaces:interface": [{...}]} の形でも受ける
+        payload = payload[0] if payload else {}
+    if not isinstance(payload, dict):
+        return JSONResponse(status_code=400, content={
+            "ietf-restconf:errors": {"error": [{
+                "error-type": "protocol", "error-tag": "malformed-message",
+                "error-message": "body must be an ietf-interfaces:interface object"}]}})
+    if payload.get("name") not in (None, ifname):
+        # RFC 8040: 本文のキーと URL のキーが違えば 400
+        return JSONResponse(status_code=400, content={
+            "ietf-restconf:errors": {"error": [{
+                "error-type": "protocol", "error-tag": "invalid-value",
+                "error-message": f"name '{payload.get('name')}' does not match the URL ('{ifname}')"}]}})
+    new_ip = None
+    v4 = payload.get("ietf-ip:ipv4", payload.get("ipv4"))
+    if isinstance(v4, dict):
+        addrs = v4.get("address") or []
+        if isinstance(addrs, dict):
+            addrs = [addrs]
+        if addrs:
+            a = addrs[0]
+            try:
+                ip = str(ipaddress.IPv4Address(str(a.get("ip", ""))))
+                if "prefix-length" in a:
+                    prefix = int(a["prefix-length"])
+                else:
+                    prefix = ipaddress.IPv4Network(f"0.0.0.0/{a.get('netmask', '255.255.255.0')}").prefixlen
+                if not 0 <= prefix <= 32:
+                    raise ValueError(prefix)
+            except (ValueError, TypeError):
+                return JSONResponse(status_code=400, content={
+                    "ietf-restconf:errors": {"error": [{
+                        "error-type": "application", "error-tag": "invalid-value",
+                        "error-message": f"invalid ipv4 address: {a}"}]}})
+            new_ip = (ip, prefix)
     if "enabled" in payload:
         info["status"] = "up" if payload["enabled"] else "administratively down"
+    if "description" in payload:
+        info["desc"] = str(payload["description"] or "").strip()
+    if new_ip:
+        info["ip"], info["prefix"] = new_ip
+        _register_icmp(device_id)          # ping・経路表に新しい IP を反映(NETCONF/gNMI と同じ)
     return _Response(status_code=204)
+
+
+# ── NX-API(Nexus の HTTP API。feature nxapi で有効) ─────────────────────
+# 実機は /ins だが、1プロセスで複数装置を扱うため RESTCONF と同じく URL に device_id を入れる。
+# 要求の読み取りと応答の組み立ては engine/nxapi.py。
+def _nxapi_check(device_id: str):
+    state = device_sessions.get(device_id)
+    if state is None:
+        return JSONResponse(status_code=404, content={"error": f"device '{device_id}' not found"})
+    if state.device_type != 'nexus':
+        return JSONResponse(status_code=404, content={"error": "NX-API is only supported on nexus device_type"})
+    if 'nxapi' not in getattr(state, 'nx_features', set()):
+        # 実機は feature nxapi が無いと HTTP 自体が待ち受けていない
+        return JSONResponse(status_code=404, content={
+            "error": 'NX-API is not enabled on this device ("feature nxapi" must be configured first)'})
+    return None
+
+
+async def _nxapi_run_show(device_id: str, cmd: str) -> str:
+    state = device_sessions[device_id]
+    prev_mode = state.mode
+    try:
+        state.mode = 'exec'
+        r = await cli_command({"device_id": device_id, "command": cmd})
+        return (r or {}).get("output", "") if isinstance(r, dict) else ""
+    finally:
+        state.mode = prev_mode
+
+
+async def _nxapi_run_conf(device_id: str, cmds: list) -> list:
+    state = device_sessions[device_id]
+    prev_mode = state.mode
+    outs = []
+    try:
+        state.mode = 'exec'
+        await cli_command({"device_id": device_id, "command": "configure terminal"})
+        for c in cmds:
+            r = await cli_command({"device_id": device_id, "command": c})
+            outs.append((r or {}).get("output", "") if isinstance(r, dict) else "")
+        await cli_command({"device_id": device_id, "command": "end"})
+    finally:
+        state.mode = prev_mode
+    return outs
+
+
+@app.post("/ins/{device_id}")
+async def nxapi_ins(device_id: str, request: Request):
+    """NX-API。Content-Type が application/json-rpc なら JSON-RPC、それ以外は ins_api 形式として扱う"""
+    from engine import nxapi as _nx
+    err = _nxapi_check(device_id)
+    if err is not None:
+        return err
+    try:
+        req = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "request body is not valid JSON"})
+    show = lambda c: _nxapi_run_show(device_id, c)   # noqa: E731
+    conf = lambda cs: _nxapi_run_conf(device_id, cs)  # noqa: E731
+    ctype = request.headers.get("content-type", "").lower()
+    if "json-rpc" in ctype or (isinstance(req, list) or (isinstance(req, dict) and "jsonrpc" in req)):
+        code, body = await _nx.handle_jsonrpc(req, show, conf)
+        return JSONResponse(status_code=code, content=body, media_type="application/json-rpc")
+    code, body = await _nx.handle_ins_api(req, show, conf)
+    return JSONResponse(status_code=code, content=body)
 
 
 # device_id -> 直近60件の {t, up, down, cpu, bytes, icmp_total} サンプル
@@ -10289,6 +10806,45 @@ async def _annotate_link_evidence(links, nodes, now):
     return [{'id': d, 'hostname': nodes[d]['hostname'], 'instance': inst} for d, inst in lost.items()]
 
 
+def _make_nbr_tracker():
+    from engine.neighbor_check import GoneTracker
+    return GoneTracker()
+
+
+_nbr_tracker = _make_nbr_tracker()
+
+
+@app.post("/api/topology/neighbors/simulate")
+async def simulate_neighbor(request: Request):
+    """疑似の近隣テーブルを書き換える(LLDP/CDP の配線チェックを画面で試すため。実機の取り込みには使わない)。
+
+    body: {"device": 装置ID, "peer": 相手の装置ID, "action": "remove" | "port", "port": 相手のポート名}
+      remove … device の近隣テーブルから peer を消す(片側だけ見える状態になる)
+      port   … device から見た peer のポートを書き換える(ポートの食い違いになる)
+    リンクを張り直すと近隣テーブルは作り直され、元に戻る。
+    """
+    body = await request.json()
+    dev, peer, action = body.get('device'), body.get('peer'), body.get('action')
+    st, pst = device_sessions.get(dev), device_sessions.get(peer)
+    if not st or not pst or action not in ('remove', 'port'):
+        return JSONResponse(status_code=400, content={'ok': False, 'error': 'device / peer / action を確認してください'})
+    host = pst.hostname
+    if action == 'remove':
+        st.lldp_neighbors = [n for n in (st.lldp_neighbors or []) if (n.get('system_name') or n.get('device')) != host]
+        st.cdp_neighbors = [n for n in (st.cdp_neighbors or []) if n.get('device') != host]
+    else:
+        port = str(body.get('port') or '').strip()
+        if not port:
+            return JSONResponse(status_code=400, content={'ok': False, 'error': 'port が要ります'})
+        for n in st.lldp_neighbors or []:
+            if (n.get('system_name') or n.get('device')) == host:
+                n['port_id'] = port
+        for n in st.cdp_neighbors or []:
+            if n.get('device') == host:
+                n['port'] = port
+    return {'ok': True, 'device': dev, 'peer': peer, 'action': action}
+
+
 @app.get("/api/traffic/links")
 async def traffic_links(window: int = 60, routers_only: bool = True):
     """ルータ間リンクのトラフィックと状態(/cyber-view の LINK VIEW)。
@@ -10356,7 +10912,12 @@ async def traffic_links(window: int = 60, routers_only: bool = True):
                     'state': ('lost' if ln.get('lost') and not ln['down'] else classify(util, ln['down'], ng, al)),
                     'source': src,
                     'series': sampler.series((a, b), 3600, 60)})
-    return {'links': out, 'window': window, 'now': now,
+    # LLDP/CDP の近隣テーブルで配線を確かめる(片側だけ・ポートの食い違い・消えた組)
+    from engine.neighbor_check import annotate, neighbors_from_state
+    nbr_gone = annotate(out, {d: neighbors_from_state(st) for d, st in device_sessions.items()},
+                        _nbr_tracker, now)
+    nbr_gone = [g for g in nbr_gone if g['a'] in device_sessions and g['b'] in device_sessions]
+    return {'links': out, 'window': window, 'now': now, 'nbr_gone': nbr_gone,
             'source': 'prometheus' if prom else 'internal',
             'prometheus_url': prom_url or None, 'prometheus_error': prom_err,
             'sample_interval': 10, 'trap_listen': _link_traps_listen(), 'unreachable': unreachable,
@@ -10725,6 +11286,35 @@ async def traffic_ospf(dest: str = None):
     links, _nodes = _collect_links()
     hostnames = {d: s.hostname for d, s in device_sessions.items()}
     return snapshot(ospf_engine, vnet, icmp_engine, links, hostnames, dest=dest or None)
+
+
+@app.get("/api/path-symmetry")
+async def path_symmetry(src: str = None, dst: str = None, include_ok: bool = False,
+                        format: str = 'json'):
+    """経路の非対称チェック: 各機器のルーティングテーブルで行きと帰りを1ホップずつ辿り、
+    非対称(特に FW/NAT/LB が片側だけに入るもの)・ループ・ブラックホール・ECMP を出す。
+
+    src / dst: 機器 ID か IP。両方あればその組だけ、無ければ全機器の総当たり。
+    format=text で人が読む用の文章。
+    """
+    from engine.path_symmetry import (check_symmetry, format_report, representative_ip,
+                                      snapshot_from_emulator)
+    devices = snapshot_from_emulator({d: s.device_type for d, s in device_sessions.items()},
+                                     sessions=device_sessions)
+    pairs = None
+    if src and dst:
+        def _ip(x):
+            if x in devices:
+                return representative_ip(devices[x])
+            return x
+        a, b = _ip(src), _ip(dst)
+        if not a or not b:
+            return JSONResponse({'detail': '機器か IP が見つかりません'}, status_code=404)
+        pairs = [(a, b)]
+    report = check_symmetry(devices, pairs=pairs, include_ok=include_ok)
+    if format == 'text':
+        return Response(format_report(report), media_type='text/plain; charset=utf-8')
+    return report
 
 
 # ── ヴァルハラ(Prometheus)との連携 ─────────────────────────────
@@ -11224,7 +11814,14 @@ async def ai_logs_analyze(request: Request):
     from engine.log_ai import analyst
     body = await request.json()
     minutes = max(1, min(1440, int(body.get('minutes', 30))))
-    rows = _ai_rows(minutes, body.get('device'))
+    source = str(body.get('source', 'nirvana'))     # nirvana(装置の中のログ) / opensearch / both
+    rows = _ai_rows(minutes, body.get('device')) if source != 'opensearch' else []
+    if source in ('opensearch', 'both'):
+        from engine.opensearch_sink import fetch_syslog_rows
+        try:
+            rows += await asyncio.to_thread(fetch_syslog_rows, time.time() - minutes * 60, time.time(), None, 2000, body.get('device'))
+        except Exception as e:  # noqa: BLE001
+            return JSONResponse({'error': f'OpenSearch から読めません: {e}'}, status_code=502)
     rec = await asyncio.to_thread(analyst.analyze, rows, _ai_devices(), bool(body.get('use_ai', True)),
                                   max(20, min(1000, int(body.get('max_lines', 200)))))
     for f in rec['findings']:
@@ -11233,6 +11830,38 @@ async def ai_logs_analyze(request: Request):
                                           '', f"[{rec['provider']}] {f['title']}: {f['cause']}"[:300],
                                           severity='high', name=f"AI: {f['title']}"[:80])
     return {**rec, 'minutes': minutes}
+
+
+@app.post("/api/ai/logs/explain")
+async def ai_logs_explain(request: Request):
+    """ログを AI で日本語にする(1行ずつの訳と意味+全体のまとめ)。
+    body: {lines: ["..."]} か {source: "opensearch"|"nirvana", minutes: 30, device: 省略可}。dry_run: true なら送る内容だけ返す。
+    AI が設定されていなければ 503 と、送る予定だった内容(request)を返す"""
+    from engine.log_ai import AINotConfigured, explain_ja
+    body = await request.json()
+    lines = body.get('lines')
+    if not lines:
+        minutes = max(1, min(1440, int(body.get('minutes', 30))))
+        if body.get('source') == 'opensearch':
+            from engine.opensearch_sink import fetch_syslog_rows
+            try:
+                rows = await asyncio.to_thread(fetch_syslog_rows, time.time() - minutes * 60, time.time(), None, 2000, body.get('device'))
+            except Exception as e:  # noqa: BLE001
+                return JSONResponse({'error': f'OpenSearch から読めません: {e}'}, status_code=502)
+        else:
+            rows = _ai_rows(minutes, body.get('device'))
+        rows.sort(key=lambda r: r.get('t', 0))
+        lines = [f"{time.strftime('%H:%M:%S', time.localtime(r.get('t', 0)))} {r.get('host') or r.get('dev') or '?'} {r.get('msg', '')}"
+                 for r in rows]
+    if not isinstance(lines, list) or not lines:
+        return JSONResponse({'error': '日本語にするログがありません'}, status_code=400)
+    max_lines = max(1, min(500, int(body.get('max_lines', 200))))
+    try:
+        return await asyncio.to_thread(explain_ja, [str(x) for x in lines], None, None, max_lines, None, bool(body.get('dry_run')))
+    except AINotConfigured as e:
+        return JSONResponse({'error': str(e), 'request': getattr(e, 'request', None)}, status_code=503)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({'error': f'AI の問い合わせに失敗しました: {str(e)[:300]}'}, status_code=502)
 
 
 @app.get("/api/ai/logs/history")

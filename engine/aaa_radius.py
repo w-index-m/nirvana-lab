@@ -309,7 +309,7 @@ def show_servers(state) -> str:
         out += [f'RADIUS: id {list(servers).index(name) + 1}, priority 1, host {s["address"]}, '
                 f'auth-port {s["auth_port"]}, acct-port {s["acct_port"]}',
                 f'     Server name: {name}',
-                f'     State: current UP, duration 0s',
+                '     State: current UP, duration 0s',
                 f'     Authen: request {st["requests"]}, timeouts {st["timeouts"]}, '
                 f'failover 0, retransmission 0',
                 f'             Response: accept {st["accepts"]}, reject {st["rejects"]}, '
@@ -323,7 +323,7 @@ def show_groups(state) -> str:
     out = []
     for name, g in [('radius', {'servers': list(_servers(state))})] + list(_groups(state).items()):
         out.append(f'Server group {name}')
-        out.append(f'    Sharecount = 1  sg_unconfigured = FALSE')
+        out.append('    Sharecount = 1  sg_unconfigured = FALSE')
         for srv in g['servers']:
             s = _servers(state).get(srv) or {}
             out.append(f'    Server({s.get("address", srv)}:{s.get("auth_port", AUTH_PORT)},'

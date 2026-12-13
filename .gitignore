@@ -34,6 +34,7 @@ desktop.ini
 
 # サーバー自動生成ファイル
 saved_config.json
+.netlab_secret
 tools/monitor_watchlist.json
 
 # Chef local-mode runtime artifacts
@@ -57,3 +58,6 @@ autolab_runs/
 
 # 能動監視のラボ用サーバー(iac/nirvana-monitoring/lab/probe_targets.py)の状態
 iac/nirvana-monitoring/lab/.probe_*
+
+# start.sh が依存を入れ終えた印(requirements.txt のハッシュ)
+.deps-installed

@@ -6,7 +6,7 @@ Si-R / SR-S / Catalyst 9300 / Cisco IOS の出力を決定論的に生成
 import re
 import random
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from engine.ike_engine import (
     DEFAULT_DPD_IDLE, DEFAULT_DPD_RETRY_COUNT, DEFAULT_DPD_RETRY_TIME,
     DEFAULT_IKE_RETRY_COUNT, DEFAULT_IKE_RETRY_TIME,
@@ -352,12 +352,14 @@ class DeviceState:
         # ように見えてしまう（EIGRPの幽霊ネイバーと同じ問題）
         self.lldp_enabled = False
         self.hsrp = {"group":1,"vip":"192.168.1.254","priority":110,"state":"Active","preempt":True,"iface":"GigabitEthernet1/0/1"}
-        self.ospf = {"process":1,"router_id":"10.0.0.1","area":"0.0.0.0",
-            "neighbors":[{"id":"10.0.0.2","state":"FULL","iface":"Gi1/0/24","dead":"00:00:35"}]}
-        self.bgp = {"asn":65001,"router_id":"10.1.0.1",
-            "neighbors":[{"ip":"10.1.0.2","asn":65002,"state":"Established","uptime":"01:23:45","pfx":12}]}
-        # EIGRPは設定コマンド(router eigrp)・プロトコルエンジンとも未実装。
-        # enabled=False の間、show ip eigrp 系は「未設定」と応答する
+        # OSPF/BGPも空で始める。以前は見本のネイバー(10.0.0.2 FULL /
+        # 10.1.0.2 Established)が入っており、何も設定していない装置で
+        # show ip bgp summary 等が隣接ありに見えていた（EIGRPと同じ問題）。
+        # process/asn は router ospf / router bgp で入る
+        self.ospf = {"process": None, "router_id": "", "area": "0.0.0.0", "neighbors": []}
+        self.bgp = {"asn": None, "router_id": "", "neighbors": []}
+        # EIGRPの実体は engine.protocols.EigrpEngine（router eigrp + network で起動）。
+        # この辞書は旧来の名残で、show ip eigrp 系はエンジンの状態を見る
         # （固定のサンプルネイバーを表示すると、実際には通信していないのに
         #   隣接が確立しているように見えてしまうため）
         self.eigrp = {"enabled": False, "asn": 100, "neighbors": []}
@@ -621,6 +623,8 @@ CONFIG_SUBMODES = {
     "config-vs-domain":        ("config",            ()),
     "config-vpc-domain":       ("config",            ()),
     "config-dhcp":             ("config",            ('_dhcp_pool',)),
+    "config-vrf":              ("config",            ('_vrf_name',)),
+    "config-vrf-af":           ("config-vrf",        ()),
     "config-tftp-file":        ("config",            ('_tftp_file',)),
     "config-dhcpv6":           ("config",            ('_dhcpv6_pool',)),
     "config-bba":              ("config",            ('_bba_group',)),
@@ -646,6 +650,10 @@ CONFIG_SUBMODES = {
     "config-applet":           ("config",            ('_eem_applet',)),
     "config-app-hosting":      ("config",            ('_app_id', '_app_vnic_mode',
                                                       '_app_vnic_gi')),
+    # ISR / C1100 系の VirtualPortGroup 経由の vNIC と、リソース設定のサブモード
+    "config-app-hosting-gateway": ("config-app-hosting", ()),
+    "config-app-resource-docker": ("config-app-hosting", ()),
+    "config-app-resource-profile-custom": ("config-app-hosting", ()),
     "config-openflow":         ("config",            ()),
     "config-openflow-switch":  ("config-openflow",   ('_of_switch',)),
     # ip ssh pubkey-chain（SSH公開鍵認証）。key-stringサブモードは
@@ -1435,6 +1443,9 @@ class RuleEngine:
         if re.match(r'^show\s+switch', c):
             return self._show_switch(state)
 
+        if state.device_type in ('catalyst', 'cisco') and re.match(r'^show\s+(ip\s+)?vrf$', c):
+            return self._ios_show_vrf(state)
+
         # ── IOS Management（3.2章）──
         if re.match(r'^show\s+ntp\s+status', c):
             return self._show_ntp_status(state)
@@ -1675,6 +1686,21 @@ class RuleEngine:
             return self._show_lldp_local(state)
         if re.match(r'^show\s+lldp', c):
             return self._show_lldp(state)
+
+        # ── show clock ──
+        # 以前は IOS/NX-OS で Invalid input になっていた。NTPで同期していない
+        # ことを示す * を付ける（このエミュレータは時刻同期をしない）
+        if re.match(r'^show\s+clock(\s+detail)?$', c) and \
+                state.device_type in ('catalyst', 'cisco', 'nexus'):
+            now = datetime.now(timezone.utc)
+            stamp = (f"{now:%H:%M:%S}.{now.microsecond // 1000:03d} UTC "
+                     f"{now:%a %b} {now.day} {now:%Y}")
+            if state.device_type == 'nexus':
+                return f"{stamp}\nTime source is local"
+            out = '*' + stamp
+            if c.endswith('detail'):
+                out += '\nNo time source'
+            return out
 
         # ── show standby (HSRP) ──
         if re.match(r'^show\s+standby', c):
@@ -2447,13 +2473,13 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
             proto = "up" if iface.get("status") in ("up","connected") else "down"
             if status == "up" and self._peer_shut(state, name):
                 status, proto = "down", "down"
-            lines.append(f"{name:<23}{ip:<16}{ok:<4}{method:<8}{status:<22}{proto}")
+            # 長いIF名(TenGigabitEthernet1/1/8 等)でもIPの列と1文字空ける
+            lines.append(f"{name:<22} {ip:<16}{ok:<4}{method:<8}{status:<22}{proto}")
         return "\n".join(lines)
 
     def _show_interface_detail(self, ifname, state):
         # 記事準拠の個別インタフェース詳細（Cisco IOS形式）
         target = None
-        tname = ifname.lower().replace("gigabitethernet","gi").replace("gi","gi")
         for name, iface in state.interfaces.items():
             short = name.lower().replace("gigabitethernet","gi").replace("vlan","vl")
             if name.lower() == ifname.lower() or short == ifname.lower():
@@ -2467,9 +2493,7 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
         status = iface.get("status","notconnect")
         up = status in ("up","connected")
         if up and self._peer_shut(state, name):
-            up, status = False, "notconnect"
-        line_proto = "up (connected)" if up else ("down (notconnect)" if status=="notconnect"
-                     else "down (err-disabled)" if status=="err-disabled" else "administratively down")
+            up = False
         mac = "5061.bfda." + f"{abs(hash(name))%10000:04d}"
         desc = iface.get("desc","")
         duplex = iface.get("duplex","auto")
@@ -2492,7 +2516,9 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
             L.append(f"  Hardware is Gigabit Ethernet, address is {mac} (bia {mac})")
             if desc:
                 L.append(f"  Description: {desc}")
-            L.append("  MTU 1500 bytes, BW 1000000 Kbit/sec, DLY 10 usec,")
+            _mtu = iface.get("mtu", 1500)
+            _bw = (int(speed) * 1000) if str(speed).isdigit() else 1000000
+            L.append(f"  MTU {_mtu} bytes, BW {_bw} Kbit/sec, DLY 10 usec,")
             L.append("     reliability 255/255, txload 1/255, rxload 1/255")
             L.append("  Encapsulation ARPA, loopback not set")
             L.append("  Keepalive set (10 sec)")
@@ -2855,7 +2881,6 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
             lines.append("  HotStandBy port = null")
             lines.append("  Port state          = Port-channel Ag-Inuse")
             for mem in grp.get('members', []):
-                short = mem.replace("GigabitEthernet", "Gi").replace("TenGigabitEthernet", "Te")
                 lines.append(f"  Ports: {mem} ")
                 lines.append("     Port state    = Up Mstr Assoc In-Bndl")
                 lines.append(f"     Channel group = {grp_id}    Mode = {'Active' if mode == 'active' else 'Passive' if mode == 'passive' else 'On'}  Gcchange = -")
@@ -2968,7 +2993,6 @@ System image file is "bootflash:isr4300-universalk9.17.09.01.SPA.bin" """
             mode = grp.get('mode', 'on')
             proto = "LACP" if mode in ('active', 'passive') else "NONE"
             members = grp.get('members', [])
-            po_flag = "SU" if members else "SD"
             member_strs = []
             for m in members:
                 short = m.replace("Ethernet1/", "Eth1/").replace("GigabitEthernet", "Gi")
@@ -3257,6 +3281,9 @@ Gi1/0/24            Root FWD 4         128.24   P2p"""
     # ─── show ospf ────────────────────────────
     def _show_ospf(self, state):
         o = state.ospf
+        if not o.get('process'):
+            # 実機はOSPFプロセスが無ければ何も出さない
+            return ""
         return f""" Routing Process "ospf {o['process']}" with ID {o['router_id']}
  Start time: {state.startup_time.strftime('%H:%M:%S.%f')[:15]}, Time elapsed: {state.uptime_str()}
  Supports only single TOS(TOS0) routes
@@ -3269,10 +3296,9 @@ Gi1/0/24            Root FWD 4         128.24   P2p"""
      Number of LSA {random.randint(5,20)}"""
 
     def _show_ospf_neighbor(self, state):
-        lines = ["Neighbor ID     Pri   State           Dead Time   Address         Interface"]
-        for n in state.ospf["neighbors"]:
-            lines.append(f"{n['id']:<16}{1:<6}{('FULL/  -'):<16}{n['dead']:<12}{'192.168.1.'+n['id'].split('.')[-1]:<16}{n['iface']}")
-        return "\n".join(lines)
+        # 隣接の実体は OspfEngine にしか無い。ここは見出しだけ
+        # （以前は state.ospf の見本ネイバーを並べていた）
+        return "Neighbor ID     Pri   State           Dead Time   Address         Interface"
 
     def _show_rip_neighbor(self, state):
         lines = ['Index   IP Address        Last Update   Bad Pkts   Bad Routes']
@@ -3281,18 +3307,23 @@ Gi1/0/24            Root FWD 4         128.24   P2p"""
 
     def _show_ospf_database(self, state):
         o = state.ospf
-        return f"""            OSPF Router with ID ({o['router_id']}) (Process ID {o['process']})
+        if not o.get('process'):
+            return ""
+        rid = o.get('router_id') or '0.0.0.0'
+        # 他ルータのLSA(以前は見本の 10.0.0.2 を出していた)は載せない
+        return f"""            OSPF Router with ID ({rid}) (Process ID {o['process']})
 
 \t\tRouter Link States (Area 0)
 
 Link ID         ADV Router      Age         Seq#       Checksum Link count
-{o['router_id']:<16}{o['router_id']:<16}{random.randint(100,900):<12}0x{random.randint(0x80000001,0x8000ffff):08x}  0x{random.randint(0x1000,0xffff):04x}   3
-10.0.0.2        10.0.0.2        {random.randint(100,900):<12}0x{random.randint(0x80000001,0x8000ffff):08x}  0x{random.randint(0x1000,0xffff):04x}   2"""
+{rid:<16}{rid:<16}{random.randint(100,900):<12}0x{random.randint(0x80000001,0x8000ffff):08x}  0x{random.randint(0x1000,0xffff):04x}   1"""
 
     # ─── show bgp ─────────────────────────────
     def _show_bgp_summary(self, state):
         b = state.bgp
-        lines = [f"BGP router identifier {b['router_id']}, local AS number {b['asn']}",
+        if not b.get('asn'):
+            return "% BGP not active"
+        lines = [f"BGP router identifier {b.get('router_id') or '0.0.0.0'}, local AS number {b['asn']}",
                  "BGP table version is 1, main routing table version 1",
                  "",
                  "Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd"]
@@ -3302,13 +3333,15 @@ Link ID         ADV Router      Age         Seq#       Checksum Link count
 
     def _show_bgp_table(self, state):
         b = state.bgp
-        lines = [f"BGP table version is 1, local router ID is {b['router_id']}",
+        if not b.get('asn'):
+            return "% BGP not active"
+        lines = [f"BGP table version is 1, local router ID is {b.get('router_id') or '0.0.0.0'}",
                  "Status codes: s suppressed, d damped, h history, * valid, > best, i - internal",
                  "Origin codes: i - IGP, e - EGP, ? - incomplete",
                  "",
                  "   Network          Next Hop            Metric LocPrf Weight Path"]
-        lines.append("*> 192.168.1.0/24   0.0.0.0                  0         32768 i")
-        lines.append(f"*> 192.168.2.0/24   10.1.0.2                 0    100      0 {b['neighbors'][0]['asn']} i")
+        # 経路の実体は BgpEngine にしか無い（動いていればそちらが答える）。
+        # 以前はここで見本の 192.168.1.0/24・192.168.2.0/24 を並べていた
         return "\n".join(lines)
 
     # ─── show eigrp ───────────────────────────
@@ -3321,13 +3354,23 @@ Link ID         ADV Router      Age         Seq#       Checksum Link count
         n = eigrp_engine.nodes.get(did)
         return n if n and n.get('enabled') else None
 
+    def _eigrp_header_only(self, state):
+        """router eigrp <AS> は入っているが network 文がまだでエンジンが
+        動いていないときの AS 番号。実機はこの状態でも見出しだけを出し、
+        「EIGRPが設定されていない」とは言わない。"""
+        asn = getattr(state, '_eigrp_asn', None)
+        return asn if asn else None
+
     def _show_eigrp_neighbors(self, state):
         # EIGRPが実際に動いていない装置で固定のサンプルネイバーを出すと、
         # 「表示上は隣接が見えるのに実際には一切通信していない」という
         # 切り分けの難しい食い違いになる。実エンジンの状態だけを出す。
         n = self._eigrp_node(state)
         if not n:
-            return "% EIGRP is not configured on this device."
+            asn = self._eigrp_header_only(state)
+            if asn is None:
+                return "% EIGRP is not configured on this device."
+            n = {'asn': asn, 'neighbors': {}}
         lines = [f"EIGRP-IPv4 Neighbors for AS({n['asn']})",
                  "H   Address                 Interface              "
                  "Hold Uptime   SRTT   RTO  Q  Seq",
@@ -3344,8 +3387,7 @@ Link ID         ADV Router      Age         Seq#       Checksum Link count
                 f"{i:<4}{info['ip']:<24}{(info['iface'] or 'unknown'):<23}"
                 f"{hold:<5}{uptime:<9}{info['srtt']:<7}{info['rto']:<5}"
                 f"{info['q_count']}  {info['seq']}")
-        if not n['neighbors']:
-            lines.append("(ネイバーなし)")
+        # ネイバーがいなければ実機は見出しだけを出す
         return "\n".join(lines)
 
     def _show_eigrp_topology(self, state):
@@ -3356,7 +3398,10 @@ Link ID         ADV Router      Age         Seq#       Checksum Link count
         from engine.protocols import rib_engine
         n = self._eigrp_node(state)
         if not n:
-            return "% EIGRP is not configured on this device."
+            asn = self._eigrp_header_only(state)
+            if asn is None:
+                return "% EIGRP is not configured on this device."
+            n = {'asn': asn, 'topology': []}
         device_id = getattr(state, '_device_id', None)
         rid = n.get('router_id') or '0.0.0.0'
         lines = [f"EIGRP-IPv4 Topology Table for AS({n['asn']})/ID({rid})",
@@ -3388,14 +3433,15 @@ Link ID         ADV Router      Age         Seq#       Checksum Link count
                          f"FD is {best_fd} via {_via(routes[0])}")
             for r in routes[1:]:
                 lines.append(f"        via {_via(r)}")
-        if not by_dest:
-            lines.append("(経路なし)")
         return "\n".join(lines)
 
     def _show_eigrp_interfaces(self, state):
         n = self._eigrp_node(state)
         if not n:
-            return "% EIGRP is not configured on this device."
+            asn = self._eigrp_header_only(state)
+            if asn is None:
+                return "% EIGRP is not configured on this device."
+            n = {'asn': asn, 'neighbors': {}}
         lines = [f"EIGRP-IPv4 Interfaces for AS({n['asn']})",
                  "                        Xmit Queue   PeerQ        "
                  "Mean   Pacing Time   Multicast    Pending",
@@ -3497,7 +3543,6 @@ Configuration Revision            : 5"""
         対象外は None を返し汎用ハンドラへ委譲。
         """
         import random as _rnd
-        host = state.hostname
 
         # show module
         if re.match(r'^show\s+module', c):
@@ -3529,7 +3574,8 @@ Configuration Revision            : 5"""
                     ('bgp', 'bgp' in feats), ('pim', 'pim' in feats),
                     ('eigrp', 'eigrp' in feats), ('dhcp', 'dhcp' in feats),
                     ('nv overlay', 'nv overlay' in feats),
-                    ('vn-segment-vlan-based', 'vn-segment-vlan-based' in feats)]
+                    ('vn-segment-vlan-based', 'vn-segment-vlan-based' in feats),
+                    ('nxapi', 'nxapi' in feats)]
             lines = ['Feature Name          Instance  State', '-------------------- -------- --------']
             for f, en in base:
                 lines.append(f'{f:<22}1        {"enabled" if en else "disabled"}')
@@ -4349,7 +4395,7 @@ Configuration Revision            : 5"""
             out.append('')
             ip = info.get('ip')
             if ip:
-                out.append(f"   Protocols Configured:   Address:          Received:  Transmitted:")
+                out.append("   Protocols Configured:   Address:          Received:  Transmitted:")
                 out.append(f"           IP                {ip}         0          0")
             else:
                 out.append('   Protocols Configured:   (none)')
@@ -4645,7 +4691,7 @@ Configuration Revision            : 5"""
             out.append(f'zone {name}')
             if info.get('description'):
                 out.append(f'  Description: {info["description"]}')
-            out.append(f'  Member Interfaces:')
+            out.append('  Member Interfaces:')
             if members:
                 for m in members:
                     out.append(f'    {m}')
@@ -6038,7 +6084,7 @@ Configuration Revision            : 5"""
         af = bgp.get('l2vpn_evpn')
         if not af or not af.get('enabled'):
             return '% BGP l2vpn evpn address-family is not configured'
-        out = [f'BGP summary information for VRF default, address family L2VPN EVPN',
+        out = ['BGP summary information for VRF default, address family L2VPN EVPN',
                f'BGP router identifier {bgp.get("router_id") or "0.0.0.0"}, '
                f'local AS number {bgp.get("asn") or "?"}',
                'Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd']
@@ -6233,11 +6279,11 @@ Configuration Revision            : 5"""
             return ''
         out = []
         for name, info in svcs.items():
-            out.append(f'Global WCCP information:')
-            out.append(f'    Router information:')
+            out.append('Global WCCP information:')
+            out.append('    Router information:')
             out.append(f'        Service Identifier: {name}')
-            out.append(f'        Number of Service Group Clients: 0')
-            out.append(f'        Number of Service Group Routers: 1')
+            out.append('        Number of Service Group Clients: 0')
+            out.append('        Number of Service Group Routers: 1')
             if info.get('group_address'):
                 out.append(f'        Group Address: {info["group_address"]}')
             if info.get('redirect_list'):
@@ -6541,6 +6587,46 @@ Configuration Revision            : 5"""
         # 実装がApresia専用ハンドラにしか無く、Cisco/Catalystでは
         # _cmd_config 末尾の「不明な設定コマンドは静かに受け付け」に
         # 落ちて黙って捨てられていた（既定の説明のまま残る）。
+        # IOS: speed / duplex / mtu。以前は受け付けるだけで show interfaces は
+        # 1500 bytes・Auto のままだった。running-config にも同じ行を出す。
+        if (state.mode == 'config-if' and state.current_if
+                and state.device_type in ('catalyst', 'cisco')):
+            _ifd = state.interfaces.setdefault(state.current_if, {})
+            m_spd = re.match(r'^(no\s+)?(speed|duplex|mtu)(?:\s+(\S+))?$', c)
+            if m_spd and (m_spd.group(1) or m_spd.group(3)):
+                key, val = m_spd.group(2), m_spd.group(3)
+                if m_spd.group(1):
+                    _ifd.pop(key, None)
+                elif key == 'speed' and val in ('10', '100', '1000', '2500', '5000',
+                                                '10000', 'auto'):
+                    _ifd['speed'] = val
+                elif key == 'duplex' and val in ('full', 'half', 'auto'):
+                    _ifd['duplex'] = val
+                elif key == 'mtu' and val.isdigit() and 1500 <= int(val) <= 9216:
+                    _ifd['mtu'] = int(val)
+                else:
+                    return self._cmd_error(cmd.strip(), state, reason='invalid',
+                                           position=len(cmd.strip()) - len(val))
+                _remember_unmodeled_config(state, cmd.strip())
+                return ""
+            m_vrf_if = re.match(r'^(no\s+)?vrf\s+forwarding(?:\s+(\S+))?$', cmd.strip(), re.I)
+            if m_vrf_if:
+                if m_vrf_if.group(1):
+                    _ifd.pop('vrf', None)
+                elif m_vrf_if.group(2) in getattr(state, 'vrfs', {}):
+                    _ifd['vrf'] = m_vrf_if.group(2)
+                else:
+                    return f"% VRF {m_vrf_if.group(2)} not configured."
+                _remember_unmodeled_config(state, cmd.strip())
+                return ""
+
+        # IOS: vrf definition <name>（VRF-lite の定義）。以前は受け付けるだけで
+        # show vrf が Invalid になっていた。経路表の分離までは再現しない。
+        if state.device_type in ('catalyst', 'cisco'):
+            vrf_out = self._ios_vrf_config(cmd, c, state)
+            if vrf_out is not None:
+                return vrf_out
+
         if state.mode == 'config-if' and state.current_if:
             _if = state.current_if
             m_desc = re.match(r'^description\s+(.+)$', cmd.strip(), re.I)
@@ -6779,6 +6865,7 @@ Configuration Revision            : 5"""
             m = re.match(r'^spanning-tree\s+mode\s+(\S+)', c)
             if m:
                 state.stp["mode"] = m.group(1)
+                state.stp["mode_configured"] = True
             return ""
 
         # Si-R: ether <group> <port> use <on|off>（マニュアル 4.1.2）
@@ -6841,7 +6928,7 @@ Configuration Revision            : 5"""
         if m_lanvlan and state.device_type in ('sir', 'srs'):
             vid = int(m_lanvlan.group(2))
             if vid > 4094:
-                return f"<ERROR> : 3 : format error\n  (VLAN IDは0〜4094です)"
+                return "<ERROR> : 3 : format error\n  (VLAN IDは0〜4094です)"
             state.sir_lan_vlan[int(m_lanvlan.group(1))] = vid
             return ""
 
@@ -7474,8 +7561,15 @@ Configuration Revision            : 5"""
         if re.match(r'^neighbor\s+', c):
             return ""
 
-        # 不明な設定コマンドは静かに受け付け
-        return ""
+        # 不明な設定コマンド。以前はどんな文字列でも黙って受け付けて
+        # 捨てていたため、タイプミスに気付けず、入れた設定も表示されなかった。
+        #   - 先頭の単語がこのエミュレータのどこにも出てこない語なら、実機と
+        #     同じくエラーにする（"foobar xyz" など）。
+        #   - 既知の語で始まるが個別に作り込んでいない設定は受け付け、
+        #     グローバル設定とインタフェース設定は show running-config に
+        #     そのまま出るように覚えておく（app.py の前段ハンドラが処理する
+        #     コマンドもここに来るため、エラーにはしない）。
+        return self._accept_unmodeled_config(cmd, state)
 
     # ─── ping ─────────────────────────────────
     def _cmd_ping(self, cmd, state):
@@ -7688,7 +7782,7 @@ Configuration Revision            : 5"""
         # ── create/modify ltm pool ──
         m = re.match(r'^(create|modify)\s+ltm\s+pool\s+(\S+)\s*(.*)$', body, re.I | re.S)
         if m:
-            action, name, rest = m.group(1), m.group(2), m.group(3)
+            _action, name, rest = m.group(1), m.group(2), m.group(3)
             pool = state.f5_pools.setdefault(name, {'members': [], 'monitor': 'none',
                                                     'lb_mode': 'round-robin'})
             # members add { ... } / members { ... }
@@ -7730,7 +7824,7 @@ Configuration Revision            : 5"""
         # ── create/modify ltm virtual ──
         m = re.match(r'^(create|modify)\s+ltm\s+virtual\s+(\S+)\s*(.*)$', body, re.I | re.S)
         if m:
-            action, name, rest = m.group(1), m.group(2), m.group(3)
+            _action, name, rest = m.group(1), m.group(2), m.group(3)
             v = state.f5_virtuals.setdefault(name, {'destination': '', 'pool': '',
                                                     'status': 'available', 'profiles': []})
             dst = re.search(r'destination\s+([\d.]+[:.]?\d*)', rest, re.I)
@@ -8887,7 +8981,7 @@ Configuration Revision            : 5"""
             return f'% Unknown tunnel: {tun_id}'
         lines = [
             f'TUNNEL[{tun_id}]:',
-            f'  Description     :',
+            '  Description     :',
             f'  Local  ID       : {tun.get("local_ip") or "(未設定)"}',
             f'  Remote ID       : {tun.get("remote_ip") or "(未設定)"}',
             f'  IKE negotiation : {tun.get("phase1", "LARVAL")}',
@@ -9694,7 +9788,7 @@ Configuration Revision            : 5"""
         # access-list OUTSIDE_IN extended permit tcp any host 192.168.1.10 eq 80
         m_acl = re.match(
             r'^access-list\s+(\S+)\s+(extended|standard)\s+(permit|deny)\s+'
-            r'(ip|tcp|udp|icmp|ospf|any)\s+(.+)', orig := cmd.strip(), re.I)
+            r'(ip|tcp|udp|icmp|ospf|any)\s+(.+)', _orig := cmd.strip(), re.I)
         if m_acl and state.mode == 'config':
             name   = m_acl.group(1)
             action = m_acl.group(3).lower()
@@ -10446,8 +10540,8 @@ Key Version         : A
                 return 'socket.gaierror: [Errno -2] Name or service not known'
             ok = ensure_mock_http_server(ip, port, state.hostname)
             if not ok:
-                return (f'Traceback (most recent call last):\n'
-                        f'OSError: [Errno 98] Address already in use')
+                return ('Traceback (most recent call last):\n'
+                        'OSError: [Errno 98] Address already in use')
             return f'Serving HTTP on {ip} port {port} (http://{ip}:{port}/) ...'
 
         # fuser -k <port>/tcp — 実機Linuxでバックグラウンド/フォア
@@ -10565,7 +10659,6 @@ Key Version         : A
 
         # arp -n
         if re.match(r'^arp', c):
-            eth0 = state.interfaces.get('eth0', {})
             gw = state.gateway
             lines = ['Address                  HWtype  HWaddress           Flags Mask            Iface']
             lines.append(f'{gw:<25}ether   aa:bb:cc:00:11:22   C                     eth0')
@@ -10823,22 +10916,88 @@ Key Version         : A
                     f"  Local:  {my_ip}:{random.randint(40000,60000)}\n"
                     f"  Remote: {host}:{port}")
 
+    def _pc_http_probe(self, state, host: str, port: int, path: str):
+        """PC からの HTTP 接続を、トポロジーと実際の http.server で判定する。
+
+        戻り値: ('canned', None) / ('noroute', None) / ('refused', None) /
+        ('ok', (status, reason, headers, body))。
+        - 宛先が届かない → noroute（以前は存在しないIPでも 200 を返していた）
+        - 宛先の PC で `python3 -m http.server` が動いていれば本物の GET を送る
+        - 宛先が PC で、そのポートに何も待ち受けていなければ connection refused
+        - トポロジーが無い（単体の PC）・宛先がPC以外 → 従来どおりの固定ページ
+        """
+        from engine.protocols import icmp_engine as _icmp_engine
+        from engine.protocols import vnet as _vnet
+        # 装置として登録された PC だけトポロジーで判定する(IPの一致で他の装置と
+        # 取り違えないよう、ping のような IP からの逆引きはしない)
+        src_id = getattr(state, '_device_id', None)
+        if src_id not in _icmp_engine.device_ips:
+            return 'canned', None
+        trace = _icmp_engine.trace_path(src_id, host)
+        dst_id = next((d for d, info in _icmp_engine.device_ips.items()
+                       if host in info.get('ips', {})), None)
+        # 同じサブネットでも、そのIPを持つ装置が無ければ ARP が返らず届かない
+        if not trace.get('reachable') or (trace.get('reason') == 'connected' and not dst_id):
+            return 'noroute', None
+        from engine.mock_http_server import _servers as _http_servers
+        if (host, port) in _http_servers:
+            import http.client
+            try:
+                conn = http.client.HTTPConnection(host, port, timeout=5)
+                conn.request('GET', path, headers={'User-Agent': 'curl/7.88.1', 'Accept': '*/*'})
+                resp = conn.getresponse()
+                body = resp.read().decode('utf-8', 'replace')
+                result = (resp.status, resp.reason, resp.getheaders(), body)
+                conn.close()
+                return 'ok', result
+            except OSError:
+                return 'refused', None
+        if dst_id and _vnet.ws_send_callbacks.get(f'_type_{dst_id}') == 'pc':
+            return 'refused', None
+        return 'canned', None
+
+    @staticmethod
+    def _pc_parse_url(c: str, tool: str):
+        m = re.match(rf'^{tool}\s+(?:-\S+\s+)*(https?://)?([\d.]+)(?::(\d+))?(/\S*)?', c)
+        if not m:
+            return None
+        scheme = (m.group(1) or 'http://')[:-3]
+        port = int(m.group(3)) if m.group(3) else (443 if scheme == 'https' else 80)
+        return m.group(2), port, m.group(4) or '/'
+
     def _pc_curl(self, cmd, c, state) -> str:
         verbose = '-v' in c or '--verbose' in c
-        m = re.match(r'^curl\s+(?:-\S+\s+)*(?:http://|https://)?([\d.]+\S*)', c)
-        if not m:
+        parsed = self._pc_parse_url(c, 'curl')
+        if not parsed:
             return "curl: try 'curl http://<IP>/'"
-        url_part = m.group(1)
-        host = url_part.split('/')[0]
-        path = '/' + '/'.join(url_part.split('/')[1:]) if '/' in url_part else '/'
+        host, port, path = parsed
+        kind, res = self._pc_http_probe(state, host, port, path)
+        if kind == 'noroute':
+            return f"curl: (7) Failed to connect to {host} port {port} after 3001 ms: No route to host"
+        if kind == 'refused':
+            return f"curl: (7) Failed to connect to {host} port {port} after 0 ms: Connection refused"
+        if kind == 'ok':
+            status, reason, headers, body = res
+            if not verbose:
+                return body.rstrip('\n')
+            hostport = host if port == 80 else f'{host}:{port}'
+            lines = [f"*   Trying {host}:{port}...",
+                     f"* Connected to {host} ({host}) port {port} (#0)",
+                     f"> GET {path} HTTP/1.1", f"> Host: {hostport}",
+                     "> User-Agent: curl/7.88.1", "> Accept: */*", ">",
+                     f"< HTTP/1.0 {status} {reason}"]
+            lines += [f"< {k}: {v}" for k, v in headers]
+            lines += ["<", body.rstrip('\n'), "* Closing connection 0"]
+            return "\n".join(lines)
+        hostport = host if port in (80, 443) else f'{host}:{port}'
         my_ip = self._pc_my_ip(state)
         rtt = round(random.uniform(1.0, 15.0), 3)
         if verbose:
             lines = [
-                f"*   Trying {host}:80...",
-                f"* Connected to {host} ({host}) port 80 (#0)",
+                f"*   Trying {host}:{port}...",
+                f"* Connected to {host} ({host}) port {port} (#0)",
                 f"> GET {path} HTTP/1.1",
-                f"> Host: {host}",
+                f"> Host: {hostport}",
                 "> User-Agent: curl/7.88.1",
                 "> Accept: */*",
                 ">",
@@ -10850,7 +11009,7 @@ Key Version         : A
                 "<!DOCTYPE html>",
                 "<html><head><title>Network Lab Test Page</title></head>",
                 "<body><h1>TCP Connection OK</h1>",
-                f"<p>Server: {host} | Client: {my_ip} | RTT: {rtt}ms</p>",
+                f"<p>Server: {hostport} | Client: {my_ip} | RTT: {rtt}ms</p>",
                 "</body></html>",
                 f"* Connection #0 to host {host} left intact",
             ]
@@ -10859,30 +11018,51 @@ Key Version         : A
                 "<!DOCTYPE html>",
                 "<html><head><title>Network Lab Test Page</title></head>",
                 "<body><h1>TCP Connection OK</h1>",
-                f"<p>Server: {host} | Client: {my_ip} | RTT: {rtt}ms</p>",
+                f"<p>Server: {hostport} | Client: {my_ip} | RTT: {rtt}ms</p>",
                 "</body></html>",
             ]
         return "\n".join(lines)
 
     def _pc_wget(self, cmd, c, state) -> str:
-        m = re.match(r'^wget\s+(?:-\S+\s+)*(?:http://|https://)?([\d.]+\S*)', c)
-        if not m:
+        parsed = self._pc_parse_url(c, 'wget')
+        if not parsed:
             return "wget: missing URL"
-        url_part = m.group(1)
-        host = url_part.split('/')[0]
+        host, port, path = parsed
+        hostport = host if port in (80, 443) else f'{host}:{port}'
+        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        head = [f"--{now}--  http://{hostport}{path}",
+                f"Connecting to {host}:{port}... "]
+        kind, res = self._pc_http_probe(state, host, port, path)
+        if kind == 'noroute':
+            head[-1] += "failed: No route to host."
+            return "\n".join(head)
+        if kind == 'refused':
+            head[-1] += "failed: Connection refused."
+            return "\n".join(head)
+        if kind == 'ok':
+            status, reason, headers, body = res
+            size = len(body.encode())
+            fname = path.rstrip('/').rsplit('/', 1)[-1] or 'index.html'
+            return "\n".join(head[:-1] + [
+                f"Connecting to {host}:{port}... connected.",
+                f"HTTP request sent, awaiting response... {status} {reason}",
+                f"Length: unspecified [{dict(headers).get('Content-Type', 'text/html')}]",
+                f"Saving to: '{fname}'", "",
+                f"{fname:<18}[ <=> ]  {size}  --.-KB/s    in 0s", "",
+                f"{now} ({size} B/s) - '{fname}' saved [{size}]"])
         rtt = round(random.uniform(1.0, 15.0), 3)
         size = random.randint(200, 800)
         lines = [
-            f"--{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}--  http://{url_part}",
+            f"--{now}--  http://{hostport}{path}",
             f"Resolving {host}... {host}",
-            f"Connecting to {host}|{host}|:80... connected.",
+            f"Connecting to {host}|{host}|:{port}... connected.",
             "HTTP request sent, awaiting response... 200 OK",
             f"Length: {size} [text/html]",
             "Saving to: 'index.html'",
             "",
             f"index.html        100%[==========>]  {size}  --.-KB/s    in {rtt}s",
             "",
-            f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ({size/rtt:.0f} B/s) - 'index.html' saved [{size}/{size}]",
+            f"{now} ({size/rtt:.0f} B/s) - 'index.html' saved [{size}/{size}]",
         ]
         return "\n".join(lines)
 
@@ -11570,6 +11750,22 @@ Key Version         : A
 
     # ─── IOS Management（3.2章）──────────────
     def _show_ntp_status(self, state):
+        # このエミュレータは NTP で時刻を合わせないので、サーバーを設定しても
+        # 同期はしない（実機で応答が無いときと同じ表示）。以前は設定に関係なく
+        # 192.168.1.1 に同期済みという固定の表示だった。
+        if state.device_type in ('catalyst', 'cisco'):
+            if not _configured_ntp_servers(state):
+                return '%NTP is not enabled.'
+            return ("Clock is unsynchronized, stratum 16, no reference clock\n"
+                    "nominal freq is 250.0000 Hz, actual freq is 250.0000 Hz, precision is 2**10\n"
+                    "ntp uptime is 0 (1/100 of seconds), resolution is 4000\n"
+                    "reference time is 00000000.00000000 (00:00:00.000 UTC Mon Jan 1 1900)\n"
+                    "clock offset is 0.0000 msec, root delay is 0.00 msec\n"
+                    "root dispersion is 0.00 msec, peer dispersion is 0.00 msec\n"
+                    "loopfilter state is 'NSET' (Never set), drift is 0.000000000 s/s")
+        return self._show_ntp_status_sample()
+
+    def _show_ntp_status_sample(self):
         return ("Clock is synchronized, stratum 3, reference is 192.168.1.1\n"
                 "nominal freq is 250.0000 Hz, actual freq is 250.0001 Hz, precision is 2**10\n"
                 "ntp uptime is 3600 (1/100 of seconds), resolution is 4004\n"
@@ -11579,6 +11775,15 @@ Key Version         : A
                 "loopfilter state is 'CTRL' (Normal Controlled Loop), drift is 0.000000001 s/s")
 
     def _show_ntp_associations(self, state):
+        if state.device_type in ('catalyst', 'cisco'):
+            servers = _configured_ntp_servers(state)
+            if not servers:
+                return '%NTP is not enabled.'
+            lines = ["  address         ref clock       st   when   poll reach  delay  offset   disp"]
+            for srv in servers:
+                lines.append(f" ~{srv:<15} .INIT.          16      -     64    0  0.000   0.000 15937.")
+            lines.append("* sys.peer, # selected, + candidate, - outlyer, x falseticker, ~ configured")
+            return "\n".join(lines)
         lines = [
             "  address         ref clock       st   when   poll reach  delay  offset   disp",
             "*~192.168.1.1    .GPS.           1   58     64  377     1.0    0.50    1.75",
@@ -11945,7 +12150,6 @@ Key Version         : A
             ('username', 'config'): 3,        # username xxx privilege N
         }
         # 先頭2トークンのコンテキストチェック
-        ctx = ' '.join(tokens[:2]) if len(tokens) >= 2 else tokens[0]
         for (req_cmd, req_mode), min_toks in incomplete_rules.items():
             if (c.startswith(req_cmd) and
                     (req_mode == mode or req_mode == '*') and
@@ -12000,7 +12204,6 @@ Key Version         : A
                     )
 
             # spanning-tree vlan <id> root primary|secondary
-            m_stp_root = re.match(r'^spanning-tree\s+vlan\s+(\d+)\s+root\s+(primary|secondary)', c)
             # OK
 
             # ip ospf priority <0-255>
@@ -12077,6 +12280,105 @@ Key Version         : A
         return None
 
     
+    # ─── IOS VRF-lite（vrf definition）─────────────
+    def _ios_vrf_config(self, cmd, c, state):
+        vrfs = state.__dict__.setdefault('vrfs', {})
+        m = re.match(r'^(no\s+)?(?:vrf\s+definition|ip\s+vrf)\s+(\S+)$', cmd.strip(), re.I)
+        if m and state.mode == 'config':
+            name = m.group(2)
+            if m.group(1):
+                vrfs.pop(name, None)
+                return ""
+            vrfs.setdefault(name, {'rd': '', 'afs': [], 'description': '',
+                                   'route_targets': []})
+            state._vrf_name = name
+            state.mode = 'config-vrf'
+            return ""
+        if state.mode not in ('config-vrf', 'config-vrf-af'):
+            return None
+        v = vrfs.get(getattr(state, '_vrf_name', ''), None)
+        if v is None:
+            return None
+        if state.mode == 'config-vrf-af':
+            if c == 'exit-address-family':
+                state.mode = 'config-vrf'
+                return ""
+            m_rt = re.match(r'^route-target\s+(import|export|both)\s+(\S+)$', c)
+            if m_rt:
+                v['route_targets'].append((v['afs'][-1] if v['afs'] else 'ipv4',
+                                           m_rt.group(1), m_rt.group(2)))
+                return ""
+            return None
+        m_rd = re.match(r'^rd\s+(\S+)$', c)
+        if m_rd:
+            if v['rd'] and v['rd'] != m_rd.group(1):
+                return f"% Can't change RD of VRF {state._vrf_name}; remove the VRF first"
+            v['rd'] = m_rd.group(1)
+            return ""
+        m_af = re.match(r'^address-family\s+(ipv4|ipv6)(?:\s+unicast)?$', c)
+        if m_af:
+            if m_af.group(1) not in v['afs']:
+                v['afs'].append(m_af.group(1))
+            state.mode = 'config-vrf-af'
+            return ""
+        m_desc = re.match(r'^description\s+(.+)$', cmd.strip(), re.I)
+        if m_desc:
+            v['description'] = m_desc.group(1).strip()
+            return ""
+        return None
+
+    def _ios_show_vrf(self, state):
+        vrfs = getattr(state, 'vrfs', {}) or {}
+        if not vrfs:
+            return ""
+        lines = ["  Name                             Default RD            Protocols   Interfaces"]
+        for name, v in sorted(vrfs.items()):
+            ifs = [n for n, i in state.interfaces.items() if i.get('vrf') == name]
+            protos = ','.join(v['afs'])
+            rd = v['rd'] or '<not set>'
+            lines.append(f"  {name:<32} {rd:<21} {protos:<11} {' '.join(ifs)}".rstrip())
+        return "\n".join(lines)
+
+    def ios_vrf_running_config(self, state):
+        lines = []
+        for name, v in sorted((getattr(state, 'vrfs', {}) or {}).items()):
+            lines.append(f"vrf definition {name}")
+            if v.get('description'):
+                lines.append(f" description {v['description']}")
+            if v.get('rd'):
+                lines.append(f" rd {v['rd']}")
+            for af in v.get('afs', []):
+                lines.append(" !")
+                lines.append(f" address-family {af}")
+                for af2, kind, rt in v.get('route_targets', []):
+                    if af2 == af:
+                        lines.append(f"  route-target {kind} {rt}")
+                lines.append(" exit-address-family")
+            lines.append("!")
+        return lines
+
+    # ─── 作り込んでいない設定コマンドの扱い ─────────
+    _RAW_DATA_MODES = frozenset({'config-ssh-pubkey-key'})
+    _UNMODELED_CHECK_TYPES = ('catalyst', 'cisco', 'nexus', 'sir', 'srs', 'apresia')
+
+    def _accept_unmodeled_config(self, cmd, state):
+        stripped = cmd.strip()
+        tokens = stripped.split()
+        if not tokens or state.device_type not in self._UNMODELED_CHECK_TYPES:
+            return ""
+        if state.mode in self._RAW_DATA_MODES:
+            # 鍵データなどをそのまま貼り付けるモード。行はコマンドではない
+            # （app.py 側が蓄積済み）ので、語彙で調べず記録もしない
+            return ""
+        idx = 1 if tokens[0].lower() in ('no', 'default') and len(tokens) > 1 else 0
+        word = tokens[idx].lower()
+        if re.fullmatch(r'[a-z][a-z0-9_.-]*', word) and not _is_known_config_keyword(word):
+            pos = stripped.lower().find(word, len(tokens[0]) if idx else 0)
+            return self._cmd_error(stripped, state, reason='invalid', position=pos)
+        if state.device_type in ('catalyst', 'cisco', 'nexus'):
+            _remember_unmodeled_config(state, stripped)
+        return ""
+
     def _unknown(self, cmd: str, state) -> str:
         """不明コマンドの汎用フォールバック → _cmd_error へ委譲"""
         return self._cmd_error(cmd, state, reason='invalid')
@@ -12245,7 +12547,6 @@ Key Version         : A
         """モードエラー（configモードで実行が必要など）"""
         dt = state.device_type
         if dt in ('catalyst', 'cisco', 'srs', 'nexus'):
-            hint = f' Use in {required_mode} mode.' if required_mode else ''
             return (
                 f'% Invalid input detected at \'^\' marker.\n'
                 f'  {cmd}\n'
@@ -12909,3 +13210,215 @@ class CliCompletion:
 
 
 cli_completion = CliCompletion()
+
+
+# 実機にはあるが、このエミュレータでは個別に作り込んでいない設定の語。
+# 下の語彙はソース中の文字列から作るので、ここに書いておけば語彙に入り、
+# 'no auto-summary' のような実機のコマンドをエラーにしない。
+_EXTRA_CONFIG_KEYWORDS = (
+    'aaa absolute-timeout access-class access-list access-session acl '
+    'address-family alias archive arp as-path authentication auto auto-cost '
+    'auto-recovery auto-summary autostate bandwidth banner bfd boot bridge '
+    'buffers call-home carrier-delay cdp certificate cfs channel-group '
+    'channel-protocol charset class class-map clock community-list config- '
+    'register consoleinfo control-plane copp cost crypto databits dead- '
+    'interval default default-information default-metric delay delay- '
+    'restore deny description device-tracking dhcp diagnostic distance '
+    'distribute-list dns domain-lookup domain-name dot1x duplex ebgp- '
+    'multihop eigrp enable encapsulation end enrollment erps errdisable '
+    'escape-character ether evaluate event evpn exception exec exec-timeout '
+    'exit exit-address-family fabric fall-over fdb feature fhrp file flow '
+    'flowcontrol ftp glbp hardware hello-interval history hold-queue host- '
+    'reachability hostname hsrp http https hw-module ike incoming ingress- '
+    'replication interface-vlan ip ip-arp-sync ipif ipif-mgmt ipsec ipv6 '
+    'isakmp isis keepalive key kron l2protocol-tunnel lacp lan layer3 '
+    'license line link-state lldp load-interval location logging logging- '
+    'synchronous login login-banner loop-detect mac mac-address macro '
+    'maximum-paths maximum-prefix mcast-group mdix media-type member memory '
+    'metric mka mls monitor motd mpls mstp mtu multilink name name-server '
+    'napt nat negotiation neighbor netconf network next-hop-self no ntp nv '
+    'object-group offset-list pager parity passive-interface password peer- '
+    'gateway peer-group peer-keepalive peer-link permit pki platform police '
+    'policy-map port-channel port-security power pp prefix-list priority '
+    'priority-queue privilege process-max-time proxydns qos queue-set '
+    'redistribute redundancy reflect refuse-message remark remote remote-as '
+    'resolver revocation-check ring rmon role route-map route-reflector- '
+    'client router router-id rsa scheduler scp secure send-community '
+    'sequence service service-policy session session-timeout sftp shutdown '
+    'snmp snmp-server sntp soft-reconfiguration source source-interface '
+    'spanning-tree speed srr-queue ssh standby stopbits storm-control stp '
+    'subscriber summary-address summertime switchport synchronization '
+    'syslog system tacacs tacacs-server tag telnetinfo terminal tftp '
+    'timeout timers timezone track transport trustpoint tunnel udld udld- '
+    'aggressive update-source username vacant-message version vlan vn- '
+    'segment vpc vrf vrrp vtp wan wrr-queue zone zone-pair '
+)
+
+# ─── 設定コマンドの語彙（不明コマンドの判定用）──────────
+# このエミュレータのソース中の文字列に出てくる語を集めたもの。先頭の単語が
+# どの語の前方一致にもならないコマンドだけを「不明」とみなす（実機の省略形
+# "int" "host" なども通る）。新しいハンドラを足すと自動的に語彙に入る。
+_CONFIG_VOCAB = None
+
+
+def _config_vocab():
+    global _CONFIG_VOCAB
+    if _CONFIG_VOCAB is None:
+        import glob
+        import io
+        import os
+        import tokenize
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        files = [os.path.join(base, 'app.py')] + sorted(
+            glob.glob(os.path.join(base, 'engine', '*.py')))
+        word_re = re.compile(r'[a-z][a-z0-9_.-]*')
+        words = set()
+        for path in files:
+            try:
+                with open(path, encoding='utf-8') as f:
+                    src = f.read()
+                toks = tokenize.generate_tokens(io.StringIO(src).readline)
+                for tok in toks:
+                    if tok.type == tokenize.STRING:
+                        text = re.sub(r'\\[sSdDwWbB]', ' ', tok.string.lower())
+                        words.update(word_re.findall(text))
+            except (OSError, SyntaxError, tokenize.TokenError):
+                continue
+        _CONFIG_VOCAB = sorted(words)
+    return _CONFIG_VOCAB
+
+
+def _is_known_config_keyword(word: str) -> bool:
+    import bisect
+    vocab = _config_vocab()
+    if not vocab:
+        return True   # 語彙が作れない環境では従来どおり受け付ける
+    i = bisect.bisect_left(vocab, word)
+    return i < len(vocab) and vocab[i].startswith(word)
+
+
+def _unmodeled_section(state):
+    if state.mode == 'config':
+        return ''
+    if state.mode == 'config-if' and getattr(state, 'current_if', None):
+        return f"interface {state.current_if}"
+    return None
+
+
+_SUBMODE_ONLY_WORDS = frozenset({
+    'transport', 'exec-timeout', 'access-class', 'stopbits', 'absolute-timeout',
+    'session-timeout', 'speed', 'duplex', 'mtu', 'shutdown', 'switchport',
+    'channel-group', 'description', 'privilege', 'password',
+})
+
+
+def _remember_unmodeled_config(state, line: str):
+    """作り込んでいない設定を running-config 表示用に覚える。"""
+    section = _unmodeled_section(state)
+    if section is None:
+        return
+    if section == '' and _config_key(line)[:1] and \
+            _config_key(line)[0] in _SUBMODE_ONLY_WORDS:
+        # line / interface の中でしか意味のない設定がグローバルで打たれた。
+        # 実機では効かないので running-config にも出さない
+        return
+    store = state.__dict__.setdefault('unmodeled_config', [])
+    low = line.lower()
+    if low.startswith('no ') or low.startswith('default '):
+        target = low.split(' ', 1)[1]
+        store[:] = [(sec, ln) for sec, ln in store
+                    if not (sec == section and ln.lower().startswith(target))]
+        return
+    if (section, line) not in store:
+        store.append((section, line))
+
+
+def merge_unmodeled_config(text: str, state, indent: str = ' ',
+                           end_marker: str = 'end') -> str:
+    """覚えておいた設定行を running-config の該当箇所に差し込む。
+
+    すでに同じ行が出ている場合は重複させない。インタフェース配下の行は
+    そのインタフェースの節の直後に、グローバルの行は end の前に入れる。
+    """
+    store = getattr(state, 'unmodeled_config', None)
+    if not store:
+        return text
+    lines = text.split('\n')
+    orig = list(lines)
+    present = {ln.strip().lower() for ln in lines}
+    # 生成側(_build_running_config_base 等)がすでに出している種類の設定は
+    # そちらが正しい値を持っているので足さない。例えば username や
+    # snmp-server community は生成側が最新の値を出すため、覚えた古い行
+    # (password → secret に変えた後の password 行など)を足すと矛盾する
+    base_global = {_config_key(ln) for ln in lines if ln and not ln[0].isspace()}
+    global_add = []
+    for section, line in store:
+        if line.strip().lower() in present:
+            continue
+        if not section:
+            if _config_key(line) in base_global:
+                continue
+            global_add.append(line)
+            continue
+        hdr = next((i for i, ln in enumerate(lines)
+                    if ln.strip().lower() == section.lower()), None)
+        if _config_key(line) in _base_block_keys(orig, section, indent):
+            continue
+        if hdr is None:
+            insert_at = _end_index(lines, end_marker)
+            lines[insert_at:insert_at] = [section, indent + line, '!' if indent == ' ' else '']
+        else:
+            # 節の本文の末尾（shutdown / no shutdown があればその手前）に足す
+            end = hdr + 1
+            while end < len(lines) and lines[end].startswith(indent) and lines[end].strip():
+                end += 1
+            if end - 1 > hdr and lines[end - 1].strip() in ('shutdown', 'no shutdown'):
+                end -= 1
+            lines.insert(end, indent + line)
+        present.add(line.strip().lower())
+    if global_add:
+        insert_at = _end_index(lines, end_marker)
+        lines[insert_at:insert_at] = global_add + (['!'] if indent == ' ' else [''])
+    return '\n'.join(lines)
+
+
+def _base_block_keys(orig_lines, section, indent):
+    """生成側が出した節(interface X など)の中身のキー一覧。"""
+    hdr = next((i for i, ln in enumerate(orig_lines)
+                if ln.strip().lower() == section.lower()), None)
+    keys = set()
+    if hdr is None:
+        return keys
+    j = hdr + 1
+    while j < len(orig_lines) and orig_lines[j].startswith(indent) \
+            and orig_lines[j].strip():
+        keys.add(_config_key(orig_lines[j]))
+        j += 1
+    return keys
+
+
+def _config_key(line: str):
+    """設定行の種類を表すキー（先頭2語。no はその次の語と組にする）。"""
+    toks = line.strip().lower().split()
+    if toks and toks[0] in ('no', 'default'):
+        toks = toks[1:]
+    return tuple(toks[:2])
+
+
+def _end_index(lines, end_marker):
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].strip() == end_marker:
+            return i
+    n = len(lines)
+    while n > 0 and not lines[n - 1].strip():
+        n -= 1
+    return n
+
+
+def _configured_ntp_servers(state):
+    servers = []
+    for section, line in getattr(state, 'unmodeled_config', None) or []:
+        m = re.match(r'^ntp\s+server\s+(?:vrf\s+\S+\s+)?(\S+)', line, re.I)
+        if not section and m and m.group(1) not in servers:
+            servers.append(m.group(1))
+    return servers

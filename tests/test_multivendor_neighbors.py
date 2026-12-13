@@ -116,12 +116,6 @@ async def run_rip_multivendor_neighbors(suite: TestSuite):
 
     try:
         # デバイス準備
-        devices = {
-            'cisco_r1': {'type': 'cisco', 'lan': '192.168.1.0/24'},
-            'cisco_r2': {'type': 'cisco', 'lan': '192.168.2.0/24'},
-            'cisco_r3': {'type': 'cisco', 'lan': '192.168.3.0/24'},
-            'catalyst_sw': {'type': 'catalyst', 'lan': '192.168.10.0/24'},
-        }
 
         # 検証項目
         checks = {
@@ -179,12 +173,6 @@ async def run_ospf_multivendor_neighbors(suite: TestSuite):
 
     try:
         # 複数隣接のテスト
-        devices = {
-            'cisco_r1': {'type': 'cisco', 'ospf_as': 1},
-            'cisco_r2': {'type': 'cisco', 'ospf_as': 1},
-            'cisco_r3': {'type': 'cisco', 'ospf_as': 1},
-            'catalyst': {'type': 'catalyst', 'ospf_as': 1},
-        }
 
         # 検証項目
         checks = {
