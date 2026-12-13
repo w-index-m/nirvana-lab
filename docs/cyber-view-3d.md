@@ -648,3 +648,9 @@ SE が切り替わる、ページのエラーなし(単体版に無い API の 4
 ![AI の解析中](images/cyber-view-ai-analyzing.jpg)
 
 実機(3650)で syslog の「警」が立った NETWORK 画面: `images/nirvana-real-3650-network-alert.jpg`(紹介資料 v2 の17枚目)。
+
+## 読み上げ(声でリンクダウンを知らせる)
+
+右のボタン列の「声」(`#zVoice`、`localStorage cvVoice`・`?voice=1`)。`pollFlows` の警報 `link_down`・`snmp_lost`・`bgp_down` と、`pollRoutes` の「情」`link_up`・`snmp_ok`・`bgp_up` を `announce()` に渡し、ブラウザの `SpeechSynthesisUtterance`(ja-JP、`localService` の声を優先)で読む。同じものは 1 分に 1 回、3 秒以内に重なった分(読んでいる最中にたまった分も)はまとめて「リンクダウンが N 件あります」。インタフェース名は `sayIf` で読みやすく(Gi0/0/1 → ギガビット 0 0 1)。読んだ文は `window.__cvVoice().said` で確かめられる。
+
+確認(エミュレータ・Playwright): CR 2 台をつないで shutdown →「リンクダウンしました。VR1 の ギガビット 0 0 1 と VR2 の間です」、no shutdown →「リンクが復旧しました。VR1 の ギガビット 0 0 1」、3 本を続けて落とす →「リンクダウンが 3 件あります。画面を確認してください」、戻す →「復旧が 3 件ありました」。ヘッドレスのブラウザには声が無いため、実際の音は Windows の実機で未確認。

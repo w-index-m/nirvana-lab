@@ -1,0 +1,44 @@
+# Zabbix 7.0 LTS(検証用)。ニルヴァーナの Zabbix アドオンを本物で確かめるためのもの。
+# エミュレータの装置の IP はホストの lo に載るので、全サービスを host network で動かす。
+#   画面・API  http://127.0.0.1:8080 (web)   サーバー 10051   DB(PostgreSQL)127.0.0.1:5433
+# 起動と初期設定(管理パスワードの変更・読み取り専用トークン・装置の登録)は up.sh
+# Docker Hub の取得回数の上限に当たるときは ZBX_REGISTRY=mirror.gcr.io(Google の Docker Hub ミラー)
+services:
+  db:
+    image: ${ZBX_REGISTRY:-docker.io}/library/postgres:16-alpine
+    network_mode: host
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
+    environment:
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZBX_DB_PASSWORD:-zabbix-lab}
+      POSTGRES_DB: zabbix
+      PGPORT: "5433"
+    volumes: [db:/var/lib/postgresql/data]
+    restart: unless-stopped
+  server:
+    image: ${ZBX_REGISTRY:-docker.io}/zabbix/zabbix-server-pgsql:alpine-7.0-latest
+    network_mode: host
+    depends_on: [db]
+    environment:
+      DB_SERVER_HOST: 127.0.0.1
+      DB_SERVER_PORT: "5433"
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZBX_DB_PASSWORD:-zabbix-lab}
+      POSTGRES_DB: zabbix
+    restart: unless-stopped
+  web:
+    image: ${ZBX_REGISTRY:-docker.io}/zabbix/zabbix-web-nginx-pgsql:alpine-7.0-latest
+    network_mode: host
+    depends_on: [server]
+    environment:
+      DB_SERVER_HOST: 127.0.0.1
+      DB_SERVER_PORT: "5433"
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZBX_DB_PASSWORD:-zabbix-lab}
+      POSTGRES_DB: zabbix
+      ZBX_SERVER_HOST: 127.0.0.1
+      NGINX_PORT: "${ZBX_WEB_PORT:-8080}"
+      PHP_TZ: ${ZBX_TZ:-Asia/Tokyo}
+    restart: unless-stopped
+volumes:
+  db: {}

@@ -2,11 +2,12 @@
 監視データを集めて、画面(cyber_view.html)が使う形にまとめる
 
 - 流量: Prometheus(snmp_exporter の ifHCIn/OutOctets)→ 無ければ Zabbix(Bits received/sent)
-  → 無ければ SNMP 直接(sources.snmp.traffic: 実機の ifHCIn/OutOctets の差)→ MRTG / Cacti
+  → LibreNMS(ポートの ifIn/OutOctets_rate)→ SNMP 直接(sources.snmp.traffic: 実機の ifHCIn/OutOctets の差)
+  → MRTG / Cacti。順番は sources.rate_order で変えられる(例: [librenms, zabbix, prometheus])
 - リンク断の検知経路: SYSLOG(Loki のログ)/ TRAP(この画面が受ける SNMP trap)/
   POLL(Prometheus の ifOperStatus、Zabbix の Operational status)。STATE はラボ専用なので無し
-- 応答なし: Prometheus の up=0、Zabbix のインタフェース到達性=応答なし
-- アラート: link_down / syslog_error / フラップ各種 / Zabbix の問題
+- 応答なし: Prometheus の up=0、Zabbix のインタフェース到達性=応答なし、LibreNMS の装置の状態=down
+- アラート: link_down / syslog_error / フラップ各種 / Zabbix の問題 / LibreNMS の警報
 """
 import re
 import threading
@@ -41,6 +42,19 @@ class Collector:
         self.prom = S.Prometheus(**src['prometheus']) if src.get('prometheus', {}).get('url') else None
         self.loki = S.Loki(**src['loki']) if src.get('loki', {}).get('url') else None
         self.zbx = S.Zabbix(**src['zabbix']) if src.get('zabbix', {}).get('url') else None
+        # LibreNMS(既存の LibreNMS を API で読むだけ。Zabbix と同時に使える)
+        self.lnms = S.LibreNMS(**src['librenms']) if (src.get('librenms') or {}).get('url') else None
+        self.lnms_logs = bool(self.lnms) and (src.get('librenms') or {}).get('logs', True) is not False
+        self._lnms_devs = {}                 # {LibreNMS の device_id: 装置}
+        self._lnms_names = {}                # {LibreNMS の device_id: LibreNMS 上のホスト名}
+        self._lnms_open = {}                 # 未解決の LibreNMS の警報 {id: 警報}
+        self._lnms_seen = set()
+        self._lnms_metrics, self._lnms_cpu_at = {}, 0.0
+        self._lnms_log_until = time.time() - 300
+        self._lnms_ports_by_id = {}          # {port_id: IF 名}(イベントログの IF の状態変化に名前を付ける)
+        # 流量をどのデータ元から取るか(同じ装置が複数にあるときの優先順)
+        self.rate_order = [str(x).lower() for x in (src.get('rate_order') or
+                           ['prometheus', 'zabbix', 'librenms', 'snmp', 'legacy'])]
         # Zabbix が集めているログ(ログ型アイテム・SNMP トラップ)も取り込む(sources.zabbix.logs: false で止める)
         self.zbx_logs = bool(self.zbx) and (src.get('zabbix') or {}).get('logs', True) is not False
         self._zbx_log_items, self._zbx_log_items_at, self._zbx_log_extra = [], 0.0, set()
@@ -61,7 +75,7 @@ class Collector:
         self.analytics.device_type_of = lambda dev: (self.devs.get(dev) or {}).get('type')
         self._lookup = {}
         for d in cfg['devices']:
-            keys = {d['id'], d['hostname'], d.get('mgmt_ip'), d.get('zabbix_host'), d.get('loki_host')}
+            keys = {d['id'], d['hostname'], d.get('mgmt_ip'), d.get('zabbix_host'), d.get('loki_host'), d.get('librenms_host')}
             keys |= {i.get('ip') for i in d['interfaces']}
             for k in keys:
                 if k:
@@ -208,7 +222,82 @@ class Collector:
 
     def log_source(self):
         zl = self.zbx_logs and bool(self._zbx_log_items)
-        return '+'.join([x for x, on in (('loki', self.loki), ('syslog', self.syslog), ('zabbix', zl)) if on]) or 'none'
+        return '+'.join([x for x, on in (('loki', self.loki), ('syslog', self.syslog), ('zabbix', zl),
+                                         ('librenms', self.lnms_logs and not self.errors.get('librenms_logs'))) if on]) or 'none'
+
+    # ── LibreNMS ──
+    def _librenms_map(self):
+        """LibreNMS の装置を設定の装置に対応づける(ホスト名・sysName・IP)。{device_id: (装置, LibreNMS の装置)}"""
+        out = {}
+        for d in self.lnms.devices():
+            dev = self.dev_of(d['hostname'], d['sysName'], d['ip'])
+            if dev:
+                out[d['device_id']] = (dev, d)
+        self._lnms_devs = {k: v[0] for k, v in out.items()}
+        self._lnms_names = {k: v[1]['hostname'] for k, v in out.items()}
+        return out
+
+    def poll_librenms_alerts(self, now=None):
+        """発報中の警報を読み、新しいものは「警」、消えたもの(解決)は「情」にする"""
+        if not self.lnms:
+            return
+        now = time.time() if now is None else now
+        try:
+            if not self._lnms_devs:
+                self._librenms_map()
+            current = self.lnms.alerts()
+        except Exception as e:  # noqa: BLE001 - 取れなかったときは「解決」と見なさない
+            self.errors['librenms'] = str(e)[:200]
+            return
+        self.errors.pop('librenms', None)
+        cur = set()
+        for a in current:
+            sev = S.LNMS_SEVERITY.get(a['severity'], 'medium')
+            if sev is None:
+                continue
+            cur.add(a['id'])
+            if a['id'] in self._lnms_open:
+                continue
+            dev = self._lnms_devs.get(a['device_id']) or self.dev_of(a['hostname'])
+            host = self.devs[dev]['hostname'] if dev else a['hostname']
+            self._lnms_open[a['id']] = {'id': a['id'], 'dev': dev, 'host': host, 'name': a['name'], 'severity': sev,
+                                        't': a['t'] or now}
+            if a['id'] not in self._lnms_seen:
+                self._lnms_seen.add(a['id'])
+                self.analytics.fire('librenms_alert', a['id'], dev, None, f"{host}: {a['name']}", now=a['t'] or now,
+                                    severity=sev, name=f"LibreNMS: {a['name'][:40]}")
+        for aid in list(self._lnms_open):
+            if aid not in cur:
+                a = self._lnms_open.pop(aid)
+                self.snmp.watch.note(a['dev'] or a['host'], a['host'], 'lnms_ok',
+                                     f"LibreNMS の警報が解決: {a['name'][:60]}", code='LNMS', now=now)
+
+    def poll_librenms_logs(self, now=None):
+        """LibreNMS のイベントログ(装置のダウン・IF の状態変化 等)を、他のログと同じ流れに入れる"""
+        if not self.lnms_logs:
+            return 0
+        now = time.time() if now is None else now
+        n = 0
+        try:
+            if not self._lnms_devs:
+                self._librenms_map()
+            if not self._lnms_ports_by_id:            # 最初の 1 回は流量の取得より先に来るので、IF 名の表をここで作る
+                self._lnms_ports_by_id = {str(e['port_id']): e['name'] for ifs in self.lnms.ports().values()
+                                          for e in ifs.values()}
+            for did, dev in self._lnms_devs.items():
+                for r in self.lnms.eventlog(self._lnms_names.get(did) or did, self._lnms_log_until - 5):
+                    msg = r['msg']
+                    if r['port_id'] and str(r['port_id']) in self._lnms_ports_by_id:
+                        msg = f"{self._lnms_ports_by_id[str(r['port_id'])]} {msg}"
+                    if self.analytics.record_log(dev, self.devs[dev]['hostname'], f'LibreNMS: {msg}', r['t'], r['level']):
+                        n += 1
+                        self.sec.on_log(dev, msg, r['t'])
+            self.errors.pop('librenms_logs', None)
+        except Exception as e:  # noqa: BLE001
+            self.errors['librenms_logs'] = str(e)[:200]
+            return 0
+        self._lnms_log_until = now
+        return n
 
     def poll_zabbix_problems(self, now=None):
         """未解決の問題を読み、新しいものは「警」、消えたもの(解決)は「情」にする"""
@@ -308,6 +397,28 @@ class Collector:
             except Exception as e:  # noqa: BLE001
                 self.errors['zabbix'] = str(e)[:200]
 
+        litems, lavail = {}, {}
+        if self.lnms:
+            try:
+                m = self._librenms_map()
+                ports = self.lnms.ports()
+                for did, (dev, d) in m.items():
+                    litems[dev] = ports.get(did, {})
+                    lavail[dev] = d['up']
+                self._lnms_ports_by_id = {str(e['port_id']): e['name'] for ifs in ports.values() for e in ifs.values()}
+                if now - self._lnms_cpu_at > 60:          # CPU は 1 分ごと(装置ごとに問い合わせるので)
+                    for did, (dev, _d) in m.items():
+                        try:
+                            c = self.lnms.cpu(did)
+                        except Exception:  # noqa: BLE001
+                            c = None
+                        if c is not None:
+                            self._lnms_metrics[dev] = {'cpu': c}
+                    self._lnms_cpu_at = now
+                self.errors.pop('librenms', None)
+            except Exception as e:  # noqa: BLE001
+                self.errors['librenms'] = str(e)[:200]
+
         legacy = {}
         if self.legacy.enabled():
             legacy = self.legacy.rates(now)
@@ -321,19 +432,26 @@ class Collector:
         sn = self.snmp.traffic_snapshot(window) if self.snmp.traffic_on else {'rates': {}, 'oper': {}, 'counters': {}, 'lost': {}}
 
         def end_rate(dev, ifn):
-            """(in_bps, out_bps, 取得元)。Prometheus → Zabbix → SNMP 直接 → MRTG / Cacti の順"""
-            k = (self.devs[dev].get('mgmt_ip'), norm_if(ifn))
-            if k in rates and (rates[k][0] is not None or rates[k][1] is not None):
-                return rates[k][0], rates[k][1], 'prometheus'
-            z = zitems.get(dev, {}).get(norm_if(ifn))
-            if z and ('in_bps' in z or 'out_bps' in z):
-                return z.get('in_bps'), z.get('out_bps'), 'zabbix'
-            sr = sn['rates'].get((dev, norm_if(ifn)))
-            if sr and (sr[0] is not None or sr[1] is not None):
-                return sr[0], sr[1], 'snmp'
-            lg = legacy.get((dev, norm_if(ifn)))
-            if lg:
-                return lg[0], lg[1], lg[2]
+            """(in_bps, out_bps, 取得元)。既定は Prometheus → Zabbix → LibreNMS → SNMP 直接 → MRTG / Cacti の順
+            (sources.rate_order で変えられる)"""
+            n = norm_if(ifn)
+            for src in self.rate_order:
+                if src == 'prometheus':
+                    k = (self.devs[dev].get('mgmt_ip'), n)
+                    if k in rates and (rates[k][0] is not None or rates[k][1] is not None):
+                        return rates[k][0], rates[k][1], 'prometheus'
+                elif src in ('zabbix', 'librenms'):
+                    z = (zitems if src == 'zabbix' else litems).get(dev, {}).get(n)
+                    if z and ('in_bps' in z or 'out_bps' in z):
+                        return z.get('in_bps'), z.get('out_bps'), src
+                elif src == 'snmp':
+                    sr = sn['rates'].get((dev, n))
+                    if sr and (sr[0] is not None or sr[1] is not None):
+                        return sr[0], sr[1], 'snmp'
+                elif src in ('legacy', 'mrtg', 'cacti'):
+                    lg = legacy.get((dev, n))
+                    if lg:
+                        return lg[0], lg[1], lg[2]
             return None, None, None
 
         # 検知経路
@@ -353,6 +471,10 @@ class Collector:
         for (inst, ifn), st in oper.items():
             note('POLL', self.dev_of(inst), ifn, now, st)
         for dev, ifs in zitems.items():
+            for ifn, z in ifs.items():
+                if z.get('oper'):
+                    note('POLL', dev, ifn, now, z['oper'])
+        for dev, ifs in litems.items():
             for ifn, z in ifs.items():
                 if z.get('oper'):
                     note('POLL', dev, ifn, now, z['oper'])
@@ -378,6 +500,9 @@ class Collector:
         for d, av in zavail.items():
             if av is False:
                 lost.setdefault(d, self.devs[d].get('mgmt_ip') or self.devs[d].get('zabbix_host') or d)
+        for d, av in lavail.items():
+            if av is False:
+                lost.setdefault(d, self.devs[d].get('mgmt_ip') or self.devs[d].get('librenms_host') or d)
 
         links = []
         for ln in self.cfg['links']:
@@ -399,7 +524,9 @@ class Collector:
             down = bool(down_sources)
             # 速度: 設定 → Zabbix の IF の Speed(両端の小さい方)→ 既定
             zsp = [x for x in ((zitems.get(a, {}).get(norm_if(ia)) or {}).get('speed'),
-                               (zitems.get(b, {}).get(norm_if(ib)) or {}).get('speed')) if x]
+                               (zitems.get(b, {}).get(norm_if(ib)) or {}).get('speed'),
+                               (litems.get(a, {}).get(norm_if(ia)) or {}).get('speed'),
+                               (litems.get(b, {}).get(norm_if(ib)) or {}).get('speed')) if x]
             speed = float((ln.get('speed') if ln.get('speed_set', True) else None) or (min(zsp) if zsp else 0)
                           or ln.get('speed') or self.cfg['link_speed_bps'])
             util = max(ab, ba) / speed if speed else 0.0
@@ -420,7 +547,7 @@ class Collector:
             })
         unreachable = [{'id': d, 'hostname': self.devs[d]['hostname'], 'instance': inst} for d, inst in lost.items()]
         return {'now': now, 'window': window, 'links': links, 'unreachable': unreachable,
-                'oper': oper, 'zitems': zitems, 'counters': counters,
+                'oper': oper, 'zitems': zitems, 'litems': litems, 'counters': counters,
                 'snmp_oper': sn['oper'], 'snmp_counters': sn['counters'],
                 'sources_used': sorted({x for ln in links for x in ln['source'].split('+') if x != 'none'})}
 
@@ -533,6 +660,8 @@ class Collector:
         self.poll_logs()
         self.poll_zabbix_problems()
         self.poll_zabbix_logs()
+        self.poll_librenms_alerts()
+        self.poll_librenms_logs()
         self.poll_active()
         self.poll_valhalla_alerts()
         snap = self.snapshot(60)
@@ -613,6 +742,7 @@ class Collector:
                 k = (d.get('mgmt_ip'), norm_if(i['name']))
                 sk = (d['id'], norm_if(i['name']))
                 st = (snap['oper'].get(k) or (snap['zitems'].get(d['id'], {}).get(norm_if(i['name'])) or {}).get('oper')
+                      or (snap['litems'].get(d['id'], {}).get(norm_if(i['name'])) or {}).get('oper')
                       or snap['snmp_oper'].get(sk))
                 cin, cout = snap['counters'].get(k) or snap['snmp_counters'].get(sk, (0, 0))
                 ifs.append({'name': i['name'], 'ip': i['ip'], 'prefix': int(i['prefix']), 'desc': i.get('desc', ''),
@@ -621,18 +751,28 @@ class Collector:
                 out.append({'id': d['id'], 'hostname': d['hostname'], 'type': d['type'], 'interfaces': ifs,
                             'peers': sorted(peers[d['id']]),
                             'cpu': self.snmp.cpu_of(d['id']) if self.snmp.cpu_of(d['id']) is not None
-                            else (self._zbx_metrics.get(d['id']) or {}).get('cpu'),
+                            else (self._zbx_metrics.get(d['id']) or {}).get('cpu',
+                                                                             (self._lnms_metrics.get(d['id']) or {}).get('cpu')),
                             'mem': (self._zbx_metrics.get(d['id']) or {}).get('mem')})
         return out
 
+    ADDON_SOURCES = ('zabbix', 'librenms')
+
+    def addons(self):
+        """読むだけでつないでいる既存の監視(['zabbix', 'librenms'] のうち使っているもの)"""
+        return [k for k, on in (('zabbix', self.zbx), ('librenms', self.lnms)) if on]
+
     def mode(self):
-        """native(自分で集める)/ zabbix(Zabbix アドオン)/ both。設定の mode が優先、無ければデータ元から決める"""
+        """native(自分で集める)/ zabbix(アドオン: 既存の Zabbix・LibreNMS を読むだけ)/ both。
+        設定の mode が優先、無ければデータ元から決める('addon' は 'zabbix' と同じ扱い)"""
         m = str(self.cfg.get('mode') or '').lower()
+        if m == 'addon':
+            return 'zabbix'
         if m in ('native', 'zabbix', 'both'):
             return m
         src = self.cfg.get('sources') or {}
-        others = any(v for k, v in src.items() if k != 'zabbix')
-        if self.zbx:
+        others = any(v for k, v in src.items() if k not in self.ADDON_SOURCES + ('rate_order',))
+        if self.addons():
             return 'both' if others else 'zabbix'
         return 'native'
 
@@ -647,12 +787,13 @@ class Collector:
         # Zabbix の問題は、解決するまで数える(以前は出た直後の 5 分だけ)
         zp = [{'severity': S.ZBX_SEVERITY.get(p['severity'], 'warning'), 'src': p['dev'] or p['host'], 'detail': p['name']}
               for p in sorted(self._zbx_open.values(), key=lambda p: p['clock'])]
+        lp = sorted(self._lnms_open.values(), key=lambda a: a['t'])
         down = [f"{x['host_a']} ⇄ {x['host_b']}" for x in links if x['down']]
         bgp = self.active.get('bgp') or []
         bgp_bad = [b for b in bgp if not b['established']]
         bgp_flap = [b for b in bgp if b['established'] and b.get('flaps', 0) >= 3]
-        st = ('crit' if down or unreachable or bgp_bad or any(a['severity'] == 'high' for a in zp)
-              else 'warn' if zp or bgp_flap else 'ok')
+        st = ('crit' if down or unreachable or bgp_bad or any(a['severity'] == 'high' for a in zp + lp)
+              else 'warn' if zp or lp or bgp_flap else 'ok')
         summ = []
         if bgp_bad:
             summ.append(f'BGP 断 {len(bgp_bad)}')
@@ -664,6 +805,8 @@ class Collector:
             summ.append(f'応答なし {len(unreachable)}台')
         if zp:
             summ.append(f'Zabbix の問題 {len(zp)}件')
+        if lp:
+            summ.append(f'LibreNMS の警報 {len(lp)}件')
         cats.append({'key': 'network', 'label': 'ネットワーク', 'state': st,
                      'summary': ' ・ '.join(summ) if summ else (f'リンク {len(links)}本 すべて up'
                                                               + (f' ・ BGP {len(bgp)} 隣接' if bgp else '')),
@@ -676,7 +819,8 @@ class Collector:
                                     for b in bgp_bad][:3]
                                  + [f"BGP フラップ: {b['router'] or b['instance']} → {b['peer']} 15分で {b['flaps']} 回"
                                     for b in bgp_flap][:2]
-                                 + [f"Zabbix: {H(a['src'])} {a['detail'][:60]}" for a in zp[-3:]])[:6],
+                                 + [f"Zabbix: {H(a['src'])} {a['detail'][:60]}" for a in zp[-3:]]
+                                 + [f"LibreNMS: {a['host']} {a['name'][:60]}" for a in lp[-3:]])[:6],
                      'bgp': {'peers': len(bgp), 'down': len(bgp_bad), 'flapping': len(bgp_flap)}})
         peak = max(links, key=lambda x: x['util'], default=None)
         pu = peak['util'] if peak else 0.0
@@ -698,7 +842,8 @@ class Collector:
         st = 'crit' if err else 'warn' if (warn or flaps) else 'ok'
         log_src = self.log_source()
         cats.append({'key': 'syslog', 'label': 'syslog', 'state': st, 'source': log_src,
-                     'source_error': self.errors.get('loki') or self.errors.get('syslog') or self.errors.get('zabbix_logs'),
+                     'source_error': (self.errors.get('loki') or self.errors.get('syslog') or self.errors.get('zabbix_logs')
+                                      or self.errors.get('librenms_logs')),
                      'summary': (f'error以上 {len(err)} ・ warning {len(warn)} ・ 全 {len(logs)}件'
                                  + (f' ・ フラップ {len(flaps)}件' if flaps else '')),
                      'details': ([f"フラップ {H(a['src'])}: {a['name']} ({a['detail'][:60]})" for a in flaps[-3:]]
@@ -714,8 +859,12 @@ class Collector:
                          'details': [f"{p['name']}: {t}" for p, _lv, t in
                                      sorted(iss, key=lambda x: x[1] != 'crit')][:5]})
         overall = max((c['state'] for c in cats), key=lambda v: rank[v])
-        metrics = '+'.join(snap['sources_used']) or ('prometheus' if self.prom else 'zabbix' if self.zbx else 'none')
+        metrics = '+'.join(snap['sources_used']) or ('prometheus' if self.prom else 'zabbix' if self.zbx
+                                                     else 'librenms' if self.lnms else 'none')
         return {'overall': overall, 'categories': cats, 'window': window, 'now': now, 'mode': self.mode(),
+                'addons': self.addons(),
+                # つながらないアドオン(API の失敗が続いているもの)。画面のモード表示に ✕ を付ける
+                'addons_down': [k for k in self.addons() if self.errors.get(k)],
                 'sources': {'metrics': metrics, 'logs': log_src}, 'errors': dict(self.errors)}
 
     def logs(self, since=0, limit=30):

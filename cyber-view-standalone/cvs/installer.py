@@ -183,6 +183,83 @@ def zabbix_inventory(z, group=None, snmp_community=None, probe=True, walk=None, 
     return out
 
 
+# LibreNMS の os → 装置の種類
+LNMS_OS_TYPE = (('nxos', 'nexus'), ('asa', 'asa'), ('ios', 'cisco'), ('arista', 'arista'), ('eos', 'arista'),
+                ('junos', 'juniper'), ('fortigate', 'fortigate'), ('yamaha', 'yamaha'), ('apresia', 'apresia'))
+
+
+def lnms_type(os_name, hardware=''):
+    o, hw = str(os_name or '').lower(), str(hardware or '').upper()
+    t = next((v for k, v in LNMS_OS_TYPE if k in o), 'cisco')
+    if t == 'cisco' and re.search(r'WS-C|C9[2-6]\d\d|CATALYST', hw):
+        t = 'catalyst'
+    return t
+
+
+def librenms_inventory(L, notes=None, meta=None):
+    """LibreNMS の API から {ホスト名: {hostname, librenms_host, type, mgmt_ip, ifs}}。
+    IF はポート(ifName)、IP は resources/ip/addresses、つながりは LLDP/CDP(resources/links)から。meta['links'] に入れる"""
+    notes = notes if notes is not None else []
+    meta = meta if meta is not None else {}
+    devs = L.devices()
+    ports = L.ports()
+    by_port = {}
+    out = {}
+    for d in devs:
+        ifs = {}
+        for key, e in (ports.get(d['device_id']) or {}).items():
+            if key in ifs:
+                continue
+            ifs[norm_if(e['name'])] = {'name': e['name']}
+            by_port[str(e['port_id'])] = (d['hostname'], norm_if(e['name']))
+        name = d['sysName'] or d['hostname']
+        out[d['hostname']] = {'hostname': name, 'librenms_host': d['hostname'],
+                              'type': lnms_type(d.get('os'), d.get('hardware')), 'mgmt_ip': d['ip'] or None, 'ifs': ifs}
+        if not ifs:
+            notes.append(f"LibreNMS: {name} にポートがありません(SNMP で読めていないか、まだポーリングされていません)")
+    try:
+        for a in L.ip_addresses():
+            hk = by_port.get(str(a['port_id']))
+            if hk:
+                ent = out[hk[0]]['ifs'][hk[1]]
+                ent['ip'], ent['prefix'] = a['ip'], a['prefix']
+    except Exception as e:  # noqa: BLE001 - IP が読めなくても装置は作る
+        notes.append(f'LibreNMS: IF の IP を読めません({str(e)[:80]})。つながりは LLDP/CDP だけで推定します')
+    lk = []
+    try:
+        for ln in L.links():
+            a = by_port.get(str(ln.get('local_port_id')))
+            rid = ln.get('remote_device_id')
+            rdev = next((d['hostname'] for d in devs if str(d['device_id']) == str(rid)), None)
+            if a and rdev and ln.get('remote_port'):
+                lk.append((a[0], out[a[0]]['ifs'][a[1]]['name'], rdev, ln['remote_port']))
+    except Exception:  # noqa: BLE001
+        pass
+    meta['links'] = lk
+    return out
+
+
+def merge_inventories(*parts):
+    """Zabbix と LibreNMS の装置を 1 つに(管理 IP、無ければホスト名で同じ装置とみなす)。IF は足し合わせる"""
+    merged, key_of = {}, {}
+    for part in parts:
+        for k, d in (part or {}).items():
+            ident = d.get('mgmt_ip') or str(d.get('hostname', k)).lower()
+            if ident in key_of:
+                m = merged[key_of[ident]]
+                for ik, i in d['ifs'].items():
+                    cur = m['ifs'].setdefault(ik, dict(i))
+                    if i.get('ip') and not cur.get('ip'):
+                        cur['ip'], cur['prefix'] = i['ip'], i.get('prefix', 24)
+                for extra in ('zabbix_host', 'librenms_host'):
+                    if d.get(extra) and not m.get(extra):
+                        m[extra] = d[extra]
+            else:
+                key_of[ident] = k
+                merged[k] = {**d, 'ifs': {ik: dict(i) for ik, i in d['ifs'].items()}}
+    return merged
+
+
 def detect(prometheus=None, loki=None, zabbix=None, mrtg_cfgs=None, cacti_dirs=None, ollama=None, env=None, get=None,
            cacti_db_configs=None, zabbix_group=None, snmp_community=None, snmp_probe=True, zbx_client=None, walk=None):
     get = get or http_json
@@ -371,7 +448,7 @@ def infer_links(devices):
     links, used = [], set()
     for k, (a, ai, aip, aif) in enumerate(ends):
         for b, bi, bip, bif in ends[k + 1:]:
-            if a == b or (a, ai) in used or (b, bi) in used:
+            if a == b or (a, ai) in used or (b, bi) in used or aip == bip:   # 同じ IP は重複で、向かい合うリンクではない
                 continue
             for plen in (30, 31):
                 if ipaddress.ip_network(f'{aip}/{plen}', strict=False) == ipaddress.ip_network(f'{bip}/{plen}', strict=False):
@@ -394,6 +471,8 @@ def build_config(found, title='本番ネットワーク'):
                         'interfaces': ifs}
         if d.get('zabbix_host') and d['zabbix_host'] != d['hostname']:
             devices[did]['zabbix_host'] = d['zabbix_host']
+        if d.get('librenms_host') and d['librenms_host'] != d['hostname']:
+            devices[did]['librenms_host'] = d['librenms_host']
     cfg = {'title': title, 'poll_interval': 10, 'link_speed_bps': 1_000_000_000,
            'devices': list(devices.values()), 'links': infer_links(devices), 'sources': {}}
     src = cfg['sources']

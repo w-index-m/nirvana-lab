@@ -112,13 +112,45 @@ parse_args() {
   done
 }
 
+# 前回 up したときの gnmic.yaml(本人だけ読める)から、同じユーザーのパスワードを読む。無ければ空
+saved_password() {
+  [ -f "$DIR/gnmic.yaml" ] || return 0
+  python3 - "$DIR/gnmic.yaml" "$1" <<'PY' 2>/dev/null || true
+import json, sys
+vals = {}
+for line in open(sys.argv[1], encoding='utf-8'):
+    for k in ('username', 'password'):
+        if line.startswith(k + ': '):
+            vals[k] = json.loads(line[len(k) + 2:].strip())   # yq() の "..." は JSON の文字列と同じ書き方
+if vals.get('username') == sys.argv[2] and vals.get('password'):
+    sys.stdout.write(vals['password'])
+PY
+}
+
 ask_missing() {
-  if [ -z "$TARGET" ]; then read -r -p '装置の IP (例 192.168.1.1): ' TARGET; fi
-  if [ -z "$PORTS" ]; then read -r -p '監視するポート (例 Gi1/0/1,Gi1/0/2): ' PORTS; fi
-  if [ -z "$USER_NAME" ]; then read -r -p 'gNMI のユーザー (例 admin): ' USER_NAME; fi
-  if [ -z "$PASSWORD" ]; then read -r -s -p 'パスワード: ' PASSWORD; echo; fi
+  # 設定画面から呼ばれたときは stdin がスクリプトの本文なので、聞き返さない
+  local gui=${GNMI_FROM_GUI:-}
+  if [ -z "$TARGET" ] && [ -z "$gui" ]; then read -r -p '装置の IP (例 192.168.1.1): ' TARGET || true; fi
+  if [ -z "$PORTS" ] && [ -z "$gui" ]; then read -r -p '監視するポート (例 Gi1/0/1,Gi1/0/2): ' PORTS || true; fi
+  if [ -z "$USER_NAME" ] && [ -z "$gui" ]; then read -r -p 'gNMI のユーザー (例 admin): ' USER_NAME || true; fi
+  # パスワードを省いたら、前回の設定(同じユーザー)のものを使う(手で動かすときだけ。
+  # 設定画面は「ログイン情報を保存」したものを渡すので、削除したものを使わないようここでは読まない)
+  if [ -z "$PASSWORD" ] && [ -n "$USER_NAME" ] && [ -z "$gui" ]; then
+    PASSWORD=$(saved_password "$USER_NAME")
+    [ -n "$PASSWORD" ] && echo "パスワード: 前回保存したもの($DIR/gnmic.yaml)を使います"
+  fi
+  if [ -z "$PASSWORD" ] && [ -z "$gui" ]; then read -r -s -p 'パスワード: ' PASSWORD || true; echo; fi
   [ -n "$TARGET" ] && [ -n "$PORTS" ] && [ -n "$USER_NAME" ] && [ -n "$PASSWORD" ] || {
-    echo '装置の IP・ポート・ユーザー・パスワードが必要です' >&2; exit 2; }
+    if [ -z "$PASSWORD" ]; then
+      if [ -n "$gui" ]; then
+        echo "パスワードが必要です(ユーザー $USER_NAME の保存されたパスワードがありません。入れて「開始」するか、「ログイン情報を保存」してください)" >&2
+      else
+        echo "パスワードが必要です(ユーザー $USER_NAME の保存されたパスワードがありません。一度入れて実行すると gnmic.yaml に保存されます)" >&2
+      fi
+    else
+      echo '装置の IP・ポート・ユーザー・パスワードが必要です' >&2
+    fi
+    exit 2; }
 }
 
 # YAML の 1 行文字列(" と \ をエスケープ)

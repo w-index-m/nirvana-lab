@@ -4,7 +4,7 @@ Zabbix でトラフィックやログを見ている環境に、ニルヴァー�
 同じデータを `/cyber-view` の画面で見る。ニルヴァーナは Zabbix の API を読むだけで、Zabbix の設定は変えない。
 
 この使い方を **Zabbix アドオンモード** と呼ぶ。対して、gNMI・SNMP をヴァルハラ(Prometheus)に貯め、syslog・TRAP・
-フローを直接受ける使い方を **ネイティブモード** と呼ぶ。起動するとき(`start-nirvana.bat`)に選べ、画面の
+フローを直接受ける使い方を **ネイティブモード** と呼ぶ。起動するとき(`start-nirvana-cli.bat`)に選べ、画面の
 SYSTEM STATUS の板の上に `MODE ZABBIX ADD-ON` / `MODE NATIVE` と出る。
 
 | | ネイティブモード(既定 8091) | Zabbix アドオンモード(既定 8093) |
@@ -63,7 +63,7 @@ Zabbix は syslog を直接受けないので、ネットワーク機器の sysl
 
    常に動かすなら `./install.sh --service`(systemd)。画面は `http://<このホスト>:8090/`。
 
-## 設定画面(`start-nirvana-gnmi.bat`)で起動している場合
+## 設定画面(`start-nirvana.bat`)で起動している場合
 
 設定画面は「開始」のたびに `~/.nirvana-gnmi/nirvana.yaml` を書き直すので、手で足した Zabbix の設定は消える。
 代わりに `~/.nirvana-gnmi/nirvana.env`(Windows は `C:\Users\<ユーザー名>\.nirvana-gnmi\nirvana.env`)に書く:
@@ -80,9 +80,9 @@ ZABBIX_TOKEN=<Zabbix で作った API トークン>
 WSL に Zabbix を立てる例(docker compose、PostgreSQL)は、Ubuntu の版に左右されない。Ubuntu 26.04 では
 Zabbix 公式の Ubuntu 24.04 用パッケージが依存(libmysqlclient21 等)で入らなかった。
 
-### 起動するときにモードを選ぶ(`start-nirvana.bat`)
+### 起動するときにモードを選ぶ(`start-nirvana-cli.bat`)
 
-`cyber-view-standalone\start-nirvana.bat` をダブルクリックすると、番号でモードを聞く(Enter だけなら 3)。
+`cyber-view-standalone\start-nirvana-cli.bat` をダブルクリックすると、番号でモードを聞く(Enter だけなら 3)。
 中身は `start_nirvana.py`(`python3 start_nirvana.py --mode native|zabbix|both` でも可)。
 
 ```
@@ -115,6 +115,29 @@ ZABBIX_TOKEN は設定画面の「鍵・トークン」から保存できる。�
 「Windows にサインインしたら自動で起動」を入れると、PC の再起動後も何もしなくてよい(`docs/nirvana-gnmi-via-gnmic.md` の版 15)。
 
 ![Zabbix アドオンモードの表示(SYSTEM STATUS の板の上の MODE)](images/nirvana-mode-badge-zabbix.png)
+
+## 装置の IP を入れずに取り込む(設定画面 版 19)
+
+Zabbix(または LibreNMS)に装置が登録済みなら、ニルヴァーナ側で装置を書く必要はありません。コマンドも要りません。
+
+1. 「鍵・トークン」に `ZABBIX_TOKEN`(Zabbix が別の PC なら `ZABBIX_URL` も)を入れて「保存」。LibreNMS も使うなら `LIBRENMS_URL`・`LIBRENMS_TOKEN` も。
+2. 「**取り込める装置を確かめる**」を押すと、取り込む装置(名前・管理 IP・種類・IF の数・IP のある IF の数)とリンクを表示します。起動はしません。
+3. モードで「アドオン」を選び、**装置の IP は空のまま**「開始」。表示した内容で 8093 が起動します。
+
+何をもとに作るか:
+
+| 項目 | Zabbix | LibreNMS |
+|---|---|---|
+| 装置 | 「Interface …: Bits received」のアイテムがあるホスト(サーバー等は除く)。種類はテンプレート名から | 有効な装置。種類は os(iosxe・nxos・junos 等)と機種名から |
+| IF | 「Interface …」のアイテム名 | ポート(ifName) |
+| IF の IP | SNMP で装置の ipAddrTable を読む(community は Zabbix のホストの設定・マクロ、または「ログイン情報」の community) | `resources/ip/addresses` |
+| リンク | 同じ /30・/31 の IP が向かい合う 2 台(同じ IP どうしは重複として外す) | 同じく /30・/31 と、LLDP/CDP(`resources/links`) |
+
+両方に同じ装置があれば、管理 IP(無ければホスト名)で 1 台にまとめ、IF と IP を足し合わせます。「開始」のたびに作り直すので、Zabbix・LibreNMS に装置を足したら「開始」を押し直せば反映されます。装置の IP を入れた場合は、これまでどおり入れた IP の装置だけを見ます。
+
+![取り込める装置を確かめる](images/nirvana-setup-addon-preview.png)
+
+本物の Zabbix 7.0 + LibreNMS 26.11.0(両方にエミュレータの CR1/CR2 を登録)で確認(2026-12-05): 「取り込める装置を確かめる」→ 装置 2 台・リンク 1 本(CR1 Gi0/0/0 ⇄ CR2 Gi0/0/0)。IP を空のまま「開始」→ 8093 が `addons: [zabbix, librenms]` で起動し、そのリンクに Zabbix の流量(約 4.4〜4.8 Mbps)が出た。途中で見つけて直したこと: エミュレータの初期設定では両方の Gi0/0/1 が同じ 10.0.0.1 で、/30 の推定が存在しないリンクを作っていた(同じ IP どうしは外すようにした。実際のネットワークでも重複 IP をリンクと見なさない)。
 
 ## Zabbix から取り込んでいるもの・まだのもの(一覧)
 
@@ -240,6 +263,41 @@ no shutdown(13:36:21)→ 13:37:53 に up(SYSLOG は即時、POLL は Zabbix の�
   外した送信元も装置の特定に使うようにした。
 - このラボでは syslog の送信元が 127.0.0.1(lo 上で送るため)になるので、装置は行の中の装置名(CR3)で決まる。
   実機では送信元 IP で決まる。
+
+## 検証用の Zabbix をボタンで立てる(操作パネル 版 27、2026-12-12)
+
+Zabbix を持っていない人が Zabbix アドオンモードを試せるように、検証用の Zabbix 7.0 を docker で立てる構成を
+`iac/zabbix-lab/`(`docker-compose.yml` と `up.sh`)に入れた。操作パネルの「つなぎ先」タブの Zabbix のまとまりから、
+LibreNMS の検証用と同じ仕組みで立てられる(手順は操作マニュアル 6 章)。手で動かすときは
+`cd iac/zabbix-lab && ./up.sh [装置の IP ...]`(止める `./up.sh down`、消す `./up.sh destroy`)。
+
+| 段階 | すること |
+|---|---|
+| 1〜2 | PostgreSQL 16 / zabbix-server-pgsql / zabbix-web-nginx-pgsql(7.0 LTS)を host network で起動。画面と API は 8080、DB は 127.0.0.1:5433 |
+| 3 | `apiinfo.version` が返るまで待つ(初回は DB の作成で 2〜4 分) |
+| 4 | Admin のパスワードを既定の `zabbix` から変える(`.admin_password`)。読み取り専用の利用者 `nirvana-ro`(グループ Network を読むだけ、User role)とトークン(`.nirvana_token`、表示しない) |
+| 5 | 装置を「Cisco IOS by SNMP」で登録し、IF の発見(LLD)と SNMP の取得をすぐ実行(`task.create` type 6)。sysName が取れたらホスト名を変える |
+
+- 自分で入れた Zabbix が 8080 で動いていて、検証用を作った形跡(`~/nirvana-zabbix/.nirvana_token`)が無いときは立てない。
+  検証用を重ねると、その Zabbix に既定のパスワードでログインして Admin のパスワードを変えてしまうおそれがあるため。
+- 稼働状況タブの「Zabbix(WSL の docker)」の行と、アドオンモードの起動時の Zabbix の起動は、`~/zabbix` が無ければ `~/nirvana-zabbix` を使う。
+- Docker Hub の取得回数の上限に当たるときは `ZBX_REGISTRY=mirror.gcr.io ./up.sh`(Google の Docker Hub ミラー)。
+
+### サンドボックスでの確認(2026-12-12)
+
+エミュレータ(8001 番)の CR1 / CR2 を相手に、操作パネル(版 27)をブラウザ(Playwright)で操作した。
+
+| 操作 | 結果 |
+|---|---|
+| 別の Zabbix が 8080 で動いている状態で「検証用の Zabbix を立てる」 | 「この PC のポート 8080 で Zabbix がすでに動いています(検証用ではないもの)」と出て、何も変えずに止まった |
+| それを止めて、もう一度押す | 約 4 分で完了。Zabbix 7.0.32、ホスト名は sysName の CR1 / CR2 に変わった。nirvana.env に ZABBIX_URL / ZABBIX_TOKEN が入った |
+| 「Zabbix につながるか試す」 | 「見えるホスト 2 台(CR1, CR2)・IF の流量のアイテム 4 個」(読み取り専用のトークンなので Zabbix server 自身は見えない) |
+| 「取り込める装置を確かめる」 | CR1 / CR2 と、cr1 Gi0/0/0 ⇄ cr2 Gi0/0/0 のリンク 1 本 |
+| 稼働状況タブの Zabbix の行で停止 → 起動 | `~/nirvana-zabbix` のコンテナが止まり、起動で 8080 が戻った |
+| 「検証用の Zabbix を消す」 | コンテナとボリュームが消え、nirvana.env の ZABBIX_URL / ZABBIX_TOKEN も外れた |
+
+確かめる中で直したこと: 1 台目の登録(`host.create`)は、Zabbix がテンプレートを展開するので 60 秒を超えることがあり、
+待ち時間の上限を 600 秒にした。登録済みかどうかは、テンプレートの中の `{#IP}` などではなく、実際のホストの IP で判定する。
 
 ## 気をつけること
 

@@ -1,6 +1,6 @@
 """ニルヴァーナを、モードを選んで起動する(PC の再起動の後にそのまま使える)。
 
-  start-nirvana.bat をダブルクリック(Windows)→ 番号でモードを選ぶ
+  start-nirvana-cli.bat をダブルクリック(Windows)→ 番号でモードを選ぶ
   python start_nirvana.py --mode native|zabbix|both
 
 モード:
@@ -9,14 +9,14 @@
   both    両方を並べる             8091 と 8093
 
 やること:
-  1. モードに要るものだけ WSL で起動する(Zabbix は ~/zabbix/compose.yaml を docker compose up -d、
+  1. モードに要るものだけ WSL で起動する(Zabbix は ~/zabbix/compose.yaml(無ければ検証用の ~/nirvana-zabbix)を docker compose up -d、
      ネイティブは gnmic・Prometheus 等を前回の設定のまま gnmi-quickstart.sh restart)
   2. ~/.nirvana-gnmi/nirvana.yaml(設定画面が書いたもの)から、モードごとの設定
      nirvana-native.yaml(Zabbix を外したもの)/ nirvana-zabbix.yaml(Zabbix だけ)を作る
   3. nirvana.env の秘密(ZABBIX_TOKEN など)を環境変数にして起動し、ブラウザで開く
   4. Ctrl+C で止める(WSL の道具・Zabbix は動かしたまま)
 
-前提: 設定画面(start-nirvana-gnmi.bat)で 1 回「開始」して nirvana.yaml を作ってあること。Zabbix アドオンモードは
+前提: 設定画面(start-nirvana.bat)で 1 回「開始」して nirvana.yaml を作ってあること。Zabbix アドオンモードは
 nirvana.env に ZABBIX_TOKEN が要る。SNMP の community は nirvana.env の NIRVANA_SNMP_COMMUNITY、無ければ WSL の
 ~/nirvana-gnmi/snmp-auth.yml から取る。
 """
@@ -80,12 +80,18 @@ def ensure_docker():
     return False
 
 
+# Zabbix の compose の場所: 自分で入れた ~/zabbix、無ければ操作パネルで立てた検証用の ~/nirvana-zabbix
+ZBX_CD = ('d=; for x in ~/zabbix ~/nirvana-zabbix; do '
+          'if [ -f "$x/compose.yaml" ] || [ -f "$x/docker-compose.yml" ]; then d=$x; break; fi; done; '
+          '[ -n "$d" ] || exit 9; cd "$d"')
+
+
 def start_zabbix():
-    if wsl_run('[ -f ~/zabbix/compose.yaml ]', timeout=30)[0] == 0:
+    if wsl_run(f'({ZBX_CD})', timeout=30)[0] == 0:
         ensure_docker()
-    code, out = wsl_run('[ -f ~/zabbix/compose.yaml ] || exit 9; cd ~/zabbix && docker compose up -d 2>&1 | tail -n 5')
+    code, out = wsl_run(f'{ZBX_CD} && docker compose up -d 2>&1 | tail -n 5')
     if code == 9:
-        say('  Zabbix: ~/zabbix/compose.yaml が無いので飛ばします')
+        say('  Zabbix: ~/zabbix/compose.yaml も検証用の ~/nirvana-zabbix も無いので飛ばします')
     elif code == 0:
         say('  Zabbix: 起動しました(画面 http://localhost:8080)')
     else:
@@ -114,27 +120,33 @@ def restart_tools():
 
 MODES = {
     'native': 'ネイティブモード(gNMI・SNMP → ヴァルハラ、syslog・フローを直接受ける)',
-    'zabbix': 'Zabbix アドオンモード(既存の Zabbix を読むだけ)',
+    'zabbix': 'アドオンモード(既存の Zabbix・LibreNMS を読むだけ)',
     'both': '両方を並べる(8091 ネイティブ / 8093 Zabbix アドオン)',
 }
 
 
 def zabbix_config(cfg):
-    """Zabbix アドオンモードの設定: Zabbix だけを読む(無ければ None)。syslog・フローの受け口は外す"""
+    """アドオンモードの設定: 既存の監視(Zabbix・LibreNMS)だけを読む(どちらも無ければ None)。
+    syslog・フローの受け口は外す"""
     src = (cfg or {}).get('sources') or {}
-    if 'zabbix' not in src:
+    keep = {k: src[k] for k in ('zabbix', 'librenms') if src.get(k)}
+    if not keep:
         return None
+    if src.get('rate_order'):
+        keep['rate_order'] = src['rate_order']
     out = dict(cfg)
-    out['sources'] = {'zabbix': src['zabbix']}
-    out['title'] = 'ZABBIX ADD-ON'
+    out['sources'] = keep
+    out['title'] = 'ADD-ON' if 'librenms' in keep else 'ZABBIX ADD-ON'
     out['mode'] = 'zabbix'
     return out
 
 
 def native_config(cfg):
-    """ネイティブモードの設定: Zabbix を外す(Zabbix 以外のデータ元が無ければ None)"""
+    """ネイティブモードの設定: Zabbix・LibreNMS を外す(ほかのデータ元が無ければ None)"""
     src = dict((cfg or {}).get('sources') or {})
     src.pop('zabbix', None)
+    src.pop('librenms', None)
+    src.pop('rate_order', None)
     if not src:
         return None
     out = dict(cfg)
@@ -218,8 +230,9 @@ def mode_configs(mode, cfg):
     zcfg = zabbix_config(cfg) if want_zbx else None
     why = []
     if want_zbx and not zcfg:
-        why.append('Zabbix アドオンモードには Zabbix の設定が要ります: nirvana.env に ZABBIX_TOKEN=... を書き'
-                   '(設定画面の「鍵・トークン」でも可)、設定画面で「開始」を押し直してください')
+        why.append('アドオンモードには Zabbix か LibreNMS の設定が要ります: nirvana.env に ZABBIX_TOKEN=...'
+                   '(または LIBRENMS_URL=... と LIBRENMS_TOKEN=...)を書き(設定画面の「つなぎ先」タブでも可)、'
+                   '設定画面で「開始」を押し直してください')
     if want_native and not ncfg:
         why.append('ネイティブモードのデータ元がありません(設定画面で「開始」を押し直してください)')
     return ncfg, zcfg, why
@@ -229,7 +242,7 @@ def prepare_and_launch(mode, env, zabbix_server=True, tools=True):
     """nirvana.yaml からモードの設定を作り、要るものを起動する。[(設定ファイル, ポート, 名前, Popen or None)]"""
     main_cfg = gui.STATE_DIR / 'nirvana.yaml'
     if not main_cfg.exists():
-        say(f'{main_cfg} がありません。先に設定画面(start-nirvana-gnmi.bat)で 1 回「開始」を押してください')
+        say(f'{main_cfg} がありません。先に設定画面(start-nirvana.bat)で 1 回「開始」を押してください')
         return []
     cfg = yaml.safe_load(main_cfg.read_text(encoding='utf-8')) or {}
     ncfg, zcfg, why = mode_configs(mode, cfg)
@@ -239,7 +252,7 @@ def prepare_and_launch(mode, env, zabbix_server=True, tools=True):
         return []
     say(f'モード: {MODES[mode]}')
     say('[1/3] WSL の道具を起動します')
-    if zcfg and zabbix_server:
+    if zcfg and zabbix_server and 'zabbix' in (zcfg.get('sources') or {}):   # LibreNMS だけなら WSL の Zabbix は起こさない
         start_zabbix()
     if ncfg and tools:
         restart_tools()
@@ -273,10 +286,10 @@ def main(argv=None, inp=input):
     a = ap.parse_args(argv)
 
     if not (gui.STATE_DIR / 'nirvana.yaml').exists():
-        say(f'{gui.STATE_DIR / "nirvana.yaml"} がありません。先に start-nirvana-gnmi.bat(設定画面)で 1 回「開始」を押してください')
+        say(f'{gui.STATE_DIR / "nirvana.yaml"} がありません。先に start-nirvana.bat(設定画面)で 1 回「開始」を押してください')
         return 1
     mode = a.mode or ask_mode(inp)
-    started = prepare_and_launch(mode, dict(os.environ, **gui.load_secrets()),
+    started = prepare_and_launch(mode, dict(os.environ, **gui.secrets_for_nirvana()),
                                  zabbix_server=not a.no_zabbix_server, tools=not a.no_tools)
     procs = [p for *_, p in started if p]
     if not procs:

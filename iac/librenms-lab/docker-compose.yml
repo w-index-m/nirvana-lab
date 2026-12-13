@@ -1,0 +1,56 @@
+# LibreNMS(検証用)。ニルヴァーナの LibreNMS アドオンを本物で確かめるためのもの。
+# エミュレータの装置の IP はホストの lo に載るので、全サービスを host network で動かす。
+#   画面・API  http://127.0.0.1:8000 (librenms)   DB 127.0.0.1:3306   Redis 127.0.0.1:6379
+# 起動と初期設定(管理ユーザー・API トークン・装置の登録)は up.sh
+services:
+  db:
+    image: mariadb:10.11
+    network_mode: host
+    # LibreNMS は時刻を TZ のまま DB に書き、ポーリングの順番は DB の NOW() で決める。
+    # DB だけ UTC だと「最後に取ったのは 9 時間後」になり、いつまでもポーリングされない
+    command: ["mysqld", "--innodb-file-per-table=1", "--lower-case-table-names=0",
+              "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci",
+              "--bind-address=127.0.0.1"]
+    environment:
+      TZ: ${LIBRENMS_TZ:-Asia/Tokyo}
+      MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+      MARIADB_DATABASE: librenms
+      MARIADB_USER: librenms
+      MARIADB_PASSWORD: ${LIBRENMS_DB_PASSWORD:-librenms-lab}
+    volumes: [db:/var/lib/mysql]
+  redis:
+    image: redis:7.2-alpine
+    network_mode: host
+    command: ["redis-server", "--bind", "127.0.0.1", "--port", "6379"]
+  librenms:
+    image: librenms/librenms:26.11.0
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_RAW]
+    depends_on: [db, redis]
+    environment: &env
+      TZ: ${LIBRENMS_TZ:-Asia/Tokyo}
+      DB_HOST: 127.0.0.1
+      DB_NAME: librenms
+      DB_USER: librenms
+      DB_PASSWORD: ${LIBRENMS_DB_PASSWORD:-librenms-lab}
+      DB_TIMEOUT: "60"
+      REDIS_HOST: 127.0.0.1
+      CACHE_DRIVER: redis
+      SESSION_DRIVER: redis
+      MEMORY_LIMIT: 512M
+      LIBRENMS_SNMP_COMMUNITY: netlab-ro
+      LISTEN_IPV6: "false"
+    volumes: [librenms:/data]
+  dispatcher:
+    image: librenms/librenms:26.11.0
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_RAW]
+    depends_on: [librenms]
+    environment:
+      <<: *env
+      SIDECAR_DISPATCHER: "1"
+      DISPATCHER_NODE_ID: dispatcher1
+    volumes: [librenms:/data]
+volumes:
+  db: {}
+  librenms: {}

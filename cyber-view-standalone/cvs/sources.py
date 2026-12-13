@@ -1,11 +1,12 @@
 """
-データの取り込み口: Prometheus(snmp_exporter・gnmic)/ Loki / Zabbix
+データの取り込み口: Prometheus(snmp_exporter・gnmic)/ Loki / Zabbix / LibreNMS
 
 どれも標準ライブラリの urllib だけで叩く(追加の依存を増やさない)。監視基盤は同じ構内に
 あることが多いので、既定ではプロキシを通さない(sources.<name>.use_proxy: true で通す)。
 """
 import json
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -422,4 +423,155 @@ class Zabbix:
                                                'hostids': [hid], 'recent': False}):
                 out.append({'hostid': hid, 'eventid': p['eventid'], 'name': p['name'],
                             'severity': int(p['severity']), 'clock': int(p['clock'])})
+        return out
+
+
+# ── LibreNMS ─────────────────────────────────────────
+# REST API(/api/v0/...)を API トークン(X-Auth-Token)で読むだけ。書き換えはしない。
+# 日時は LibreNMS のサーバーの時刻帯(Docker 版は TZ)の文字列で返るので、tz で合わせる(既定はこの PC の時刻帯)
+LNMS_SEVERITY = {'critical': 'high', 'warning': 'medium', 'ok': None}
+# イベントログの重要度(LibreNMS の Severity: 1 Ok / 2 Info / 3 Notice / 4 Warning / 5 Error)→ syslog の重要度。
+# 装置のダウンや IF の状態変化も Info で記録されるので、Warning 未満は None(文面から判断させる)
+LNMS_LOG_LEVEL = {5: 3, 4: 4}
+_LNMS_TO = re.compile(r'(?:->\s*|changed to\s+)(up|down|lowerlayerdown|notpresent)\b', re.I)
+
+
+def librenms_log_level(msg, severity):
+    """LibreNMS のイベントログの重要度(syslog の数字)。Warning/Error はそのまま、それ以外は文面の変化後の状態で決める
+    (「ifOperStatus: down -> up」「Device status changed to Up」は復旧なので 6、down 側は 4。それ以外は None = 文面から推定)"""
+    lv = LNMS_LOG_LEVEL.get(severity)
+    if lv is not None:
+        return lv
+    m = _LNMS_TO.search(msg or '')
+    if m:
+        return 6 if m.group(1).lower() == 'up' else 4
+    return None
+
+
+class LibreNMS:
+    def __init__(self, url, token='', timeout=5.0, use_proxy=False, tz=None, **_):
+        self.url, self.token, self.timeout, self.use_proxy = url.rstrip('/'), token, timeout, use_proxy
+        self.tz = tz
+
+    def get(self, path, **params):
+        q = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
+        try:
+            d = _get_json(f'{self.url}/api/v0/{path}' + (f'?{q}' if q else ''), self.timeout, self.use_proxy,
+                          headers={'X-Auth-Token': self.token, 'Accept': 'application/json'})
+        except urllib.error.HTTPError as e:
+            if e.code == 404:           # 「無い」(リンクが 1 本も無い等)は 404 で返る。空として扱う
+                return {}
+            if e.code in (401, 403):
+                raise RuntimeError(f'librenms {path}: トークンが違うか権限がありません (HTTP {e.code})') from None
+            raise
+        if d.get('status') == 'error':
+            raise RuntimeError(f"librenms {path}: {d.get('message')}")
+        return d
+
+    def to_epoch(self, s):
+        """'2026-12-02 12:00:42' → epoch 秒(tz の時刻帯として読む)"""
+        import datetime as dt
+        if not s:
+            return None
+        x = dt.datetime.strptime(str(s)[:19], '%Y-%m-%d %H:%M:%S')
+        if self.tz:
+            from zoneinfo import ZoneInfo
+            return x.replace(tzinfo=ZoneInfo(self.tz)).timestamp()
+        return x.timestamp()          # この PC の時刻帯
+
+    def devices(self):
+        """[{'device_id','hostname','sysName','ip','up': True/False/None,'reason'}]
+        up は LibreNMS の判定(ping と SNMP)。無効化・無視の装置は外す"""
+        out = []
+        for d in self.get('devices').get('devices', []):
+            if str(d.get('disabled')) == '1' or str(d.get('ignore')) == '1':
+                continue
+            st = d.get('status')
+            out.append({'device_id': d['device_id'], 'hostname': d.get('hostname'), 'sysName': d.get('sysName'),
+                        'ip': d.get('ip') or d.get('overwrite_ip'),
+                        'up': True if str(st) == '1' else False if str(st) == '0' else None,
+                        'reason': d.get('status_reason') or '',
+                        'os': d.get('os') or '', 'hardware': d.get('hardware') or ''})
+        return out
+
+    def ports(self):
+        """{device_id: {正規化した IF 名: {'in_bps','out_bps','oper','speed','port_id','name'}}}
+        LibreNMS の ifIn/OutOctets_rate はバイト/秒なので 8 倍する。ifName と ifDescr の両方で引けるようにする"""
+        cols = 'port_id,device_id,ifName,ifDescr,ifOperStatus,ifAdminStatus,ifSpeed,ifInOctets_rate,ifOutOctets_rate,deleted,disabled'
+        out = {}
+        for p in self.get('ports', columns=cols).get('ports', []):
+            if str(p.get('deleted')) == '1' or str(p.get('disabled')) == '1':
+                continue
+            ent = {'port_id': p['port_id'], 'name': p.get('ifName') or p.get('ifDescr')}
+            if p.get('ifInOctets_rate') is not None:
+                ent['in_bps'] = float(p['ifInOctets_rate']) * 8
+            if p.get('ifOutOctets_rate') is not None:
+                ent['out_bps'] = float(p['ifOutOctets_rate']) * 8
+            op = str(p.get('ifOperStatus') or '').lower()
+            if str(p.get('ifAdminStatus') or '').lower() == 'down':
+                ent['oper'] = 'down'
+            elif op:
+                ent['oper'] = 'up' if op == 'up' else 'down' if op in ('down', 'lowerlayerdown') else None
+            if p.get('ifSpeed'):
+                ent['speed'] = float(p['ifSpeed'])
+            ifs = out.setdefault(p['device_id'], {})
+            for n in {p.get('ifName'), p.get('ifDescr')} - {None, ''}:
+                ifs[norm_if(n)] = ent
+        return out
+
+    def cpu(self, device_id):
+        """CPU 使用率(%)。プロセッサが複数あれば一番高いもの。無ければ None"""
+        rows = self.get(f'devices/{device_id}/health/device_processor').get('graphs', [])
+        best = None
+        for r in rows:
+            sid = r.get('sensor_id') or r.get('processor_id')
+            if sid is None:
+                continue
+            for g in self.get(f'devices/{device_id}/health/device_processor/{sid}').get('graphs', []):
+                if g.get('processor_usage') is not None:
+                    best = max(best or 0.0, float(g['processor_usage']))
+        return best
+
+    def alerts(self):
+        """未解決の警報 [{'id','device_id','hostname','name','severity','t'}](state=1 が発報中)"""
+        out = []
+        for a in self.get('alerts', state=1).get('alerts', []):
+            out.append({'id': str(a['id']), 'device_id': a.get('device_id'), 'hostname': a.get('hostname'),
+                        'name': a.get('name') or f"rule {a.get('rule_id')}", 'severity': str(a.get('severity') or '').lower(),
+                        't': self.to_epoch(a.get('timestamp') or a.get('first_seen'))})
+        return out
+
+    def eventlog(self, hostname, since, limit=200):
+        """イベントログ [{'event_id','t','type','msg','level','port_id'}](since 以降、古い順)"""
+        import datetime as dt
+        frm = dt.datetime.fromtimestamp(since, tz=__import__('zoneinfo').ZoneInfo(self.tz) if self.tz else None)
+        rows = self.get(f'logs/eventlog/{urllib.parse.quote(str(hostname), safe="")}', limit=limit,
+                        **{'from': frm.strftime('%Y-%m-%d %H:%M:%S')}).get('logs', [])
+        out = []
+        for r in rows:
+            t = self.to_epoch(r.get('datetime'))
+            if t is None:
+                continue
+            out.append({'event_id': r.get('event_id'), 't': t, 'type': r.get('type') or '', 'msg': r.get('message') or '',
+                        'level': librenms_log_level(r.get('message'), int(r.get('severity') or 2)),
+                        'port_id': r.get('reference') if r.get('type') == 'interface' else None})
+        out.sort(key=lambda x: x['t'])
+        return out
+
+    def ip_addresses(self):
+        """IF の IPv4 [{'port_id','ip','prefix'}](resources/ip/addresses。無ければ空)"""
+        out = []
+        for r in self.get('resources/ip/addresses').get('ip_addresses', []):
+            ip = r.get('ipv4_address')
+            if ip and r.get('port_id'):
+                out.append({'port_id': r['port_id'], 'ip': ip, 'prefix': int(r.get('ipv4_prefixlen') or 24)})
+        return out
+
+    def links(self):
+        """LLDP/CDP で見つけた隣接 [{'local_device_id','local_port_id','remote_hostname','remote_port','remote_device_id'}]"""
+        out = []
+        for ln in self.get('resources/links').get('links', []):
+            out.append({'local_device_id': ln.get('local_device_id'), 'local_port_id': ln.get('local_port_id'),
+                        'remote_hostname': ln.get('remote_hostname'), 'remote_port': ln.get('remote_port'),
+                        'remote_device_id': ln.get('remote_device_id'), 'protocol': ln.get('protocol')})
         return out

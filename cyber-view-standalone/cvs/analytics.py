@@ -6,7 +6,7 @@
 - error 以上のログ → syslog_error
 - フラップ検知(ルールは engine/flap_rules.py と同じものを使う)
 - リンク断(どれかの検知経路で down になった瞬間)→ link_down
-- Zabbix の問題 → zabbix_problem
+- Zabbix の問題 → zabbix_problem、LibreNMS の警報 → librenms_alert
 ping の経路などラボ固有のものは無い。スキャン・総当たりは装置のログとフローから数える(scan_rules.py)。
 """
 import re
@@ -21,6 +21,7 @@ RULES = {
     'snmp_lost': {'name': 'SNMP 応答なし', 'severity': 'medium', 'cooldown': 0, 'source': 'NET'},
     'syslog_error': {'name': '装置が error 以上のログを出力', 'severity': 'medium', 'cooldown': 60, 'source': 'SYSLOG'},
     'zabbix_problem': {'name': 'Zabbix の問題', 'severity': 'medium', 'cooldown': 0, 'source': 'NET'},
+    'librenms_alert': {'name': 'LibreNMS の警報', 'severity': 'medium', 'cooldown': 0, 'source': 'NET'},
     'valhalla': {'name': 'ヴァルハラ(Prometheus)の警報', 'severity': 'medium', 'cooldown': 0, 'source': 'VALHALLA'},
     'nirvana_rule': {'name': 'ニルヴァーナのアラートルール', 'severity': 'medium', 'cooldown': 0, 'source': 'RULE'},
     'cpu_high': {'name': 'CPU 高負荷', 'severity': 'warning', 'cooldown': 300, 'source': 'NET'},

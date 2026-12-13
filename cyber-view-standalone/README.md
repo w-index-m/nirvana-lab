@@ -2,6 +2,8 @@
 
 > 🇯🇵 日本語はこのすぐ下 / 🇬🇧 English is at the [end of this page](#english)
 
+> 📘 **使い方(ボタン操作)は [操作マニュアル](../docs/nirvana-manual.md) にまとめています。** このページは仕組みと設定ファイルの説明です。
+
 ![スタンドアロン版 + Prometheus / Loki](../docs/images/standalone-prom-loki-fault.png)
 
 network-lab-emulator の `/cyber-view`(NIRVANA 改風の 3D 監視画面)を、**実機の監視環境**で使うための単体版。
@@ -12,6 +14,7 @@ network-lab-emulator の `/cyber-view`(NIRVANA 改風の 3D 監視画面)を、*
 | Prometheus + snmp_exporter | `rate(ifHCIn/OutOctets)`・`ifOperStatus`・`up` | リンクの流量と流れのアニメ、LINK DOWN の検知経路「POLL」、「NO RESPONSE 消失」 |
 | Loki(syslog) | ログ行 | 装置の上に浮かぶログ、LINK DOWN の検知経路「SYSLOG」、error 以上の警報、フラップの警告(注) |
 | Zabbix(API) | `Interface …: Bits received / Bits sent / Operational status`、未解決の問題、ホストの到達性、ログ型アイテム・SNMP トラップのアイテム(機器のホストと `log_hosts`) | 流量(Prometheus が無い場合)、「POLL」、Zabbix の問題を警報として表示、ログ(「SYSLOG」・error 以上の警報) |
+| LibreNMS(REST API、読むだけ) | 装置の状態、ポートの `ifIn/OutOctets_rate`・`ifOperStatus`・速度、CPU(processor)、発報中の警報、イベントログ | 流量(優先順は `sources.rate_order`)、「POLL」、装置の down を「応答なし」、警報を「警」・解決を「情」、ログ。Zabbix と同時に使える(詳しくは docs/nirvana-librenms-addon.md) |
 | SNMP trap(任意) | linkDown / linkUp | LINK DOWN の検知経路「TRAP」 |
 
 装置とつながり(トポロジ)は設定ファイルに手書きする。
@@ -91,26 +94,47 @@ ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbi
 - ログ型アイテムを持つ機器以外のホスト(syslog サーバー等)は `sources.zabbix.log_hosts` に入れる
 - API トークンは読み取りだけの権限で足りる(ニルヴァーナは Zabbix に何も書かない)
 
-設定画面(`start-nirvana-gnmi.bat`)を使っている場合は、インストーラーの代わりに `~/.nirvana-gnmi/nirvana.env` に
+Zabbix を持っていなければ、操作パネルの「つなぎ先」タブの「検証用の Zabbix を立てる」で、docker に Zabbix 7.0 を立て、
+装置の登録と読み取り専用トークンの保存まで済ませられる(`iac/zabbix-lab`)。
+
+設定画面(`start-nirvana.bat`)を使っている場合は、インストーラーの代わりに `~/.nirvana-gnmi/nirvana.env` に
 `ZABBIX_TOKEN=...`(Zabbix が別の場所なら `ZABBIX_URL=...` も)を書いて「開始」する。装置は管理 IP で Zabbix の
 ホストと結び付く。実機の Catalyst 3650 + Zabbix 7.0 で、流量・Gi1/0/24 の shutdown(Zabbix の問題)まで確認済み。
 
-### ネイティブモードと Zabbix アドオンモード
+### 既存の LibreNMS に足す
 
-| | ネイティブモード(既定 8091) | Zabbix アドオンモード(既定 8093) |
+LibreNMS で読み取り専用の API トークンを作り、`LIBRENMS_URL` と `LIBRENMS_TOKEN` を設定する(操作パネルなら
+「つなぎ先」タブに入れて「つながるか試す」)。装置の IP を空のままアドオンモードで開始すると、LibreNMS に登録済みの
+装置・ポート・IP・LLDP/CDP のつながりを取り込む(Zabbix も使っていれば管理 IP かホスト名で 1 台にまとめる)。
+検証用の LibreNMS は操作パネルのボタン 1 つで立てられる(`iac/librenms-lab`、docker)。本物の LibreNMS 26.11 +
+Zabbix 7.0 で確認済み。詳しくはリポジトリの `docs/nirvana-librenms-addon.md`。
+
+### 操作パネル(`start-nirvana.bat`)
+
+タブは「はじめる / つなぎ先 / 稼働状況 / 自動起動」。右上に「**更新**」(`git pull` と開き直し)と「**点検**」(WSL・
+docker・各サービス・Zabbix/LibreNMS・装置からの値・Ollama・ディスクの空きを確かめ、× に対処のボタン)。WSL や
+ニルヴァーナが止まると画面上の帯で知らせる。失敗したときは「**AI(ローカル)に次の手を聞く**」で、この PC の Ollama
+だけに聞く(伏せてから送る、クラウドには送らない、自動では実行しない)。「AI(ローカル)の準備」でモデルの取得、
+「AI の答えを試す」でよくある失敗 6 件の答えを確かめられる。
+
+### ネイティブモードとアドオンモード(Zabbix・LibreNMS)
+
+| | ネイティブモード(既定 8091) | アドオンモード(既定 8093) |
 |---|---|---|
-| 値の集め方 | gNMI・SNMP → ヴァルハラ(Prometheus)、syslog・TRAP・フローを直接受ける | 既存の Zabbix を API で読むだけ |
-| リンク断に気づく経路 | SYSLOG・TRAP・POLL・STATE(数秒) | Zabbix の問題・POLL(約 1 分) |
+| 値の集め方 | gNMI・SNMP → ヴァルハラ(Prometheus)、syslog・TRAP・フローを直接受ける | 既存の Zabbix・LibreNMS を API で読むだけ |
+| リンク断に気づく経路 | SYSLOG・TRAP・POLL・STATE(数秒) | Zabbix の問題・LibreNMS の警報・POLL(Zabbix 約 1 分、LibreNMS 約 5 分) |
 | 画面の表示 | `MODE NATIVE` | `MODE ZABBIX ADD-ON` |
 
 モードは設定ファイルの `mode: native | zabbix | both` で決まる(書かなければデータ元から決める: Zabbix だけなら
 zabbix、Zabbix と他の元があれば both、Zabbix が無ければ native)。SYSTEM STATUS の板の上に `MODE …` と出る。
 
-設定画面(`start-nirvana-gnmi.bat`、版 15)でもモードを選んで「開始」でき、2 回目からは「前回の設定で起動」(パスワード不要)。
+設定画面(`start-nirvana.bat`、版 15)でもモードを選んで「開始」でき、2 回目からは「前回の設定で起動」(パスワード不要)。
+新しい版にするときは、設定画面の右上の「更新」を押すだけです(`git pull` と開き直しをまとめて行います)。
+(以前の名前 `start-nirvana-gnmi.bat` も同じ設定画面を開きます。gNMI を使わない Zabbix アドオンモードもこの画面から起動できます。以前 `start-nirvana.bat` だった黒い画面で番号を選ぶ起動は `start-nirvana-cli.bat` に改名しました)
 同じ画面で鍵・トークン(`nirvana.env`)の保存、稼働状況の一覧と項目ごとの起動・停止・ログ、Windows のサインイン時の自動起動
 (スタートアップに `nirvana-autostart.cmd`、窓なし)と WSL の docker の自動起動(`/etc/wsl.conf` の `[boot]`)ができる。
 
-起動するときに選ぶ: `start-nirvana.bat` をダブルクリックして `1` ネイティブ / `2` Zabbix アドオン / `3` 両方
+起動するときに選ぶ: `start-nirvana-cli.bat` をダブルクリックして `1` ネイティブ / `2` Zabbix アドオン / `3` 両方
 (`python start_nirvana.py --mode native|zabbix|both` でも可)。設定画面が書いた `~/.nirvana-gnmi/nirvana.yaml` から
 `nirvana-native.yaml`(Zabbix を外す)/ `nirvana-zabbix.yaml`(Zabbix だけ、syslog・フローの受け口も外す)を作り、
 選んだモードに要るものだけを起動する(Zabbix アドオンは WSL の `~/zabbix/compose.yaml` の docker、ネイティブは
@@ -235,6 +259,8 @@ MRTG・Cacti・インストーラー・AI ログ解析: `../docs/nirvana-addon-m
 
 ## English
 
+> 📘 **Step-by-step button operation is in the [operation manual](../docs/nirvana-manual.md)** (Japanese). This page explains how it works and the config file.
+
 A standalone edition of network-lab-emulator's `/cyber-view` (the NIRVANA-Kai-style 3D monitoring view, called "Nirvana")
 for **real networks**. It does not depend on the emulator; it reads from the monitoring you already have.
 On screen, Prometheus is labelled **VALHALLA** (display name only; config keys such as `sources.prometheus` keep the real name).
@@ -244,6 +270,7 @@ On screen, Prometheus is labelled **VALHALLA** (display name only; config keys s
 | Prometheus + snmp_exporter | `rate(ifHCIn/OutOctets)`, `ifOperStatus`, `up` | link traffic and flow animation, LINK DOWN evidence "POLL", "NO RESPONSE" |
 | Loki (syslog) | log lines | logs floating above devices, LINK DOWN evidence "SYSLOG", alerts for error and above, flap notices |
 | Zabbix (API) | `Interface …: Bits received / Bits sent / Operational status`, open problems, host reachability, log items and SNMP trap items (device hosts and `log_hosts`) | traffic (when there is no Prometheus), "POLL", Zabbix problems as alerts, logs ("SYSLOG", alerts at error and above) |
+| LibreNMS (REST API, read only) | device status, port `ifIn/OutOctets_rate` / `ifOperStatus` / speed, CPU (processor), active alerts, event log | traffic (priority set by `sources.rate_order`), "POLL", a down device as "NO RESPONSE", alerts as "警" and their recovery as "info", logs. Can be used together with Zabbix (see docs/nirvana-librenms-addon.md) |
 | SNMP (direct, optional) | route table (IP-FORWARD-MIB), CPU (CISCO-PROCESS-MIB) | route add/delete/change and CPU jump/recovery as "info", sustained high CPU as "notice" |
 | SNMP trap (optional) | linkDown / linkUp | LINK DOWN evidence "TRAP" |
 
@@ -306,17 +333,34 @@ The first SNMP poll after a restart only takes a baseline, so it produces no inf
 `ZABBIX_TOKEN=xxxx ./install.sh --zabbix http://<Zabbix>/api_jsonrpc.php [--zabbix-group Network]` drafts devices from
 hosts that have "Interface …: Bits received" items, fills in interface IPs over SNMP v1/v2c (ipAddrTable) to guess
 links, and puts non-device hosts with log items (e.g. a syslog server) into `sources.zabbix.log_hosts`. A read-only
-API token is enough. With the setup screen (`start-nirvana-gnmi.bat`), write `ZABBIX_TOKEN=...` into
+API token is enough. Without a Zabbix, the control panel's "Connections" tab can stand up a test Zabbix 7.0 in docker
+("Stand up a test Zabbix", `iac/zabbix-lab`), register the devices and save a read-only token. With the setup screen (`start-nirvana.bat`), write `ZABBIX_TOKEN=...` into
 `~/.nirvana-gnmi/nirvana.env` and press Start instead. Tested with a real Catalyst 3650 and Zabbix 7.0.
 Details (Japanese): `../docs/nirvana-zabbix-addon.md`
 
-### Native mode and Zabbix add-on mode
+### Adding to an existing LibreNMS
+
+Create a read-only API token in LibreNMS and set `LIBRENMS_URL` and `LIBRENMS_TOKEN` (in the control panel: the
+"Connections" tab, then "Test the connection"). With the device IPs left empty, add-on mode imports the devices,
+ports, IPs and LLDP/CDP links registered in LibreNMS (merged with Zabbix's when both are used). A test LibreNMS can be
+started from the control panel with one button (`iac/librenms-lab`, docker). Tested with real LibreNMS 26.11 and Zabbix 7.0.
+Details (Japanese): `../docs/nirvana-librenms-addon.md`
+
+### Control panel (`start-nirvana.bat`)
+
+Tabs "Start / Connections / Status / Autostart". Top right: **Update** (`git pull` and reopen), **Check-up** (WSL, docker,
+services, Zabbix / LibreNMS, values from devices, Ollama, free disk space, with a fix-it button per ✕), and a warning band
+when WSL or Nirvana stops. On failures, **Ask the local AI for the next step** asks this PC's Ollama only (masked, never
+sent to the cloud, never executed automatically); **Prepare the local AI** pulls the model and **Test the AI's answers**
+grades six common failures.
+
+### Native mode and add-on mode
 
 Native mode (default port 8091) collects data itself (gNMI and SNMP into VALHALLA/Prometheus; syslog, traps and flows
 received directly) and notices a link outage within seconds. Zabbix add-on mode (default port 8093) only reads an
-existing Zabbix and notices outages through Zabbix problems and polling (about a minute). The mode comes from
+existing Zabbix and/or LibreNMS and notices outages through their problems/alerts and polling (Zabbix about a minute, LibreNMS about five minutes). The mode comes from
 `mode: native | zabbix | both` in the config (otherwise it is derived from the sources) and is shown as `MODE …` above
-the status board. Choose it when starting: double-click `start-nirvana.bat` and enter `1` native / `2` Zabbix add-on /
+the status board. Choose it when starting: double-click `start-nirvana-cli.bat` and enter `1` native / `2` Zabbix add-on /
 `3` both, or run `python start_nirvana.py --mode native|zabbix|both`. It writes `nirvana-native.yaml` (Zabbix removed)
 and `nirvana-zabbix.yaml` (Zabbix only) from the setup screen's `nirvana.yaml` and starts only what the mode needs.
 
