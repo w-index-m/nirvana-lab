@@ -1,0 +1,182 @@
+"""iac/ai-command-lab(containerlab で IOL/FRR を動かすラボのひな形)の確認。
+
+containerlab・IOL のイメージはこの試験では使いません。トポロジの書き方と、
+make up が書く inspect の JSON から機器の一覧を作る部分だけを確かめます。
+containerlab の公式スキーマ(clab.schema.json)があれば、それでも検証します
+(環境変数 CLAB_SCHEMA にパスを入れたときだけ)。
+"""
+import importlib.util
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+LAB = Path(__file__).resolve().parent.parent / "iac" / "ai-command-lab"
+TOPOS = sorted(LAB.glob("*.clab.yml"))
+
+spec = importlib.util.spec_from_file_location("netlab_inventory", LAB / "netlab_inventory.py")
+ni = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ni)
+
+
+def test_templates_exist():
+    names = {p.name for p in TOPOS}
+    assert {"ailab.clab.yml", "frr-triangle.clab.yml", "iol-pair.clab.yml",
+            "iol-switch.clab.yml"} <= names
+
+
+@pytest.mark.parametrize("path", TOPOS, ids=lambda p: p.name)
+def test_topology_check_passes(path):
+    topo = ni.load_topology(path, env={})
+    assert ni.check_topology(topo, LAB) == []
+
+
+@pytest.mark.parametrize("path", TOPOS, ids=lambda p: p.name)
+def test_simple_parser_matches_yaml(path):
+    """PyYAML が無い環境でも同じ内容に読めること。"""
+    yaml = pytest.importorskip("yaml")
+    text = ni.expand_env(path.read_text(encoding="utf-8"), {})
+    a = ni._parse_simple(text)
+    b = yaml.safe_load(text)
+    assert a["topology"]["nodes"] == b["topology"]["nodes"]
+    assert a["mgmt"]["ipv4-subnet"] == b["mgmt"]["ipv4-subnet"]
+    assert [l["endpoints"] for l in a["topology"]["links"]] == \
+        [l["endpoints"] for l in b["topology"]["links"]]
+
+
+def test_image_env_override():
+    topo = ni.load_topology(LAB / "iol-switch.clab.yml",
+                            env={"IOL_IMAGE": "vrnetlab/cisco_iol:17.18.02",
+                                 "IOL_L2_IMAGE": "vrnetlab/cisco_iol:L2-17.18.02"})
+    assert topo["nodes"]["r1"]["image"] == "vrnetlab/cisco_iol:17.18.02"
+    assert topo["nodes"]["sw1"]["image"] == "vrnetlab/cisco_iol:L2-17.18.02"
+    assert ni.check_topology(topo, LAB) == []
+    # 既定値
+    topo = ni.load_topology(LAB / "iol-switch.clab.yml", env={})
+    assert topo["nodes"]["sw1"]["image"] == "vrnetlab/cisco_iol:L2-17.16.01a"
+    assert topo["nodes"]["sw1"]["type"] == "l2"
+
+
+def test_check_finds_mistakes(tmp_path):
+    (tmp_path / "r1.cfg").write_text("!\n")
+    bad = tmp_path / "bad.clab.yml"
+    bad.write_text("""name: bad
+mgmt:
+  network: bad-mgmt
+  ipv4-subnet: 172.30.40.0/24
+topology:
+  nodes:
+    r1:
+      kind: cisco_iol
+      image: vrnetlab/cisco_iol:17.16.01a
+      mgmt-ipv4: 172.30.41.11
+      startup-config: r1.cfg
+    sw1:
+      kind: cisco_iol
+      image: vrnetlab/cisco_iol:L2-17.16.01a
+      type: iol
+      mgmt-ipv4: 172.30.40.12
+      startup-config: missing.cfg
+    f1:
+      kind: frr
+      mgmt-ipv4: 172.30.40.12
+  links:
+    - endpoints: ["r1:Ethernet0/0", "sw1:Ethernet0/1"]
+    - endpoints: ["r1:Ethernet0/4", "f1:eth0"]
+    - endpoints: ["sw1:Ethernet0/1", "f1:eth1"]
+""")
+    errs = "\n".join(ni.check_topology(ni.load_topology(bad, env={}), tmp_path))
+    assert "管理サブネット" in errs           # r1 の管理 IP が外
+    assert "type: l2 がありません" in errs     # L2 版のイメージなのに type: iol
+    assert "missing.cfg" in errs
+    assert "172.30.40.12 が sw1 と同じ" in errs
+    assert "Ethernet0/0 は管理用" in errs
+    assert "ポートは 0〜3" in errs
+    assert "eth0 は管理用" in errs
+    assert "sw1:ethernet0/1 が 2 本" in errs
+
+
+INSPECT = {
+    "ailab": [
+        {"lab_name": "ailab", "name": "clab-ailab-r1", "image": "vrnetlab/cisco_iol:17.16.01a",
+         "kind": "cisco_iol", "state": "running", "ipv4_address": "172.30.30.11/24"},
+        {"lab_name": "ailab", "name": "clab-ailab-r2", "image": "vrnetlab/cisco_iol:17.16.01a",
+         "kind": "cisco_iol", "state": "exited", "ipv4_address": "172.30.30.12/24"},
+        {"lab_name": "ailab", "name": "clab-ailab-r3", "image": "quay.io/frrouting/frr:containerlab-10.7.1",
+         "kind": "frr", "state": "running", "ipv4_address": "172.30.30.13/24"},
+        {"lab_name": "ailab", "name": "clab-ailab-rogue", "image": "x", "kind": "linux",
+         "state": "running", "ipv4_address": "10.9.9.9/24"},
+    ]
+}
+
+
+def test_read_devices_from_inspect():
+    topo = ni.load_topology(LAB / "ailab.clab.yml", env={})
+    devices, skipped = ni.read_devices(INSPECT, topo)
+    assert [(d["name"], d["ip"], d["kind"]) for d in devices] == [
+        ("r1", "172.30.30.11", "cisco_iol"), ("r3", "172.30.30.13", "frr")]
+    assert devices[0]["access"].startswith("ssh admin@172.30.30.11")
+    assert any("r2" in s and "動いていません" in s for s in skipped)
+    assert any("rogue" in s and "外" in s for s in skipped)
+
+
+def test_l2_role_from_inspect():
+    topo = ni.load_topology(LAB / "iol-switch.clab.yml", env={})
+    inv = {"iol-switch": [
+        {"name": "clab-iol-switch-sw1", "kind": "cisco_iol", "state": "running",
+         "image": "vrnetlab/cisco_iol:L2-17.16.01a", "ipv4_address": "172.30.33.13/24"},
+        {"name": "clab-iol-switch-r1", "kind": "cisco_iol", "state": "running",
+         "image": "vrnetlab/cisco_iol:17.16.01a", "ipv4_address": "172.30.33.11/24"}]}
+    devices, _ = ni.read_devices(inv, topo)
+    roles = {d["name"]: d["role"] for d in devices}
+    assert roles == {"r1": "ルータ", "sw1": "L2 スイッチ"}
+
+
+def test_cli_devices_json(tmp_path, capsys):
+    inv = tmp_path / "inventory.json"
+    inv.write_text(json.dumps(INSPECT))
+    rc = ni.main(["--topology", str(LAB / "ailab.clab.yml"), "--inventory", str(inv), "--json"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["lab"] == "ailab" and len(out["devices"]) == 2
+
+
+def test_cli_missing_inventory(tmp_path):
+    assert ni.main(["--topology", str(LAB / "ailab.clab.yml"),
+                    "--inventory", str(tmp_path / "none.json")]) == 1
+
+
+def test_makefile_targets_and_images():
+    mk = (LAB / "Makefile").read_text(encoding="utf-8")
+    for target in ("up:", "down:", "reset:", "status:", "devices:", "check:", "images:"):
+        assert target in mk
+    assert "inspect -t $(TOPO) --format json > .netlab/inventory.json" in mk
+    # Makefile とトポロジの既定のイメージ名がそろっていること
+    for line in ("IOL_IMAGE    ?= vrnetlab/cisco_iol:17.16.01a",
+                 "IOL_L2_IMAGE ?= vrnetlab/cisco_iol:L2-17.16.01a"):
+        assert line in mk
+    for p in TOPOS:
+        for img in ("${IOL_IMAGE:=", "${IOL_L2_IMAGE:="):
+            for seg in p.read_text(encoding="utf-8").split(img)[1:]:
+                default = seg.split("}")[0]
+                assert default in mk, (p.name, default)
+
+
+def test_iol_configs_are_ascii():
+    """IOL に流す設定は ASCII だけ(日本語のコメントを入れない)。"""
+    for p in LAB.glob("*/*.cfg"):
+        p.read_text(encoding="utf-8").encode("ascii")
+
+
+@pytest.mark.skipif(not os.environ.get("CLAB_SCHEMA"), reason="CLAB_SCHEMA が無い")
+@pytest.mark.parametrize("path", TOPOS, ids=lambda p: p.name)
+def test_official_schema(path):
+    jsonschema = pytest.importorskip("jsonschema")
+    yaml = pytest.importorskip("yaml")
+    # スキーマの \p{L}/\p{N}(JavaScript の書き方)を Python の re で読める形に
+    txt = Path(os.environ["CLAB_SCHEMA"]).read_text(encoding="utf-8")
+    schema = json.loads(txt.replace("\\\\p{L}", "\\\\w").replace("\\\\p{N}", "\\\\d"))
+    doc = yaml.safe_load(ni.expand_env(path.read_text(encoding="utf-8"), {}))
+    errs = [e.message for e in jsonschema.Draft7Validator(schema).iter_errors(doc)]
+    assert errs == []

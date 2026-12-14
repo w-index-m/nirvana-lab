@@ -1,0 +1,31 @@
+# Cisco IOL ルータ 2 台を IOL-L2 スイッチ 1 台でつなぐラボ
+#   r1 ── sw1 ── r2(r1 と r2 は VLAN 10 の同じセグメント、OSPF で隣接)
+# 使い方: make up TOPO=iol-switch.clab.yml
+name: iol-switch
+
+mgmt:
+  network: iol-switch-mgmt
+  ipv4-subnet: 172.30.33.0/24
+
+topology:
+  nodes:
+    r1:
+      kind: cisco_iol
+      image: ${IOL_IMAGE:=vrnetlab/cisco_iol:17.16.01a}
+      mgmt-ipv4: 172.30.33.11
+      startup-config: iol-switch/r1.partial.cfg
+    r2:
+      kind: cisco_iol
+      image: ${IOL_IMAGE:=vrnetlab/cisco_iol:17.16.01a}
+      mgmt-ipv4: 172.30.33.12
+      startup-config: iol-switch/r2.partial.cfg
+    sw1:
+      kind: cisco_iol
+      # L2 版は type: l2 を必ず書きます(書かないとイメージ名で判断され、間違えると L3 として起動します)
+      type: l2
+      image: ${IOL_L2_IMAGE:=vrnetlab/cisco_iol:L2-17.16.01a}
+      mgmt-ipv4: 172.30.33.13
+      startup-config: iol-switch/sw1.partial.cfg
+  links:
+    - endpoints: ["r1:Ethernet0/1", "sw1:Ethernet0/1"]
+    - endpoints: ["r2:Ethernet0/1", "sw1:Ethernet0/2"]
