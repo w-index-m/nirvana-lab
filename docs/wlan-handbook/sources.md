@@ -1,5 +1,14 @@
 # 出典(このハンドブックのために読んだページ)
 
+- [Hamina: Pricing(Planner Lite・Planner・Onsite)](https://www.hamina.com/pricing)
+- [Hamina: Creating and Managing Projects](https://docs.hamina.com/hamina/basics/creating-and-managing-projects.md)
+- [Hamina: Scaling Maps](https://docs.hamina.com/hamina/guides/scaling-maps.md)
+- [Hamina: Walls](https://docs.hamina.com/hamina/simulation/walls.md)
+- [Hamina: Access Points](https://docs.hamina.com/hamina/simulation/access-points.md)
+- [Hamina: Scope Zones](https://docs.hamina.com/hamina/simulation/scope-zones.md)
+- [Hamina: Channel Planning](https://docs.hamina.com/hamina/guides/channel-planning.md)
+- [Hamina: Heatmaps](https://docs.hamina.com/hamina/basics/heatmaps.md)
+- [Hamina: Reporting](https://docs.hamina.com/hamina/reporting-sharing/reporting.md)
 - [Apple: Use private Wi-Fi addresses](https://support.apple.com/en-us/102509)
 - [Apple: Wi-Fi roaming support in Apple devices](https://support.apple.com/guide/deployment/wi-fi-roaming-support-dep98f116c0f/web)
 - [Meraki: Wi-Fi 6E Frequently Asked Questions](https://documentation.meraki.com/Wireless/Operate_and_Maintain/FAQs/Wi-Fi_6E_Frequently_Asked_Questions)
@@ -69,4 +78,4 @@
 
 ---
 
-[← 前の章](appendix-checklist.md) | [目次](README.md)
+[← 前の章](appendix-manuals.md) | [目次](README.md)

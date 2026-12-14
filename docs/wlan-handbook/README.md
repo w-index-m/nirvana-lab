@@ -51,6 +51,7 @@ Cisco(Catalyst 9800 / Meraki)、Juniper Mist、HPE Aruba の企業向け無線LA
 
 - [18. 要件](18-req.md)
 - [19. サーベイと配置](19-survey.md)
+- [実習. Hamina で机上サーベイ](19a-hamina-practice.md)
 - [20. 有線の準備](20-wired.md)
 - [21. 通信とポート](21-ports.md)
 - [22. 証明書](22-cert.md)
@@ -71,5 +72,6 @@ Cisco(Catalyst 9800 / Meraki)、Juniper Mist、HPE Aruba の企業向け無線LA
 
 ### 付録
 
-- [メーカー別チェックリスト](appendix-checklist.md)
+- [A. メーカー別チェックリスト](appendix-checklist.md)
+- [B. メーカー別の公式マニュアル](appendix-manuals.md)
 - [出典](sources.md)

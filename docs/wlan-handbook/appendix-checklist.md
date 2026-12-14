@@ -1,4 +1,4 @@
-# 付録 メーカー別の導入チェックリスト
+# 付録A メーカー別の導入チェックリスト
 
 ![メーカー別の要点(詳しくは表)](images/check-1.svg)
 
@@ -20,4 +20,4 @@
 
 ---
 
-[← 前の章](33-care.md) | [目次](README.md) | [次の章 →](sources.md)
+[← 前の章](33-care.md) | [目次](README.md) | [次の章 →](appendix-manuals.md)

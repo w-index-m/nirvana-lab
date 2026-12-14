@@ -17,4 +17,4 @@ AP が動かない原因の多くは有線側にあります。給電が足り�
 
 ---
 
-[← 前の章](19-survey.md) | [目次](README.md) | [次の章 →](21-ports.md)
+[← 前の章](19a-hamina-practice.md) | [目次](README.md) | [次の章 →](21-ports.md)
