@@ -14,6 +14,8 @@ AI に障害チケットを渡し、AI がエミュレータ上のラボで原�
         判定(verify → 近道 → 正解との比較 → 別の AI、答えられなければ不合格)と証跡
 ```
 
+エミュレータではなく containerlab の実イメージ(Cisco IOL・FRR)で同じことをする設計メモ: [ai-driven-command-lab.md](ai-driven-command-lab.md)
+
 ## 使い方
 
 ```bash
