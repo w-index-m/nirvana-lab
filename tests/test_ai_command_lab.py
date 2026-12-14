@@ -1,4 +1,4 @@
-"""iac/ai-command-lab(containerlab で IOL/FRR を動かすラボのひな形)の確認。
+"""iac/ai-command-lab(containerlab で IOL/FRR/VyOS/SR Linux を動かすラボのひな形)の確認。
 
 containerlab・IOL のイメージはこの試験では使いません。トポロジの書き方と、
 make up が書く inspect の JSON から機器の一覧を作る部分だけを確かめます。
@@ -23,7 +23,7 @@ spec.loader.exec_module(ni)
 def test_templates_exist():
     names = {p.name for p in TOPOS}
     assert {"ailab.clab.yml", "frr-triangle.clab.yml", "iol-pair.clab.yml",
-            "iol-switch.clab.yml"} <= names
+            "iol-switch.clab.yml", "vyos-mix.clab.yml", "srl-gnmi.clab.yml"} <= names
 
 
 @pytest.mark.parametrize("path", TOPOS, ids=lambda p: p.name)
@@ -154,18 +154,93 @@ def test_makefile_targets_and_images():
     assert "inspect -t $(TOPO) --format json > .netlab/inventory.json" in mk
     # Makefile とトポロジの既定のイメージ名がそろっていること
     for line in ("IOL_IMAGE    ?= vrnetlab/cisco_iol:17.16.01a",
-                 "IOL_L2_IMAGE ?= vrnetlab/cisco_iol:L2-17.16.01a"):
+                 "IOL_L2_IMAGE ?= vrnetlab/cisco_iol:L2-17.16.01a",
+                 "VYOS_IMAGE   ?= vyos:1.5-stream",
+                 "SRL_IMAGE    ?= ghcr.io/nokia/srlinux:25.3.1"):
         assert line in mk
+    # sudo の先へ 4 つとも渡していること
+    for var in ("IOL_IMAGE", "IOL_L2_IMAGE", "VYOS_IMAGE", "SRL_IMAGE"):
+        assert f"{var}=$({var})" in mk
     for p in TOPOS:
-        for img in ("${IOL_IMAGE:=", "${IOL_L2_IMAGE:="):
+        for img in ("${IOL_IMAGE:=", "${IOL_L2_IMAGE:=", "${VYOS_IMAGE:=", "${SRL_IMAGE:="):
             for seg in p.read_text(encoding="utf-8").split(img)[1:]:
                 default = seg.split("}")[0]
                 assert default in mk, (p.name, default)
 
 
+def test_vyos_srl_mistakes(tmp_path):
+    (tmp_path / "v1.boot").write_text("interfaces {\n}\n")
+    bad = tmp_path / "bad.clab.yml"
+    bad.write_text("""name: bad2
+mgmt:
+  network: bad2-mgmt
+  ipv4-subnet: 172.30.40.0/24
+topology:
+  nodes:
+    v1:
+      kind: vyosnetworks_vyos
+      mgmt-ipv4: 172.30.40.21
+      startup-config: v1.boot
+    s1:
+      kind: srl
+      mgmt-ipv4: 172.30.40.11
+  links:
+    - endpoints: ["v1:eth0", "s1:ethernet-1/0"]
+    - endpoints: ["v1:ge-0/0/1", "s1:eth1"]
+""")
+    topo = ni.load_topology(bad, env={})
+    assert topo["nodes"]["s1"]["kind"] == "nokia_srlinux"   # srl は別名
+    errs = "\n".join(ni.check_topology(topo, tmp_path))
+    assert "VyOS のインタフェースは eth1" in errs
+    assert "SR Linux のインタフェースは e1-1" in errs
+    assert "'user admin' がありません" in errs              # 既定が置き換わるのに入り方が無い
+
+
+def test_vyos_config_keeps_containerlab_template():
+    """v1.config.boot は containerlab の既定を土台にしていて、入り方・API が残っていること。"""
+    txt = (LAB / "vyos-mix" / "v1.config.boot").read_text(encoding="utf-8")
+    for need in ("{{ .ShortName }}", "{{ $cert }}", "plaintext-password \"admin\"",
+                 "ssh {", "api {", "vyos-config-version:", "system-as \"65001\"",
+                 "remote-as \"65002\"", "area 0 {", "community netlab-ro"):
+        assert need in txt, need
+    import re
+    body = re.sub(r'"[^"]*"', "", txt.split("*/ -}}", 2)[-1])
+    body = "\n".join(ln for ln in body.splitlines() if not ln.startswith("//"))
+    assert body.count("{") - body.count("{{") * 2 == body.count("}") - body.count("}}") * 2
+
+
+def test_inspect_with_vyos_and_srl():
+    topo = ni.load_topology(LAB / "srl-gnmi.clab.yml", env={})
+    inv = {"srlgnmi": [
+        {"name": "clab-srlgnmi-s1", "kind": "srl", "state": "running",
+         "image": "ghcr.io/nokia/srlinux:25.3.1", "ipv4_address": "172.30.35.11/24"}]}
+    devices, _ = ni.read_devices(inv, topo)
+    assert devices[0]["kind"] == "nokia_srlinux"
+    assert "NokiaSrl1!" in devices[0]["access"] and "172.30.35.11:57400" in devices[0]["access"]
+    topo = ni.load_topology(LAB / "vyos-mix.clab.yml", env={})
+    inv = {"vyosmix": [
+        {"name": "clab-vyosmix-v1", "kind": "vyosnetworks_vyos", "state": "running",
+         "image": "vyos:1.5-stream", "ipv4_address": "172.30.34.21/24"}]}
+    devices, _ = ni.read_devices(inv, topo)
+    assert devices[0]["access"] == "ssh admin@172.30.34.21(パスワード admin)"
+
+
+def test_vyos_build_script():
+    import subprocess
+    sh = LAB / "build_vyos_image.sh"
+    assert os.access(sh, os.X_OK)
+    assert subprocess.run(["bash", "-n", str(sh)]).returncode == 0
+    r = subprocess.run([str(sh), "/nonexistent.iso"], capture_output=True, text=True)
+    assert r.returncode == 1 and "ISO が見つかりません" in r.stderr
+    txt = sh.read_text(encoding="utf-8")
+    for need in ("bsdtar -xf", "live/filesystem.squashfs", "sqfs2tar", "systemctl mask",
+                 'CMD ["/sbin/init"]'):
+        assert need in txt
+
+
 def test_iol_configs_are_ascii():
     """IOL に流す設定は ASCII だけ(日本語のコメントを入れない)。"""
-    for p in LAB.glob("*/*.cfg"):
+    for p in [*LAB.glob("*/*.cfg"), *LAB.glob("*/*.cli"), *LAB.glob("*/*.conf")]:
         p.read_text(encoding="utf-8").encode("ascii")
 
 

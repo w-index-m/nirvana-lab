@@ -520,7 +520,7 @@ python tools/eveng_deploy.py export --api http://127.0.0.1:8099 --out ./out --pl
 - [docs/asa-threat-detection-scanning.md](./docs/asa-threat-detection-scanning.md)
 - [docs/llm-ansible-playbook-generation.md](./docs/llm-ansible-playbook-generation.md)（LLM→Ansible Playbook生成）
 - [docs/ai-driven-command-lab.md](./docs/ai-driven-command-lab.md)（設計メモ: containerlab のラボで AI にコマンドを打たせる。MCP サーバと安全の仕組み、containerlab の使い方）
-- [iac/ai-command-lab/](./iac/ai-command-lab/README.md)（そのラボのひな形: Makefile、Cisco IOL / IOL-L2 / FRR のトポロジ 4 つ、WSL2 で IOL のイメージを作る手順）
+- [iac/ai-command-lab/](./iac/ai-command-lab/README.md)（そのラボのひな形: Makefile、Cisco IOL / IOL-L2 / FRR / VyOS / SR Linux のトポロジ 6 つ、WSL2 で IOL・VyOS のイメージを作る手順、gNMI の試し方）
 - [docs/unusual-verifications-gnmi-cps-automap.md](./docs/unusual-verifications-gnmi-cps-automap.md)（gNMI over BIG-IP / CPS試験 / automap SNATの実バグ発見）
 
 **API・config取り込み・経路注入**

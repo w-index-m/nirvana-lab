@@ -179,7 +179,7 @@ graph:   ## 図をブラウザで見る(:50080)
 
 使うときは `make up` / `make down`、別のひな形なら `make up TOPO=frr-triangle.clab.yml` です。`--reconfigure` は保存した設定も作り直すので、普段は `up` を使います。sudo を打つのは人だけです。AI が使う MCP サーバには sudo も Docker も渡しません。
 
-### ひな形 4 つ
+### ひな形 6 つ
 
 | ひな形 | 中身 | 向いている用途 | イメージの手間 |
 | --- | --- | --- | --- |
@@ -187,6 +187,8 @@ graph:   ## 図をブラウザで見る(:50080)
 | `iol-pair` | IOL 2 台 | IOS のコマンドで AI を試す | IOL のイメージ作りが要る |
 | `iol-switch` | IOL 2 台 + IOL-L2 1 台(VLAN 10) | スイッチのコマンドも試す | IOL と IOL-L2 のイメージが要る |
 | `ailab` | IOL 2 台 + FRR 1 台 | この設計の本番(前の節の例) | IOL のイメージ作りが要る |
+| `vyos-mix` | IOL・VyOS・FRR(IOL⇔VyOS は OSPF、VyOS⇔FRR は eBGP) | 違うメーカーの間の OSPF・BGP、VyOS の SNMP | IOL と VyOS(ISO から作る)が要る |
+| `srl-gnmi` | SR Linux + FRR(eBGP) | gNMI で機器の状態を読む(`make gnmi`) | なし(どちらも無料で pull) |
 
 最初は `frr-triangle` で WSL・containerlab・MCP サーバの流れを通し、そのあと IOL に進むのがおすすめです。
 
@@ -261,7 +263,8 @@ containerlab は、ルータのコンテナを並べて配線する道具です�
 | Cisco IOL | `cisco_iol`(L2 版は `type: l2`) | コンテナ | CML の refplat ISO から取り出し、vrnetlab でイメージ化 | SSH `admin` / `admin` |
 | FRR | `frr` | コンテナ | 公開(`quay.io/frrouting/frr:containerlab-10.7.1` など) | `docker exec -it <名前> vtysh`。SSH は `containerlab-` 付きのタグだけ |
 | Arista cEOS | `arista_ceos` | コンテナ | Arista のサイトから取得して手元に読み込む | SSH |
-| Nokia SR Linux | `nokia_srlinux` | コンテナ | 公開 | SSH |
+| Nokia SR Linux | `nokia_srlinux` | コンテナ | 公開(`ghcr.io/nokia/srlinux`、無料) | SSH `admin` / `NokiaSrl1!`、gNMI(57400) |
+| VyOS | `vyosnetworks_vyos` | コンテナ | ISO(Stream 版は無料)から自分で作る。`make vyos-image` | SSH `admin` / `admin`、HTTP API。gNMI は無し |
 | Cisco CSR1000v / Cat8000v | `cisco_csr1000v` / `cisco_c8000v` | 仮想マシン | 契約で取得 | KVM が要る |
 
 最初は IOL 2 台と FRR 1 台がおすすめです。IOL は普段の IOS のコマンドがそのまま使え、FRR は無料ですぐ手に入ります。IOL は 1 台あたり約 1 vCPU、768 MB です。
@@ -482,6 +485,9 @@ claude mcp add --transport stdio netlab -- python3 -m tools.netlab.mcp_server --
 - [containerlab: kind の一覧](https://containerlab.dev/manual/kinds/)
 - [containerlab: Cisco IOL](https://containerlab.dev/manual/kinds/cisco_iol/) / [公式の例 lab-examples/cisco_iol](https://github.com/srl-labs/containerlab/tree/main/lab-examples/cisco_iol)
 - [vrnetlab: cisco/iol(イメージの作り方、ファイル名とタグ)](https://github.com/srl-labs/vrnetlab/tree/master/cisco/iol)
+- [containerlab: VyOS(イメージの作り方、admin:admin、startup-config が既定を置き換える)](https://containerlab.dev/manual/kinds/vyosnetworks_vyos/)
+- [VyOS の設定の定義: vyos/vyos-1x の interface-definitions(SNMP はあり、gNMI は無し)](https://github.com/vyos/vyos-1x/tree/current/interface-definitions)
+- [containerlab: Nokia SR Linux(無料のイメージ、admin / NokiaSrl1!、既定で gNMI)](https://containerlab.dev/manual/kinds/srl/)
 - [containerlab: FRR](https://containerlab.dev/manual/kinds/frr/)
 - [containerlab: 管理ネットワーク](https://containerlab.dev/manual/network/)
 - [containerlab: save](https://containerlab.dev/cmd/save/) / [destroy](https://containerlab.dev/cmd/destroy/)

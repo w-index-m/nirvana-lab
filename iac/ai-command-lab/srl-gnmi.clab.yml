@@ -1,0 +1,27 @@
+# SR Linux で gNMI を試すひな形(どちらのイメージも無料で docker pull できる)
+#   s1(SR Linux) ──eBGP── f1(FRR)
+#   f1 の lo を s1 が BGP で受け取る。s1 の状態は gNMI(57400 番)で読む: make gnmi
+name: srlgnmi
+
+mgmt:
+  network: srlgnmi-mgmt
+  ipv4-subnet: 172.30.35.0/24
+
+topology:
+  kinds:
+    frr:
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd]
+  nodes:
+    s1:
+      kind: nokia_srlinux
+      image: ${SRL_IMAGE:=ghcr.io/nokia/srlinux:25.3.1}
+      mgmt-ipv4: 172.30.35.11
+      # 足りない分だけ書く CLI。containerlab の既定(gNMI・JSON-RPC が有効)の上に重なります
+      startup-config: srl-gnmi/s1.cli
+    f1:
+      kind: frr
+      mgmt-ipv4: 172.30.35.31
+      startup-config: srl-gnmi/f1.frr.conf
+  links:
+    - endpoints: ["s1:e1-1", "f1:eth1"]

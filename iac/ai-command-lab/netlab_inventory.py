@@ -29,7 +29,11 @@ from pathlib import Path
 ACCESS = {
     "cisco_iol": "ssh admin@<IP>(パスワード admin)",
     "frr": "ssh admin@<IP>(vtysh が開く)",
+    "vyosnetworks_vyos": "ssh admin@<IP>(パスワード admin)",
+    "nokia_srlinux": "ssh admin@<IP>(パスワード NokiaSrl1!)、gNMI は <IP>:57400",
 }
+# containerlab が同じ機器として受け付ける別名
+KIND_ALIAS = {"srl": "nokia_srlinux"}
 
 _ENV_RE = re.compile(r"\$\{(\w+)(?::?[=-]([^}]*))?\}")
 
@@ -97,8 +101,9 @@ def load_topology(path: str | Path, env: dict | None = None) -> dict:
     defaults = (topo.get("topology") or {}).get("defaults") or {}
     for name, cfg in ((topo.get("topology") or {}).get("nodes") or {}).items():
         cfg = {**defaults, **(cfg or {})}
+        kind = cfg.get("kind", "")
         nodes[name] = {
-            "kind": cfg.get("kind", ""),
+            "kind": KIND_ALIAS.get(kind, kind),
             "type": str(cfg.get("type", "") or "").lower(),
             "image": cfg.get("image", ""),
             "mgmt_ipv4": cfg.get("mgmt-ipv4", ""),
@@ -119,6 +124,7 @@ def load_topology(path: str | Path, env: dict | None = None) -> dict:
 
 _IOL_IF = re.compile(r"^(?:Ethernet|e)(\d+)/(\d+)$", re.I)
 _ETH_IF = re.compile(r"^eth(\d+)$")
+_SRL_IF = re.compile(r"^(?:e1-(\d+)|ethernet-1/(\d+))$")
 
 
 def _is_l2(node: dict) -> bool:
@@ -167,6 +173,13 @@ def check_topology(topo: dict, base_dir: str | Path = ".") -> list[str]:
         sc = n["startup_config"]
         if sc and not (Path(base_dir) / sc).is_file():
             errs.append(f"{name}: startup-config のファイル {sc} がありません")
+        elif sc and n["kind"] == "vyosnetworks_vyos":
+            # VyOS の startup-config は containerlab の既定の設定を丸ごと置き換える
+            # ので、ログイン・SSH・管理 IF を自分で書いておかないと入れなくなる
+            body = (Path(base_dir) / sc).read_text(encoding="utf-8")
+            for need in ("ethernet eth0", "user admin", "ssh {"):
+                if need not in body:
+                    errs.append(f"{name}: {sc} に {need!r} がありません(VyOS は既定の設定が置き換わります)")
     used: dict[str, int] = {}
     for ends in topo["links"]:
         if len(ends) != 2:
@@ -186,10 +199,15 @@ def check_topology(topo: dict, base_dir: str | Path = ".") -> list[str]:
                     errs.append(f"リンク {ep}: Ethernet0/0 は管理用です(データは Ethernet0/1 から)")
                 elif int(m.group(2)) > 3:
                     errs.append(f"リンク {ep}: IOL のポートは 0〜3 です(4 つ目の次は Ethernet1/0)")
-            elif kind == "frr":
+            elif kind in ("frr", "vyosnetworks_vyos"):
                 m = _ETH_IF.match(intf)
+                label = "FRR" if kind == "frr" else "VyOS"
                 if not m or m.group(1) == "0":
-                    errs.append(f"リンク {ep}: FRR のインタフェースは eth1, eth2, …(eth0 は管理用)")
+                    errs.append(f"リンク {ep}: {label} のインタフェースは eth1, eth2, …(eth0 は管理用)")
+            elif kind == "nokia_srlinux":
+                m = _SRL_IF.match(intf)
+                if not m or (m.group(1) or m.group(2)) == "0":
+                    errs.append(f"リンク {ep}: SR Linux のインタフェースは e1-1 か ethernet-1/1 の形です")
             key = f"{node}:{intf.lower()}"
             used[key] = used.get(key, 0) + 1
     for key, cnt in used.items():
@@ -234,6 +252,7 @@ def read_devices(inventory: dict, topo: dict) -> tuple[list[dict], list[str]]:
             continue
         tnode = topo["nodes"].get(node, {})
         kind = r.get("kind") or tnode.get("kind", "")
+        kind = KIND_ALIAS.get(kind, kind)
         devices.append({
             "name": node,
             "kind": kind,

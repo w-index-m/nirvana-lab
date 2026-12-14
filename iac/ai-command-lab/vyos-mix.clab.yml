@@ -1,0 +1,36 @@
+# VyOS を IOS・FRR と混ぜて OSPF と BGP を確かめるひな形
+#   r1(IOL) ──OSPF── v1(VyOS) ──eBGP── f1(FRR)
+#   r1 の Loopback を v1 が OSPF で、f1 の lo を v1 が BGP で受け取る
+# VyOS のイメージは自分で作ります(README の「VyOS のイメージを作る」)。
+name: vyosmix
+
+mgmt:
+  network: vyosmix-mgmt
+  ipv4-subnet: 172.30.34.0/24
+
+topology:
+  kinds:
+    frr:
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd]
+  nodes:
+    r1:
+      kind: cisco_iol
+      image: ${IOL_IMAGE:=vrnetlab/cisco_iol:17.16.01a}
+      mgmt-ipv4: 172.30.34.11
+      startup-config: vyos-mix/r1.partial.cfg
+    v1:
+      kind: vyosnetworks_vyos
+      image: ${VYOS_IMAGE:=vyos:1.5-stream}
+      mgmt-ipv4: 172.30.34.21
+      # VyOS は既定の設定がこのファイルで丸ごと置き換わります(管理・SSH・API も書いてある)
+      startup-config: vyos-mix/v1.config.boot
+    f1:
+      kind: frr
+      mgmt-ipv4: 172.30.34.31
+      startup-config: vyos-mix/f1.frr.conf
+  links:
+    # IOL は MTU 1500。そろえないと OSPF が ExStart のまま止まります(実機の配備では未確認)
+    - endpoints: ["r1:Ethernet0/1", "v1:eth1"]
+      mtu: 1500
+    - endpoints: ["v1:eth2", "f1:eth1"]
