@@ -144,6 +144,10 @@ CLIのほかに、次のAPIで装置を読み書きできます。
 - **OSPF**: Windows の GUI(`tools/route_injector/network_route_injector.py`)から。scapy・Npcap・管理者権限が必要です。
   詳細: [docs/ospf-route-injection-howto.md](docs/ospf-route-injection-howto.md)
 
+### containerlab の VyOS を操作する
+
+WSL2 の containerlab で動かす本物の VyOS に、ニルバーナの画面 `/vyos` と AI(MCP)から show を送り、設定を「変更案 → 承認 → 入れる → 元に戻す」の順で変えられます。ラボは `iac/vyos-lab/`。詳細と WSL2 での手順: [docs/vyos-containerlab.md](docs/vyos-containerlab.md)
+
 ### 既知の制限
 
 - RESTCONF は `catalyst` / `cisco` だけで、変えられるのはインターフェースの有効・無効、description、IPv4アドレスだけです

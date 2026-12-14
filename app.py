@@ -1279,6 +1279,7 @@ def _valid_token(token: str) -> bool:
 # ルート "/" と各種静的アセットはHTML/ログインJSを返すため公開し、
 # 認証はAPI（/api/*）とWebSocket側で行う。
 _NO_AUTH_PATHS = {"/", "/index.html", "/favicon.ico", "/dashboard", "/pentest", "/traffic-flow", "/cyber-view",
+                  "/vyos",   # 画面だけ。/api/vyos/* は通常どおりトークンで認証
                   "/nirvana-board.js",
                   "/api/nexus/report",   # 拠点からの報告。認証は nexus_report() の中で行う(X-Nexus-Token)
                   "/metrics",   # Prometheus 用。認証は metrics() の中で行う(Bearer トークン)
@@ -12628,6 +12629,107 @@ async def pentest_control_panel():
     if page.exists():
         return HTMLResponse(page.read_text(encoding="utf-8"))
     return HTMLResponse("<h1>pentest.html が見つかりません</h1>")
+
+
+# ──────────────────────────────────────────────
+# containerlab の本物の VyOS を操作する(engine/vyos_client.py、docs/vyos-containerlab.md)
+# ──────────────────────────────────────────────
+@app.get("/vyos")
+async def vyos_page():
+    page = static_dir / "vyos.html"
+    if page.exists():
+        return HTMLResponse(page.read_text(encoding="utf-8"))
+    return HTMLResponse("<h1>vyos.html が見つかりません</h1>")
+
+
+async def _vyos_call(fn, *args, **kw):
+    """VyOS への問い合わせは待つことがあるので別スレッドで。失敗は 400 と理由で返す。"""
+    from engine.vyos_client import VyosError
+    try:
+        return await asyncio.to_thread(fn, *args, **kw)
+    except VyosError as e:
+        return JSONResponse(status_code=400, content={"ok": False, "error": str(e)})
+
+
+@app.get("/api/vyos/nodes")
+async def api_vyos_nodes():
+    from engine.vyos_client import get_client, host_allowed
+    c = get_client()
+    nodes = [dict(n.as_dict(), allowed=host_allowed(n.host, c.s.allow)) for n in c.nodes()]
+    return {"ok": True, "nodes": nodes, "settings": c.s.public()}
+
+
+@app.get("/api/vyos/check")
+async def api_vyos_check(node: str):
+    from engine.vyos_client import get_client
+    r = await _vyos_call(get_client().check, node)
+    return r if isinstance(r, JSONResponse) else {"ok": True, **r}
+
+
+@app.post("/api/vyos/show")
+async def api_vyos_show(body: dict = Body(...)):
+    from engine.vyos_client import get_client
+    r = await _vyos_call(get_client().run, str(body.get("node", "")), str(body.get("command", "")))
+    return r if isinstance(r, JSONResponse) else {"ok": True, **r}
+
+
+@app.get("/api/vyos/config")
+async def api_vyos_config(node: str):
+    from engine.vyos_client import get_client
+    r = await _vyos_call(get_client().config, node)
+    return r if isinstance(r, JSONResponse) else {"ok": True, **r}
+
+
+@app.post("/api/vyos/propose")
+async def api_vyos_propose(body: dict = Body(...)):
+    from engine.vyos_client import get_client
+    r = await _vyos_call(get_client().propose, str(body.get("node", "")), body.get("lines") or "",
+                         str(body.get("reason", "")))
+    return r if isinstance(r, JSONResponse) else {"ok": True, "change": r}
+
+
+@app.post("/api/vyos/apply")
+async def api_vyos_apply(body: dict = Body(...)):
+    from engine.vyos_client import get_client
+    r = await _vyos_call(get_client().apply, str(body.get("change_id", "")),
+                         approve=bool(body.get("approve")), save=bool(body.get("save")))
+    return r if isinstance(r, JSONResponse) else {"ok": True, "change": r}
+
+
+@app.post("/api/vyos/rollback")
+async def api_vyos_rollback(body: dict = Body(...)):
+    from engine.vyos_client import get_client
+    r = await _vyos_call(get_client().rollback, str(body.get("change_id", "")), approve=bool(body.get("approve")))
+    return r if isinstance(r, JSONResponse) else {"ok": True, "change": r}
+
+
+@app.get("/api/vyos/audit")
+async def api_vyos_audit(limit: int = 50):
+    from engine.vyos_client import get_client
+    return {"ok": True, "records": get_client().audit_tail(max(1, min(500, limit)))}
+
+
+@app.post("/api/vyos/ai_propose")
+async def api_vyos_ai_propose(body: dict = Body(...)):
+    """依頼文を AI に VyOS の set 行へ直させ、変更案(propose)にするだけ。入れるのは人の承認のあと。"""
+    from engine.vyos_client import AI_SYSTEM, ai_lines, ai_prompt, get_client
+    c = get_client()
+    node, request = str(body.get("node", "")), str(body.get("request", "")).strip()
+    if not request:
+        return JSONResponse(status_code=400, content={"ok": False, "error": "依頼を書いてください"})
+    if LLM_BACKEND == "rules":
+        return JSONResponse(status_code=503, content={
+            "ok": False, "error": "AI(Groq・Mistral・Ollama)が見つからないので案を作れません。set 行を手で書いてください"})
+    cur = await _vyos_call(c.config, node)
+    if isinstance(cur, JSONResponse):
+        return cur
+    answer = await query_llm(ai_prompt(request, cur["config"]), AI_SYSTEM)
+    lines = ai_lines(answer or "")
+    if not lines:
+        return JSONResponse(status_code=502, content={"ok": False, "error": "AI の答えに set / delete の行がありません",
+                                                      "raw": (answer or "")[:2000]})
+    r = await _vyos_call(c.propose, node, lines, "AI: " + request[:200], who="ai")
+    return r if isinstance(r, JSONResponse) else {"ok": True, "change": r, "backend": LLM_BACKEND}
 
 # ══════════════════════════════════════════════════════════
 # Nexpose / InsightVM Console API v3
