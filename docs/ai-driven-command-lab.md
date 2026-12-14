@@ -6,7 +6,7 @@
 
 自分の PC に containerlab でラボを立て、AI(Claude Code)には「決められたコマンドだけを打つ道具」を MCP サーバとして渡します。安全の仕組みは AI の判断ではなく、その道具の中に置きます。
 
-- **ラボ:** 手元の Linux か WSL2 で containerlab を動かし、Cisco IOL や FRR などのルータを起動します。
+- **ラボ:** Windows の WSL2 の中で containerlab を動かし、Cisco IOL や FRR などのルータを起動します。
 - **道具(MCP サーバ):** Python の小さなプログラムです。AI から「この機器でこの show を打って」と頼まれたら、SSH で機器に入って結果を返します。
 - **AI:** 同じ PC の Claude Code がこの道具を使います。人は日本語で頼むだけです。
 - **安全の仕組み:** show 系は許可リストで自由に、設定変更は差分を見せて人が承認してから、危険なコマンドは道具が拒否、全部のコマンドを記録します。
@@ -32,9 +32,9 @@ Claude のクラウドの作業環境で 2026-12-15 に試したところ、Dock
 | 置き場所 | コンテナ型のルータ(IOL・FRR・cEOS・SR Linux) | 仮想マシン型(IOSv・CSR1000v・Cat8000v) | ラボが残るか | 自分から触れるか |
 | --- | --- | --- | --- | --- |
 | Claude のクラウド作業環境 | 動く見込み | 動かない(KVM なし) | 消える | 触れない |
-| 自分の Linux / WSL2 | 動く | KVM があれば動く | 残る | 触れる |
+| 自分の Windows(WSL2) | 動く | 未確認(入れ子の仮想化が要る) | 残る | 触れる |
 
-なので、ラボ・MCP サーバ・Claude Code を同じ自分の PC に置きます。クラウドの作業環境は、設計やコード作り、エミュレータ版での試験に使います。
+なので、ラボ・MCP サーバ・Claude Code を自分の Windows の WSL2 の中にまとめて置きます。クラウドの作業環境は、設計やコード作り、エミュレータ版での試験に使います。
 
 ## 全体構成
 
@@ -80,6 +80,173 @@ sequenceDiagram
 
 show はそのまま通り、設定変更は「案 → 人の承認 → 入れる」の 3 手になり、reload のようなコマンドは MCP サーバで止まって機器に届きません。
 
+## WSL2 で動かす
+
+このラボは Windows + WSL2 で作る前提です。ラボも Claude Code も MCP サーバも、全部 WSL2 の Linux の中に置きます。Windows 側で使うのは、ターミナルと VS Code の窓だけです。
+
+```mermaid
+flowchart LR
+  subgraph win["Windows"]
+    wt["Windows Terminal"]
+    vsc["VS Code<br/>WSL 拡張 + Containerlab 拡張"]
+  end
+  subgraph wsl["WSL2 の Linux(Containerlab ディストリ)"]
+    cc["Claude Code"] --> mcp["MCP サーバ netlab"]
+    mcp -- "SSH" --> lab["ラボ R1・R2・R3<br/>管理網 172.30.30.0/24"]
+    dk["Docker + containerlab"] --> lab
+  end
+  wt --> cc
+  vsc --> dk
+```
+
+### 入れる
+
+先に BIOS/UEFI で仮想化(Intel VT-x / AMD-V)を有効にします。公式の手順は 2 通りで、公式のおすすめは 1 つ目です。
+
+| やり方 | 条件 | 手順 |
+| --- | --- | --- |
+| Containerlab 専用の WSL ディストリ(おすすめ) | WSL 2.4.4 以上(`wsl --version` で確認) | WSL-Containerlab のリリースページから `clab.wsl` を取り、`wsl --install --from-file C:\path\to\clab.wsl`。起動は `wsl -d Containerlab`。初回にシェルを選ぶと、SSH の鍵も用意される |
+| Debian の WSL + セットアップスクリプト | 普通の WSL2 | 下のコマンド |
+
+```bash
+# PowerShell(Windows 側)
+wsl --install -d Debian
+wsl --set-default-version 2
+
+# Debian の中
+sudo apt update && sudo apt -y install curl
+curl -sL https://containerlab.dev/setup | sudo -E bash -s "all"
+```
+
+どちらも最後に `docker version` と `clab version` が通ることを確かめます。専用ディストリを消すときは `wsl --unregister Containerlab` です。
+
+### Windows 側から使う
+
+- **ターミナル:** Windows Terminal で WSL のタブを開き、そこで `containerlab`・`ssh`・`claude` を打ちます。
+- **VS Code:** WSL の中でラボのフォルダに移り、`code .` で開きます(公式の手順では先に `sudo apt -y install wget` が要ります)。VS Code は WSL 拡張でつながり、ファイルの編集もターミナルも WSL 側で動きます。
+- **Claude Code:** WSL の中に Linux 版として入れます。MCP サーバも同じ WSL の中で動くので、`claude mcp add` で足すだけです。
+- **Containerlab Desktop(GUI アプリ):** これは単体ではラボを動かさず、Linux 側の `clab-api-server` につなぐ作りです。WSL の中の containerlab につなげるかは公式に書かれていないので、最初は使いません。
+
+### メモリと CPU(.wslconfig)
+
+WSL2 は、何も書かないと Windows のメモリの 50%、CPU は全部、スワップはメモリの 25% を使います。IOL は 1 台約 768 MB なので、3 台 + Docker + Claude Code なら 8 GB ほど割り当てると安心です。Windows の `%UserProfile%\.wslconfig` に書きます。
+
+```ini
+[wsl2]
+memory=8GB
+processors=4
+```
+
+変えたら PowerShell で `wsl --shutdown` を打ち、WSL を開き直すと効きます。
+
+### WSL でつまずきやすいところ
+
+- **Docker Desktop との連携は切ります。** Docker Desktop がこのディストリと連携していると、containerlab が入れる Docker とぶつかります。Docker Desktop の設定で、このディストリとの WSL 連携を外します。
+- **管理 IP(172.30.30.x)には、Windows からは直接届かない前提にします。** WSL2 の既定のネットワークは NAT で、ラボの管理網は WSL の中の Docker のネットワークです。SSH は WSL のターミナルから打ちます。MCP サーバも WSL の中なので困りません(Windows のブラウザから `localhost` で WSL のポートに届くかは、後の `containerlab graph` で確かめます)。
+- **ファイルは WSL 側(`~/` の下)に置きます。** `/mnt/c` の下は遅く、権限も崩れやすいです。
+- **端末を全部閉じると、少しして WSL が止まることがあります。** そのときラボも止まります。止まったかは `wsl --list --running` で見ます。
+- **仮想マシン型(CSR1000v など)は後回しにします。** WSL2 の中で KVM がどこまで使えるかは、まだ確かめていません。
+
+## かんたんに起動する
+
+覚えるコマンドを減らすため、ラボのフォルダに Makefile とひな形を置きます(これから作るものです)。
+
+### 1 コマンドで立てる・片付ける
+
+```makefile
+TOPO ?= ailab.clab.yml
+
+up:      ## 立てる(前回の保存した設定があれば使う)
+	sudo containerlab deploy -t $(TOPO)
+	mkdir -p .netlab
+	sudo containerlab inspect -t $(TOPO) --format json > .netlab/inventory.json
+
+reset:   ## 全部消してから立て直す
+	sudo containerlab deploy -t $(TOPO) --reconfigure
+
+down:    ## 片付ける(ラボのフォルダごと消す)
+	sudo containerlab destroy -t $(TOPO) --cleanup
+
+status:  ## 一覧と管理 IP
+	sudo containerlab inspect -t $(TOPO)
+
+save:    ## 機器の設定を保存
+	sudo containerlab save -t $(TOPO)
+
+graph:   ## 図をブラウザで見る(:50080)
+	sudo containerlab graph -t $(TOPO)
+```
+
+使うときは `make up` / `make down`、別のひな形なら `make up TOPO=frr-triangle.clab.yml` です。`--reconfigure` は保存した設定も作り直すので、普段は `up` を使います。sudo を打つのは人だけです。AI が使う MCP サーバには sudo も Docker も渡しません。
+
+### ひな形 3 つ
+
+| ひな形 | 中身 | 向いている用途 | イメージの手間 |
+| --- | --- | --- | --- |
+| `frr-triangle` | FRR 3 台の三角形 | まず動かしてみる。OSPF・BGP の練習 | なし(公開イメージ) |
+| `iol-pair` | IOL 2 台 | IOS のコマンドで AI を試す | IOL のイメージ作りが要る |
+| `ailab` | IOL 2 台 + FRR 1 台 | この設計の本番(前の節の例) | IOL のイメージ作りが要る |
+
+最初は `frr-triangle` で WSL・containerlab・MCP サーバの流れを通し、そのあと IOL に進むのがおすすめです。
+
+```yaml
+# frr-triangle.clab.yml
+name: frr-triangle
+mgmt:
+  network: frr-mgmt
+  ipv4-subnet: 172.30.31.0/24
+topology:
+  defaults:
+    kind: frr
+    image: quay.io/frrouting/frr:containerlab-10.7.1
+  nodes:
+    f1: { mgmt-ipv4: 172.30.31.11 }
+    f2: { mgmt-ipv4: 172.30.31.12 }
+    f3: { mgmt-ipv4: 172.30.31.13 }
+  links:
+    - endpoints: ["f1:eth1", "f2:eth1"]
+    - endpoints: ["f2:eth2", "f3:eth1"]
+    - endpoints: ["f3:eth2", "f1:eth2"]
+```
+
+```yaml
+# iol-pair.clab.yml
+name: iol-pair
+mgmt:
+  network: iol-mgmt
+  ipv4-subnet: 172.30.32.0/24
+topology:
+  nodes:
+    r1: { kind: cisco_iol, image: vrnetlab/cisco_iol:17.16.01a, mgmt-ipv4: 172.30.32.11 }
+    r2: { kind: cisco_iol, image: vrnetlab/cisco_iol:17.16.01a, mgmt-ipv4: 172.30.32.12 }
+  links:
+    - endpoints: ["r1:Ethernet0/1", "r2:Ethernet0/1"]
+```
+
+ひな形ごとに管理網を分けておくと、2 つを同時に立てても IP がぶつかりません。
+
+### 図で見る・管理する
+
+- **VS Code の Containerlab 拡張:** 公式の拡張です。左のバーに、フォルダの中のトポロジ・動いているラボ・各機器・インタフェースが木で並びます。deploy・redeploy・destroy・graph はボタンかキー(Ctrl+Alt+D / R / K / G)で打てます。graph では TopoViewer という図が開きます(ラボが動いているときだけ)。機器に入る「attach」や、インタフェースのパケットキャプチャもあります(キャプチャには Edgeshark を別に入れます)。WSL 拡張越しにどこまで動くかは、まだ確かめていません。
+- **`containerlab graph`:** トポロジを図にします。何も付けないとブラウザ用のページを `:50080` で出し、動いているラボなら管理 IP も載ります。`--mermaid` や `--drawio` を付けるとファイルに書き出すので、ドキュメントに貼れます。`--offline` は YAML だけから図を作ります。
+
+### MCP サーバが機器を見つける方法
+
+MCP サーバは機器の一覧をハードコードせず、containerlab の出力から読みます。ただし `containerlab inspect` は root 相当の権限が要るので、MCP サーバ自身には打たせません。人が `make up` したときに書き出したファイルを読みます。
+
+1. `make up` が `containerlab inspect --format json` の結果を `.netlab/inventory.json` に書きます。中身は「ラボ名 → 機器の配列」で、機器ごとに `name`(`clab-ailab-r1`)・`kind`・`image`・`state`・`ipv4_address` などが入ります。
+2. MCP サーバは起動時と `list_devices` のたびにこのファイルを読み、`state` が `running` のものだけを使います。
+3. 名前から `clab-<ラボ名>-` を外して `r1` のような短い名前にし、AI にはこの名前だけを見せます。
+4. `ipv4_address` がトポロジの YAML の管理網(172.30.30.0/24)の中にあるかを確かめ、外れていたら使いません。YAML の `mgmt-ipv4` と食い違ったときも止めます。
+5. `kind` で入り方を決めます。`cisco_iol` は IOS として SSH、`frr` は `containerlab-` 付きイメージの SSH で vtysh に入ります。Docker の権限が要る `docker exec` は使いません。
+
+これで、ラボを作り直しても一覧は自動で合い、AI が触れる先は「人が立てたラボの、管理網の中の機器」だけに限られます。
+
+## Mac・Linux の場合(短く)
+
+- **Linux:** WSL の節を飛ばし、そのまま containerlab を入れます。ほかは同じです。
+- **Mac:** OrbStack(公式のおすすめ)・Docker Desktop・Colima などで arm64 の Linux VM を作り、その中に入れます。多くのネットワーク OS は arm64 版がなく、Cisco IOL と cEOS(x64)は Rosetta で動いた例があります。vrnetlab の仮想マシン型は M3 以降 + macOS 15 以降が要ります。
+
 ## containerlab の使い方
 
 containerlab は、ルータのコンテナを並べて配線する道具です。YAML に「どの機器を置き、どことどこをつなぐか」を書き、`deploy` で立て、`destroy` で片付けます。
@@ -98,7 +265,7 @@ containerlab は、ルータのコンテナを並べて配線する道具です�
 
 ### 入れる
 
-Docker が入った Linux が前提です。公式のインストールスクリプトは次のどちらかです。
+WSL2 での入れ方は前の節です。Linux に直接入れるときの公式のスクリプトは次のどちらかです。
 
 ```bash
 # containerlab だけ
@@ -108,7 +275,7 @@ bash -c "$(curl -sL https://get.containerlab.dev)"
 curl -sL https://containerlab.dev/setup | sudo -E bash -s "all"
 ```
 
-パッケージで入れると `clab_admins` というグループができ、sudo なしで動かせます。ただし公式の注意どおり、このグループは実質 root と同じ権限です。AI に触らせるユーザはこのグループに入れません。WSL2 でも動くと公式にありますが、細かい条件はまだ確かめていません。
+パッケージで入れると `clab_admins` というグループができ、sudo なしで動かせます。ただし公式の注意どおり、このグループは実質 root と同じ権限です。AI に触らせるユーザはこのグループに入れません。
 
 ### Cisco IOL のイメージを作る
 
@@ -256,9 +423,9 @@ Claude Code の設定(`.claude/settings.json`)は次の形です。
 
 ## 組み立ての手順
 
-すべて自分の Linux(または WSL2)1 台で行います。
+すべて WSL2 の中(Containerlab ディストリ)で行います。
 
-1. **ラボを立てる:** containerlab を入れ、IOL のイメージを作り、上の `ailab.clab.yml` で `deploy` します。`ssh admin@clab-ailab-r1` で入れることを確かめます。
+1. **ラボを立てる:** containerlab を入れ、IOL のイメージを作り、上の `ailab.clab.yml` を `make up` で立てます。`ssh admin@clab-ailab-r1` で入れることを確かめます。
 2. **資格情報を置く:** `~/.netlab/credentials.env` に機器のユーザ名とパスワードを書き、`chmod 600` にします。チャットには貼りません。
 3. **MCP サーバを入れる:** nirvana-lab の `tools/autolab` に「containerlab 版 Lab」を足したものを使います(作るのは次の段階)。つなぐ先はトポロジの YAML から読みます。
 4. **Claude Code に登録する:** リポジトリの直下に `.mcp.json` を置くか、`claude mcp add` で足します。
@@ -289,7 +456,10 @@ claude mcp add --transport stdio netlab -- python3 -m tools.netlab.mcp_server --
 - SSH の部品を scrapli と Netmiko のどちらにするか。IOL での動作はまだ確かめていません。
 - FastMCP で `_meta["anthropic/requiresUserInteraction"]` を付ける書き方。autolab の MCP サーバは標準ライブラリだけで書かれているので、そちらに合わせるなら `tools/list` の応答に直接書けます。
 - IOL での `rollback` を、控えた設定の差分を逆に入れるのか、`configure replace` を道具だけが使うのか。
-- WSL2 で containerlab と KVM(仮想マシン型)がどこまで動くか。
+- WSL2 で KVM(仮想マシン型)がどこまで動くか。
+- VS Code の Containerlab 拡張が、WSL 拡張越しにどこまで動くか。
+- Windows のブラウザから `localhost:50080`(`containerlab graph`)に届くか。WSL の localhost 転送で届く見込みですが、試していません。
+- `inspect` の `ipv4_address` がプレフィクス(`/24`)付きで返るか。付いていたら外して比べます。
 - Claude Code の Bash サンドボックスで、管理ネットワークだけを止める設定の具体的な書き方。
 
 ## 出典
@@ -297,6 +467,10 @@ claude mcp add --transport stdio netlab -- python3 -m tools.netlab.mcp_server --
 参照日は 2026-12-15 です。
 
 - [containerlab: インストール](https://containerlab.dev/install/)
+- [containerlab: Windows(WSL)](https://containerlab.dev/windows/) / [macOS](https://containerlab.dev/macos/)
+- [containerlab: VS Code 拡張](https://containerlab.dev/manual/vsc-extension/) / [Containerlab Desktop](https://containerlab.dev/manual/gui/desktop/)
+- [containerlab: deploy](https://containerlab.dev/cmd/deploy/) / [inspect](https://containerlab.dev/cmd/inspect/) / [graph](https://containerlab.dev/cmd/graph/)
+- [Microsoft: WSL の詳細設定(.wslconfig)](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)
 - [containerlab: Quick start](https://containerlab.dev/quickstart/)
 - [containerlab: kind の一覧](https://containerlab.dev/manual/kinds/)
 - [containerlab: Cisco IOL](https://containerlab.dev/manual/kinds/cisco_iol/)
