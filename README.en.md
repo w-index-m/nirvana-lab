@@ -261,6 +261,7 @@ There are 75 documents under `docs/`, **mostly in Japanese**. Start here:
 
 | Document | Contents |
 |---|---|
+| [`wlan-handbook/`](./docs/wlan-handbook/README.md) | Wireless LAN deployment handbook (Japanese): Cisco Catalyst 9800 / Meraki, Juniper Mist, HPE Aruba, from requirements to acceptance testing, with diagrams |
 | [`architecture-pitfalls.md`](./docs/architecture-pitfalls.md) | **Read before changing code.** The structural traps this codebase keeps falling into |
 | [`ospf-failover-floating-static.md`](./docs/ospf-failover-floating-static.md) | Failover verification and the ten defects it uncovered |
 | [`netconf-catalyst.md`](./docs/netconf-catalyst.md) | NETCONF implementation and real ncclient transcripts |
