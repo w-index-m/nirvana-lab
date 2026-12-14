@@ -1,0 +1,35 @@
+# AI コマンド実行ラボの既定(make up で立つもの)
+#   r1(IOL) ── r2(IOL) ── r3(FRR)   すべて OSPF area 0
+# 設計メモ: docs/ai-driven-command-lab.md
+name: ailab
+
+mgmt:
+  network: ailab-mgmt
+  ipv4-subnet: 172.30.30.0/24
+
+topology:
+  kinds:
+    frr:
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+  nodes:
+    r1:
+      kind: cisco_iol
+      image: ${IOL_IMAGE:=vrnetlab/cisco_iol:17.16.01a}
+      mgmt-ipv4: 172.30.30.11
+      startup-config: ailab/r1.partial.cfg
+    r2:
+      kind: cisco_iol
+      image: ${IOL_IMAGE:=vrnetlab/cisco_iol:17.16.01a}
+      mgmt-ipv4: 172.30.30.12
+      startup-config: ailab/r2.partial.cfg
+    r3:
+      kind: frr
+      mgmt-ipv4: 172.30.30.13
+      startup-config: ailab/r3.frr.conf
+  links:
+    - endpoints: ["r1:Ethernet0/1", "r2:Ethernet0/1"]
+    # containerlab のリンクの MTU は既定で 9500、IOL は 1500 なので、
+    # そろえないと OSPF が ExStart のまま止まります(実機の配備では未確認)
+    - endpoints: ["r2:Ethernet0/2", "r3:eth1"]
+      mtu: 1500

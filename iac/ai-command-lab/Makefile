@@ -1,0 +1,69 @@
+# AI コマンド実行ラボ(containerlab)の操作をまとめたもの。
+# 使い方: make help / make up / make up TOPO=iol-switch.clab.yml
+# 設計メモ: docs/ai-driven-command-lab.md、使い方: このフォルダの README.md
+#
+# sudo を打つのは人だけです。AI(MCP サーバ)には sudo も Docker も渡しません。
+
+TOPO ?= ailab.clab.yml
+
+# IOL のイメージ名。自分で作ったイメージの名前に合わせて上書きします。
+#   例: make up IOL_IMAGE=vrnetlab/cisco_iol:17.18.02 IOL_L2_IMAGE=vrnetlab/cisco_iol:L2-17.18.02
+# トポロジ側も同じ既定値を持っているので、何も指定しなければこの名前を使います。
+IOL_IMAGE    ?= vrnetlab/cisco_iol:17.16.01a
+IOL_L2_IMAGE ?= vrnetlab/cisco_iol:L2-17.16.01a
+# VyOS は ISO から自分で作るイメージ(make vyos-image)、SR Linux は無料で pull できるイメージ
+VYOS_IMAGE   ?= vyos:1.5-stream
+SRL_IMAGE    ?= ghcr.io/nokia/srlinux:25.3.1
+
+# sudo は環境変数を引き継がないので env で渡します(destroy でも同じ値が要ります)。
+CLAB = sudo env IOL_IMAGE=$(IOL_IMAGE) IOL_L2_IMAGE=$(IOL_L2_IMAGE) VYOS_IMAGE=$(VYOS_IMAGE) SRL_IMAGE=$(SRL_IMAGE) containerlab
+
+# make gnmi で読む SR Linux と、読むパス
+GNMI_HOST ?= 172.30.35.11
+GNMI_PATH ?= /network-instance[name=default]/protocols/bgp/neighbor[peer-address=*]/session-state
+GNMIC     ?= $(shell command -v gnmic 2>/dev/null || echo docker run --rm --network host ghcr.io/openconfig/gnmic:latest)
+
+.PHONY: help up reset down status save graph devices images check gnmi vyos-image
+
+help:    ## このヘルプ
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
+
+up:      ## 立てる(前回の保存した設定があれば使う)
+	$(CLAB) deploy -t $(TOPO)
+	mkdir -p .netlab
+	$(CLAB) inspect -t $(TOPO) --format json > .netlab/inventory.json
+	@python3 netlab_inventory.py --topology $(TOPO) --inventory .netlab/inventory.json
+
+reset:   ## 全部消してから立て直す(保存した設定も作り直す)
+	$(CLAB) deploy -t $(TOPO) --reconfigure
+	mkdir -p .netlab
+	$(CLAB) inspect -t $(TOPO) --format json > .netlab/inventory.json
+
+down:    ## 片付ける(ラボのフォルダごと消す)
+	$(CLAB) destroy -t $(TOPO) --cleanup
+	rm -f .netlab/inventory.json
+
+status:  ## 一覧と管理 IP
+	$(CLAB) inspect -t $(TOPO)
+
+save:    ## 機器の設定を保存(IOL は write memory が走る)
+	$(CLAB) save -t $(TOPO)
+
+graph:   ## 図をブラウザで見る(:50080)
+	$(CLAB) graph -t $(TOPO)
+
+devices: ## AI がつなぐ機器の一覧(.netlab/inventory.json を読む)
+	@python3 netlab_inventory.py --topology $(TOPO) --inventory .netlab/inventory.json
+
+images:  ## 手元にある IOL / FRR / VyOS / SR Linux のイメージ
+	@docker images --format '{{.Repository}}:{{.Tag}}\t{{.Size}}' | grep -E 'cisco_iol|frrouting|vyos|srlinux' || echo "IOL / FRR / VyOS / SR Linux のイメージがありません(README の「イメージを用意する」)"
+
+check:   ## トポロジの書き方だけ確かめる(機器は立てない)
+	@python3 netlab_inventory.py --topology $(TOPO) --check
+
+gnmi:    ## SR Linux の BGP の状態を gNMI で読む(make up TOPO=srl-gnmi.clab.yml の後)
+	$(GNMIC) -a $(GNMI_HOST):57400 --skip-verify -u admin -p 'NokiaSrl1!' -e json_ietf get --path '$(GNMI_PATH)'
+
+vyos-image: ## VyOS の ISO からイメージを作る(例: make vyos-image ISO=~/vyos-1.5-stream-2025-Q1-generic-amd64.iso)
+	@test -n "$(ISO)" || { echo "ISO=<VyOS の ISO のパス> を付けてください"; exit 1; }
+	./build_vyos_image.sh "$(ISO)" "$(VYOS_IMAGE)"

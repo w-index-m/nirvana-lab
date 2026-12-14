@@ -1,0 +1,23 @@
+# Cisco IOL ルータ 2 台を 1 本でつなぐ、いちばん小さい IOL のラボ
+# 使い方: make up TOPO=iol-pair.clab.yml
+# IOL のイメージは README.md の手順で自分で作ります(Makefile の IOL_IMAGE で名前を変えられます)。
+name: iol-pair
+
+mgmt:
+  network: iol-mgmt
+  ipv4-subnet: 172.30.32.0/24
+
+topology:
+  nodes:
+    r1:
+      kind: cisco_iol
+      image: ${IOL_IMAGE:=vrnetlab/cisco_iol:17.16.01a}
+      mgmt-ipv4: 172.30.32.11
+      startup-config: iol-pair/r1.partial.cfg
+    r2:
+      kind: cisco_iol
+      image: ${IOL_IMAGE:=vrnetlab/cisco_iol:17.16.01a}
+      mgmt-ipv4: 172.30.32.12
+      startup-config: iol-pair/r2.partial.cfg
+  links:
+    - endpoints: ["r1:Ethernet0/1", "r2:Ethernet0/1"]
