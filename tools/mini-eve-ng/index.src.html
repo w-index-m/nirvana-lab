@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ミニ EVE-NG</title>
+<meta name="claude:search" content="ブラウザだけで動く軽量なネットワーク検証環境。ルータ、L3スイッチ、L2スイッチ、PC を画面に置いて線でつなぎ、各機器のコンソールで Cisco IOS 風のコマンドを打って ping や traceroute を試せる。EVE-NG や GNS3、Packet Tracer に似た練習用ラボで、静的ルート、OSPF、VLAN の練習ラボ付き。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--field:light-dark(#fbfcfc,#0e1013);--ink:light-dark(#0d0f11,#eef1f3);--mute:light-dark(#46515a,#9aa5ad);--line:light-dark(#a9b2b9,#353d44);--panel:light-dark(#e9edf0,#1f2327);--red:light-dark(#e8251a,#ff4b3e);--dot:light-dark(#c3cbd1,#262c31)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,"Hiragino Sans","Noto Sans JP",sans-serif;font-weight:700;line-height:1.1;margin:0}
+button{font:inherit;font-size:14px;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px;min-height:40px;padding:0 14px;cursor:pointer}
+button:hover{border-color:var(--ink)}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+button.on{background:var(--ink);color:var(--field);border-color:var(--ink)}
+button.danger{color:var(--red);border-color:var(--red)}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+.top{background:#0d0f11;color:#f2f4f5;display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;padding:10px 16px}
+.brand{display:flex;gap:12px;align-items:center}
+.brand i{width:14px;height:14px;background:#e8251a;flex:none}
+.brand h1{font-size:24px}
+.brand p{margin:0;font-size:13px;color:#aeb7bd}
+.tools{display:flex;flex-wrap:wrap;gap:8px}
+.tools button{background:#1d2226;border-color:#3a434a;color:#f2f4f5}
+.tools button.on{background:#f2f4f5;color:#0d0f11}
+.seg{display:flex}.seg button:first-child{border-radius:6px 0 0 6px}.seg button:last-child{border-radius:0 6px 6px 0;border-left:0}
+.work{display:grid;grid-template-columns:96px minmax(0,1fr) minmax(330px,40%);height:calc(100dvh - 66px);min-height:560px}
+.pal{background:var(--panel);border-right:1px solid var(--line);padding:10px 8px;display:flex;flex-direction:column;gap:8px}
+.pal button{display:flex;flex-direction:column;align-items:center;gap:4px;height:auto;padding:8px 4px;font-size:12px;line-height:1.2;cursor:grab}
+.pal svg{width:52px;height:38px}
+.pal p{font-size:12px;color:var(--mute);margin:4px 0 0;line-height:1.4}
+.stage{position:relative;background:var(--field);overflow:hidden}
+#cv{width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none}
+.hint{position:absolute;top:10px;left:12px;right:12px;font-size:13px;color:var(--mute);pointer-events:none}
+.hint b{color:var(--ink)}
+.selc{position:absolute;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;max-width:calc(100% - 24px)}
+.selc b{font-family:"Inter Tight",sans-serif;font-size:17px}.selc span{font-size:13px;color:var(--mute)}
+.pop{position:absolute;z-index:5;background:var(--panel);border:1px solid var(--ink);border-radius:8px;padding:10px;width:240px;box-shadow:0 8px 24px #0004}
+.pop b{display:block;font-size:13px;margin-bottom:6px}
+.pop div{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.pop button{min-height:38px;padding:0 6px;font-size:13px}.pop button:disabled{opacity:.5;cursor:not-allowed;font-size:11px}
+.toast{position:absolute;right:12px;bottom:12px;background:var(--ink);color:var(--field);padding:8px 12px;border-radius:6px;font-size:14px;max-width:70%}
+.con{display:flex;flex-direction:column;background:#0b0d0f;color:#d9dfe3;border-left:1px solid var(--line)}
+.tabs{display:flex;gap:2px;overflow-x:auto;background:#16191c;padding:6px 6px 0;min-height:44px}
+.tabs button{background:#24292d;color:#c7cfd4;border:0;border-radius:6px 6px 0 0;min-height:38px;display:flex;gap:8px;align-items:center;flex:none}
+.tabs button.on{background:#0b0d0f;color:#fff;box-shadow:inset 0 2px 0 #e8251a}
+.tabs i{font-style:normal;color:#8c979e;padding:0 2px}.tabs i:hover{color:#ff4b3e}
+.term{flex:1;overflow-y:auto;padding:10px 12px;font:13.5px/1.45 "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;cursor:text}
+.term pre{margin:0;white-space:pre-wrap;word-break:break-all;font:inherit}
+.inrow{display:flex;align-items:baseline}.inrow span{white-space:pre;flex:none}
+.inrow input{flex:1;background:transparent;border:0;color:#fff;font:inherit;font-size:16px;padding:0;outline:none;caret-color:#e8251a}
+@media(min-width:901px){.inrow input{font-size:13.5px}}
+.keys{display:flex;gap:6px;padding:8px;background:#16191c;flex-wrap:wrap}
+.keys button{background:#24292d;color:#e2e7ea;border-color:#3a434a;min-height:40px;padding:0 12px;font-family:"JetBrains Mono",monospace;font-size:13px}
+.empty{flex:1;display:flex;flex-direction:column;justify-content:center;padding:24px;gap:10px;color:#aab4ba}
+.empty h3{color:#fff;font-size:22px}.empty p{margin:0;max-width:34em}
+.band{max-width:1240px;margin:0 auto;padding:36px 16px}
+.band>h2{font-size:32px;margin-bottom:6px}.band>p.lead{margin:0 0 20px;color:var(--mute);max-width:46em}
+.labs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px}
+.lab{background:var(--field);border:1px solid var(--line);border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:10px}
+.lab h3{font-size:21px}.lab .lv{font-size:13px;color:var(--red);font-weight:600}
+.lab ul{margin:0;padding-left:1.2em;font-size:15px}.lab li{margin:2px 0}
+.lab .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
+.lab .row button:first-child{background:var(--ink);color:var(--field);border-color:var(--ink)}
+details summary{cursor:pointer;font-size:14px;color:var(--mute);min-height:32px;display:flex;align-items:center}
+details pre{background:#0b0d0f;color:#d9dfe3;padding:12px;border-radius:6px;font:13px/1.5 "JetBrains Mono",monospace;margin:6px 0 0}
+.ref{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:24px}
+table{border-collapse:collapse;width:100%;font-size:15px;background:var(--field);border:1px solid var(--line)}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:13px;color:var(--mute)}
+td:first-child{font-weight:600;white-space:nowrap}
+td code{font-family:"JetBrains Mono",monospace;font-size:13px}
+.not{background:var(--ink);color:var(--field);border-radius:10px;padding:18px}
+.not h3{font-size:20px;margin-bottom:8px}.not ul{margin:0;padding-left:1.2em;font-size:15px}.not li{margin:4px 0}
+.dlg{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}
+.dlg>div{background:var(--panel);color:var(--ink);border-radius:10px;padding:18px;width:min(640px,100%);display:flex;flex-direction:column;gap:10px;max-height:90dvh}
+.dlg h3{font-size:20px}.dlg p{margin:0;font-size:15px}
+.dlg textarea{width:100%;min-height:220px;font:13px/1.4 "JetBrains Mono",monospace;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px;font-size:16px}
+@media(min-width:901px){.dlg textarea{font-size:13px}}
+.dlg .row{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center}
+.dlg .row span{margin-right:auto;font-size:14px;color:var(--mute)}
+foot{display:block}
+footer{max-width:1240px;margin:0 auto;padding:0 16px 40px;font-size:13px;color:var(--mute)}
+/* canvas */
+.nd{cursor:grab}.nd .ring{fill:none;stroke:none}
+.nd.sel .ring{stroke:var(--red);stroke-width:3}
+.nd.pick .ring{stroke:var(--red);stroke-width:3;stroke-dasharray:6 5}
+.body{fill:var(--ink)}.arw{stroke:var(--field);stroke-width:2.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.scr{fill:var(--field)}
+.badge{fill:var(--red)}.badget{fill:#fff;font:700 10px "Inter Tight",sans-serif}
+.nm{fill:var(--ink);font:600 16px "Inter Tight",Inter,sans-serif;text-anchor:middle;paint-order:stroke;stroke:var(--field);stroke-width:5px}
+.lk .hit{stroke:transparent;stroke-width:18}
+.lk .ln{stroke:var(--ink);stroke-width:2.5}
+.lk.down .ln{stroke:var(--red);stroke-dasharray:7 6}
+.lk.sel .ln{stroke-width:5}
+.lk .pt{fill:var(--ink)}.lk.down .pt{fill:var(--red)}
+.pl{fill:var(--mute);font:600 12px Inter,sans-serif;text-anchor:middle;dominant-baseline:middle;paint-order:stroke;stroke:var(--field);stroke-width:4px}
+@media(max-width:900px){
+ .work{grid-template-columns:minmax(0,1fr);height:auto}
+ .pal{flex-direction:row;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto}
+ .pal button{flex:1 0 76px}.pal p{display:none}
+ .stage{height:min(64vh,560px);min-height:340px}
+ .con{min-height:420px;height:70dvh;border-left:0;border-top:1px solid var(--line)}
+ .ref{grid-template-columns:minmax(0,1fr)}
+ .band>h2{font-size:26px}
+}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:400}.stack td:empty{display:none}.stack tr{border-bottom:1px solid var(--line);padding-inline:12px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<header class="top">
+  <div class="brand"><i></i><div><h1>ミニ EVE-NG</h1><p>機器を置いて線でつなぎ、コンソールで設定して ping を通す練習場</p></div></div>
+  <nav class="tools">
+    <div class="seg"><button id="mMove" class="on">移動</button><button id="mLink">線をつなぐ</button></div>
+    <button id="bNew">新規</button><button id="bExp">書き出し</button><button id="bImp">読み込み</button>
+  </nav>
+</header>
+<main class="work">
+  <aside class="pal" id="pal">
+    <button draggable="true" data-t="router"><svg viewBox="-34 -26 68 52"><g id="ic-router"></g></svg>ルータ</button>
+    <button draggable="true" data-t="l3sw"><svg viewBox="-34 -26 68 52"></svg>L3スイッチ</button>
+    <button draggable="true" data-t="l2sw"><svg viewBox="-34 -26 68 52"></svg>L2スイッチ</button>
+    <button draggable="true" data-t="pc"><svg viewBox="-34 -26 68 52"></svg>PC</button>
+    <p>ドラッグして置くか、タップで追加</p>
+  </aside>
+  <section class="stage" id="stage">
+    <svg id="cv" viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet" aria-label="トポロジー">
+      <defs><pattern id="dots" width="25" height="25" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.5" fill="var(--dot)"/></pattern></defs>
+      <rect x="-2000" y="-2000" width="5000" height="5000" fill="url(#dots)"/>
+      <g id="gl"></g><g id="gn"></g>
+    </svg>
+    <div class="hint" id="hint"></div>
+    <div class="selc" id="selc" hidden></div>
+    <div class="pop" id="pop" hidden></div>
+    <div class="toast" id="toast" hidden></div>
+  </section>
+  <section class="con" id="con">
+    <div class="tabs" id="tabs"></div>
+    <div class="term" id="term" hidden><pre id="out"></pre><div class="inrow"><span id="pr"></span><input id="cin" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="コマンド入力"></div></div>
+    <div class="keys" id="keys" hidden><button data-k="tab">Tab</button><button data-k="q">?</button><button data-k="up">↑</button><button data-k="down">↓</button><button data-k="end">end</button><button data-k="clr">画面を消す</button></div>
+    <div class="empty" id="empty"><h3>コンソール</h3><p>機器をダブルクリック（スマホは2回タップ）すると、ここにその機器のコンソールが開きます。複数の機器をタブで切り替えられます。</p><p>? でコマンドの候補、Tab で補完、↑↓ で履歴。sh ip int br のような省略形も使えます。</p></div>
+  </section>
+</main>
+
+<section class="band" id="labs-sec">
+  <h2>練習ラボ</h2>
+  <p class="lead">開くと、配線と途中までの設定が入った状態になります。ゴールを読んで、足りない設定をコンソールで入れてください。詰まったら答えのコマンドを見るか、そのまま流し込めます。</p>
+  <div class="labs" id="labs"></div>
+</section>
+
+<section class="band">
+  <h2>使えるコマンド</h2>
+  <p class="lead">Cisco IOS の書き方をまねています。省略形（conf t、int g0/0、sh run など）も通ります。</p>
+  <div class="ref">
+    <table class="stack">
+      <thead><tr><th>どこで</th><th>コマンド</th></tr></thead>
+      <tbody>
+        <tr><td>R1&gt; / R1#</td><td><code>enable</code> <code>configure terminal</code> <code>show ip interface brief</code> <code>show ip route</code> <code>show running-config</code> <code>show ip ospf neighbor</code> <code>show cdp neighbors</code> <code>show vlan brief</code> <code>show interfaces trunk</code> <code>ping</code> <code>traceroute</code> <code>write memory</code> と、<code>| include</code> <code>| section</code> <code>| begin</code></td></tr>
+        <tr><td>(config)#</td><td><code>hostname</code> <code>interface</code> <code>ip route 宛先 マスク 次ホップ [AD]</code> <code>router ospf</code> <code>vlan</code> <code>ip routing</code>（L3SW） <code>ip default-gateway</code>（SW） <code>do</code></td></tr>
+        <tr><td>(config-if)#</td><td><code>ip address</code> <code>shutdown</code> / <code>no shutdown</code> <code>description</code> <code>switchport mode access|trunk</code> <code>switchport access vlan</code> <code>switchport trunk allowed vlan</code> <code>no switchport</code>（L3SW） <code>encapsulation dot1Q</code>（ルータのサブIF） <code>ip ospf cost</code></td></tr>
+        <tr><td>(config-router)#</td><td><code>network アドレス ワイルドカード area 番号</code> <code>router-id</code> <code>passive-interface</code></td></tr>
+        <tr><td>PC&gt;</td><td><code>ip 192.168.1.10/24 192.168.1.1</code> <code>show ip</code> <code>ping</code> <code>trace</code> <code>set pcname</code> <code>clear ip</code></td></tr>
+      </tbody>
+    </table>
+    <div class="not">
+      <h3>まだできないこと</h3>
+      <ul>
+        <li>スパニングツリー。ループを作っても止まらず、検出もしません</li>
+        <li>OSPF のエリア分け（全部ひとつのエリアとして計算）、再配布、default-information originate</li>
+        <li>EIGRP・BGP・RIP、ACL、NAT、DHCP、HSRP、EtherChannel、IPv6</li>
+        <li>interface range、show interfaces の詳細、debug</li>
+        <li>Si-R・NX-OS・APRESIA など他社の CLI。作りの上では後から足せます</li>
+        <li>本物の OS は動かしていません。コマンドの返事はまねて作ったものです</li>
+      </ul>
+    </div>
+  </div>
+</section>
+<footer>設定と配線はこのブラウザに自動で保存されます。別の端末へ移すときは「書き出し」で JSON をコピーし、向こうで「読み込み」に貼ってください。</footer>
+<div class="dlg" id="dlg" hidden><div id="dlgb"></div></div>
+
+<script>
+/*ENGINE*/
+</script>
+<script>
+{
+const E = window.MiniEve, $ = s => document.querySelector(s);
+const KEY = 'mini-eve-ng:v1', LKEY = 'mini-eve-ng:lab';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ICON = {
+  router: '<circle class="body" r="25"/><path class="arw" d="M0 -17V-6M-4 -10L0 -6L4 -10M0 17V6M-4 10L0 6L4 10M-6 0H-17M-13 -4L-17 0L-13 4M6 0H17M13 -4L17 0L13 4"/>',
+  l2sw: '<rect class="body" x="-31" y="-21" width="62" height="42" rx="5"/><path class="arw" d="M-19 -7H19M14 -12L19 -7L14 -2M19 7H-19M-14 2L-19 7L-14 12"/>',
+  l3sw: '<rect class="body" x="-31" y="-21" width="62" height="42" rx="5"/><path class="arw" d="M-19 -7H19M14 -12L19 -7L14 -2M19 7H-19M-14 2L-19 7L-14 12"/><rect class="badge" x="17" y="-27" width="22" height="15" rx="3"/><text class="badget" x="28" y="-16" text-anchor="middle">L3</text>',
+  pc: '<rect class="body" x="-24" y="-22" width="48" height="34" rx="4"/><rect class="scr" x="-19" y="-17" width="38" height="24" rx="2"/><rect class="body" x="-4" y="12" width="8" height="6"/><rect class="body" x="-15" y="17" width="30" height="5" rx="2"/>'
+};
+document.querySelectorAll('#pal button').forEach(b => { b.querySelector('svg').innerHTML = ICON[b.dataset.t]; });
+
+let topo, sel = null, mode = 'move', pend = null, curLab = null;
+const cons = new Map(); let tabs = [], active = null;
+function save() { try { localStorage.setItem(KEY, E.serialize(topo)); localStorage.setItem(LKEY, curLab || ''); } catch (e) {} }
+try { const s = localStorage.getItem(KEY); if (s) { topo = E.deserialize(s); curLab = localStorage.getItem(LKEY) || null; } } catch (e) { topo = null; }
+if (!topo) { topo = E.LABS[0].build(); curLab = E.LABS[0].id; }
+
+const svg = $('#cv'), gl = $('#gl'), gn = $('#gn'), stage = $('#stage');
+function draw() {
+  const net = E.compute(topo); let L = '', N = '';
+  for (const l of topo.links) {
+    const a = E.byId(topo, l.a), b = E.byId(topo, l.b); if (!a || !b) continue;
+    const up = net.phys(l.a, l.ai), dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+    const r = 36, lo = Math.min(len * 0.32, 74);
+    L += `<g class="lk ${up ? 'up' : 'down'}${sel && sel.k === 'l' && sel.id === l.id ? ' sel' : ''}" data-l="${l.id}"><line class="hit" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/><line class="ln" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>` +
+      `<circle class="pt" r="4.5" cx="${a.x + ux * r}" cy="${a.y + uy * r}"/><circle class="pt" r="4.5" cx="${b.x - ux * r}" cy="${b.y - uy * r}"/>` +
+      `<text class="pl" x="${a.x + ux * lo}" y="${a.y + uy * lo}">${E.ab(l.ai)}</text><text class="pl" x="${b.x - ux * lo}" y="${b.y - uy * lo}">${E.ab(l.bi)}</text></g>`;
+  }
+  for (const d of topo.devices) {
+    N += `<g class="nd${sel && sel.k === 'd' && sel.id === d.id ? ' sel' : ''}${pend && pend.a === d.id ? ' pick' : ''}" data-id="${d.id}" transform="translate(${d.x} ${d.y})"><circle class="ring" r="40"/>${ICON[d.type]}<text class="nm" y="52">${esc(d.hostname)}</text></g>`;
+  }
+  gl.innerHTML = L; gn.innerHTML = N;
+}
+function hint() {
+  const h = $('#hint');
+  if (mode === 'link') { if (pend) { const d = E.byId(topo, pend.a); h.innerHTML = `<b>${esc(d.hostname)} ${esc(E.ab(pend.ai))}</b> から。つなぐ先の機器を選んでください（Esc か何もない所で取り消し）`; } else h.innerHTML = '<b>線をつなぐ:</b> 1台目の機器を選んでください'; }
+  else h.innerHTML = topo.devices.length ? '機器はドラッグで移動。ダブルクリック（2回タップ）でコンソール' : '左の機器をドラッグして置くか、タップで追加してください';
+}
+let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; }, 2800); }
+function pt(e) { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); }
+function toStage(x, y) { const m = svg.getScreenCTM(), r = stage.getBoundingClientRect(); return [m.a * x + m.e - r.left, m.d * y + m.f - r.top]; }
+
+function select(s) { sel = s; renderSel(); draw(); }
+function renderSel() {
+  const c = $('#selc');
+  if (sel && sel.k === 'd') { const d = E.byId(topo, sel.id); if (!d) { sel = null; return renderSel(); }
+    const used = E.ports(topo, d.id).filter(p => p.peer).length;
+    c.innerHTML = `<b>${esc(d.hostname)}</b><span>${E.TYPES[d.type].label}・ポート ${used}/${E.TYPES[d.type].ports.length} 使用</span><button data-a="con">コンソール</button><button data-a="del" class="danger">削除</button>`; c.hidden = false; }
+  else if (sel && sel.k === 'l') { const l = topo.links.find(x => x.id === sel.id); if (!l) { sel = null; return renderSel(); }
+    c.innerHTML = `<b>${esc(E.byId(topo, l.a).hostname)} ${E.ab(l.ai)} — ${esc(E.byId(topo, l.b).hostname)} ${E.ab(l.bi)}</b><button data-a="del" class="danger">線を消す</button>`; c.hidden = false; }
+  else c.hidden = true;
+}
+$('#selc').addEventListener('click', e => {
+  const a = e.target.closest('button'); if (!a || !sel) return;
+  if (a.dataset.a === 'con') openCon(sel.id);
+  if (a.dataset.a === 'del') delSel();
+});
+function delSel() {
+  if (!sel) return;
+  const r = E.withLogs(topo, () => { if (sel.k === 'd') { E.removeDevice(topo, sel.id); closeTab(sel.id); cons.delete(sel.id); } else E.removeLink(topo, sel.id); });
+  spread(r.logs); sel = null; save(); renderSel(); draw(); renderCon();
+}
+
+// palette
+function freeSpot() {
+  for (let y = 110; y < 560; y += 120) for (let x = 120; x < 920; x += 130) if (topo.devices.every(d => Math.hypot(d.x - x, d.y - y) > 95)) return [x, y];
+  return [500 + Math.random() * 60, 310 + Math.random() * 60];
+}
+function addAt(type, x, y) { const d = E.addDevice(topo, type, clamp(x, 40, 960), clamp(y, 40, 570)); curLab = null; save(); select({ k: 'd', id: d.id }); hint(); }
+$('#pal').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { const [x, y] = freeSpot(); addAt(b.dataset.t, x, y); } });
+$('#pal').addEventListener('dragstart', e => { const b = e.target.closest('button'); if (b) e.dataTransfer.setData('text/plain', b.dataset.t); });
+svg.addEventListener('dragover', e => e.preventDefault());
+svg.addEventListener('drop', e => { e.preventDefault(); const t = e.dataTransfer.getData('text/plain'); if (!E.TYPES[t]) return; const p = pt(e); addAt(t, p.x, p.y); });
+
+// canvas pointer
+let drag = null, lastTap = { id: null, t: 0 };
+svg.addEventListener('pointerdown', e => {
+  hidePop();
+  const n = e.target.closest('.nd'), l = e.target.closest('.lk');
+  if (n) { const d = E.byId(topo, n.dataset.id), p = pt(e); drag = { d, ox: p.x - d.x, oy: p.y - d.y, sx: e.clientX, sy: e.clientY, moved: false }; svg.setPointerCapture(e.pointerId); return; }
+  if (l && mode === 'move') { select({ k: 'l', id: l.dataset.l }); return; }
+  if (pend) { pend = null; hint(); }
+  select(null);
+});
+svg.addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6) return;
+  drag.moved = true; if (mode !== 'move') return;
+  const p = pt(e); drag.d.x = Math.round(clamp(p.x - drag.ox, 40, 960)); drag.d.y = Math.round(clamp(p.y - drag.oy, 40, 570)); draw();
+});
+const endDrag = e => {
+  if (!drag) return; const d = drag.d, m = drag.moved; drag = null;
+  if (m && mode === 'move') { save(); return; }
+  if (m) return;
+  if (mode === 'link') return pickNode(d);
+  const now = Date.now();
+  if (lastTap.id === d.id && now - lastTap.t < 380) { lastTap = { id: null, t: 0 }; select({ k: 'd', id: d.id }); openCon(d.id); return; }
+  lastTap = { id: d.id, t: now }; select({ k: 'd', id: d.id });
+};
+svg.addEventListener('pointerup', endDrag);
+svg.addEventListener('pointercancel', () => { drag = null; });
+
+// linking
+function setMode(m) { mode = m; pend = null; $('#mMove').classList.toggle('on', m === 'move'); $('#mLink').classList.toggle('on', m === 'link'); hidePop(); if (m === 'link') select(null); hint(); draw(); }
+$('#mMove').onclick = () => setMode('move'); $('#mLink').onclick = () => setMode('link');
+function pickNode(d) {
+  if (pend && pend.a === d.id) { toast('別の機器を選んでください'); return; }
+  const ps = E.ports(topo, d.id), free = ps.filter(p => !p.peer);
+  if (!free.length) { toast(d.hostname + ' に空いているポートがありません'); return; }
+  if (free.length === 1) return choose(d.id, free[0].name);
+  const pop = $('#pop');
+  pop.innerHTML = `<b>${esc(d.hostname)} のどのポートを使いますか</b><div>${ps.map(p => p.peer ? `<button disabled>${p.short} → ${esc(p.peer)}</button>` : `<button data-if="${p.name}">${p.short}</button>`).join('')}</div>`;
+  pop.dataset.id = d.id; pop.hidden = false;
+  const [x, y] = toStage(d.x, d.y), r = stage.getBoundingClientRect();
+  pop.style.left = clamp(x + 30, 8, r.width - pop.offsetWidth - 8) + 'px';
+  pop.style.top = clamp(y - 20, 8, r.height - pop.offsetHeight - 8) + 'px';
+}
+function hidePop() { $('#pop').hidden = true; }
+$('#pop').addEventListener('click', e => { const b = e.target.closest('button[data-if]'); if (b) { hidePop(); choose($('#pop').dataset.id, b.dataset.if); } });
+function choose(id, ifn) {
+  if (!pend) { pend = { a: id, ai: ifn }; hint(); draw(); return; }
+  const r = E.withLogs(topo, () => E.addLink(topo, pend.a, pend.ai, id, ifn));
+  if (typeof r.r === 'string') toast(r.r); else { spread(r.logs); curLab = curLab; save(); }
+  pend = null; hint(); draw(); renderCon();
+}
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea')) return;
+  if (e.key === 'Escape') { if (pend) { pend = null; hint(); draw(); } hidePop(); closeDlg(); }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && sel && $('#dlg').hidden) { e.preventDefault(); delSel(); }
+});
+
+// consoles
+function banner(d) { return d.type === 'pc' ? ['', 'Welcome to Virtual PC Simulator, version 0.8 (mini)', "Press '?' to get help.", ''] : ['', d.hostname + ' con0 is now available', '', 'Press RETURN to get started.', '']; }
+function con(id) { if (!cons.has(id)) cons.set(id, { s: E.newSession(), buf: banner(E.byId(topo, id)), hist: [], hi: -1 }); return cons.get(id); }
+function spread(logs) { for (const [id, lines] of logs) if (E.byId(topo, id)) con(id).buf.push(...lines); }
+const cin = $('#cin'), out = $('#out'), term = $('#term');
+const narrow = matchMedia('(max-width:900px)');
+function openCon(id) {
+  con(id); if (!tabs.includes(id)) tabs.push(id); active = id; renderCon();
+  if (narrow.matches) $('#con').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  cin.focus({ preventScroll: true });
+}
+function closeTab(id) { tabs = tabs.filter(x => x !== id); if (active === id) active = tabs[tabs.length - 1] || null; }
+function renderCon() {
+  tabs = tabs.filter(id => E.byId(topo, id)); if (active && !E.byId(topo, active)) active = tabs[tabs.length - 1] || null;
+  $('#tabs').innerHTML = tabs.map(id => `<button class="${id === active ? 'on' : ''}" data-id="${id}"><span>${esc(E.byId(topo, id).hostname)}</span><i data-x="1" aria-label="閉じる">×</i></button>`).join('');
+  const has = !!active; term.hidden = !has; $('#keys').hidden = !has; $('#empty').hidden = has;
+  if (!has) return;
+  const c = con(active); if (c.buf.length > 1500) c.buf.splice(0, c.buf.length - 1500);
+  out.textContent = c.buf.join('\n') + '\n';
+  $('#pr').textContent = E.prompt(E.byId(topo, active), c.s);
+  term.scrollTop = term.scrollHeight;
+}
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (e.target.dataset.x) closeTab(b.dataset.id); else active = b.dataset.id; renderCon(); if (active) cin.focus({ preventScroll: true }); });
+term.addEventListener('click', () => { if (!getSelection().toString()) cin.focus({ preventScroll: true }); });
+function runLine(line) {
+  if (!active) return; const d = E.byId(topo, active), c = con(active);
+  c.buf.push(E.prompt(d, c.s) + line);
+  if (line.trim()) { c.hist.push(line); if (c.hist.length > 200) c.hist.shift(); } c.hi = -1;
+  const r = E.exec(topo, d, c.s, line);
+  c.buf.push(...r.out); spread(r.logs);
+  save(); draw(); renderSel(); renderCon();
+}
+function doHelp(body) { if (!active) return; const d = E.byId(topo, active), c = con(active); c.buf.push(E.prompt(d, c.s) + body + '?', ...E.help(topo, d, c.s, body)); renderCon(); cin.value = body; cin.setSelectionRange(body.length, body.length); }
+function doTab() { if (!active) return; const d = E.byId(topo, active), r = E.complete(topo, d, con(active).s, cin.value); if (r != null) cin.value = r; }
+function hist(k) { if (!active) return; const c = con(active), h = c.hist; if (!h.length) return; if (c.hi < 0) c.hi = h.length; c.hi = clamp(c.hi + k, 0, h.length); cin.value = c.hi >= h.length ? '' : h[c.hi]; }
+cin.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter') { e.preventDefault(); const v = cin.value; cin.value = ''; runLine(v); }
+  else if (e.key === 'Tab') { e.preventDefault(); doTab(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); hist(-1); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); hist(1); }
+  else if ((e.key === 'z' || e.key === 'Z') && e.ctrlKey) { e.preventDefault(); endKey(); }
+});
+cin.addEventListener('input', () => { const i = cin.value.indexOf('?'); if (i >= 0) doHelp(cin.value.slice(0, i)); });
+function endKey() { if (!active) return; const s = con(active).s; if (/config|if|router|vlan/.test(s.mode)) { cin.value = ''; runLine('end'); } }
+$('#keys').addEventListener('pointerdown', e => { if (e.target.closest('button')) e.preventDefault(); });
+$('#keys').addEventListener('click', e => {
+  const k = e.target.closest('button'); if (!k) return;
+  ({ tab: doTab, q: () => doHelp(cin.value), up: () => hist(-1), down: () => hist(1), end: endKey, clr: () => { if (active) { con(active).buf = []; renderCon(); } } })[k.dataset.k]();
+});
+
+// dialogs
+function dlg(html, wire) { $('#dlgb').innerHTML = html; $('#dlg').hidden = false; wire($('#dlgb')); }
+function closeDlg() { $('#dlg').hidden = true; }
+$('#dlg').addEventListener('click', e => { if (e.target.id === 'dlg' || e.target.dataset.close) closeDlg(); });
+function confirmBox(title, msg, ok, fn) { dlg(`<h3>${title}</h3><p>${msg}</p><div class="row"><button data-close="1">やめる</button><button class="on" id="dOk">${ok}</button></div>`, b => { b.querySelector('#dOk').onclick = () => { closeDlg(); fn(); }; }); }
+function replaceTopo(t, lab) { topo = t; curLab = lab || null; cons.clear(); tabs = []; active = null; sel = null; pend = null; save(); setMode('move'); renderSel(); renderCon(); }
+$('#bNew').onclick = () => confirmBox('空のキャンバスにしますか', 'いまの機器と配線、設定はすべて消えます。残したいときは先に「書き出し」でコピーしてください。', '空にする', () => replaceTopo(E.newTopo()));
+$('#bExp').onclick = () => {
+  const j = JSON.stringify(JSON.parse(E.serialize(topo)), null, 1);
+  dlg(`<h3>構成を書き出す</h3><p>機器・配線・設定をまとめた JSON です。コピーしてメモや別の端末に貼っておけます。</p><textarea readonly id="dTx"></textarea><div class="row"><span id="dSt"></span><button data-close="1">閉じる</button><button class="on" id="dCp">コピー</button></div>`, b => {
+    b.querySelector('#dTx').value = j;
+    b.querySelector('#dCp').onclick = () => { navigator.clipboard.writeText(j).then(() => { b.querySelector('#dSt').textContent = 'コピーしました'; }, () => { const t = b.querySelector('#dTx'); t.focus(); t.select(); b.querySelector('#dSt').textContent = '選択したので Ctrl+C（長押し）でコピーしてください'; }); };
+  });
+};
+$('#bImp').onclick = () => dlg(`<h3>構成を読み込む</h3><p>書き出した JSON を貼るか、ファイルを選んでください。いまの構成は置きかわります。</p><textarea id="dTx" placeholder='{"v":1,"devices":[...]}'></textarea><input type="file" id="dF" accept=".json,application/json,text/plain"><div class="row"><span id="dSt"></span><button data-close="1">やめる</button><button class="on" id="dGo">読み込む</button></div>`, b => {
+  b.querySelector('#dF').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(t => { b.querySelector('#dTx').value = t; }); };
+  b.querySelector('#dGo').onclick = () => { try { const t = E.deserialize(b.querySelector('#dTx').value); closeDlg(); replaceTopo(t); toast('読み込みました'); } catch (err) { b.querySelector('#dSt').textContent = '読み込めませんでした: ' + (err instanceof SyntaxError ? 'JSON として読めません' : err.message); } };
+});
+
+// labs
+$('#labs').innerHTML = E.LABS.map(l => `<article class="lab"><span class="lv">${l.level}</span><h3>${l.title}</h3><ul>${l.goal.map(g => `<li>${g}</li>`).join('')}</ul>` +
+  `<details><summary>答えのコマンドを見る</summary><pre>${l.answer.map(([n, c]) => '! ' + n + '\n' + c.join('\n')).join('\n\n')}</pre></details>` +
+  `<div class="row"><button data-lab="${l.id}">このラボを開く</button><button data-ans="${l.id}">答えを流し込む</button></div></article>`).join('');
+$('#labs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const lab = E.LABS.find(l => l.id === (b.dataset.lab || b.dataset.ans)); if (!lab) return;
+  if (b.dataset.lab) confirmBox('「' + lab.title + '」を開きますか', 'いまの機器と配線、設定は置きかわります。残したいときは先に「書き出し」でコピーしてください。', '開く', () => { replaceTopo(lab.build(), lab.id); scrollTo({ top: 0, behavior: 'smooth' }); toast('ラボを開きました。機器をダブルクリックしてコンソールへ'); });
+  else {
+    if (curLab !== lab.id) { toast('先にこのラボを開いてください'); return; }
+    let last = null;
+    for (const [n, cmds] of lab.answer) { const r = E.runScript(topo, n, cmds); if (!r.dev) continue; const c = con(r.dev.id); c.buf.push(...r.out); c.s = r.s; spread(r.logs); if (!tabs.includes(r.dev.id)) tabs.push(r.dev.id); last = r.dev.id; }
+    active = last; save(); draw(); renderCon(); scrollTo({ top: 0, behavior: 'smooth' }); toast('答えを入れました。コンソールで結果を確かめられます');
+  }
+});
+new ResizeObserver(() => { if (!$('#pop').hidden) hidePop(); }).observe(stage);
+hint(); draw(); renderCon();
+}
+</script>
+</body>
+</html>

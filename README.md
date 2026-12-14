@@ -461,6 +461,11 @@ show run
 - VLAN / LACP / STP / OSPF の動作確認
 - マルチベンダー混在構成の構築
 
+### ブラウザだけで試す(ミニ EVE-NG)
+
+サーバーを立てずに、ルータ・スイッチ・PC を置いて線でつなぎ、Cisco IOS 風のコマンドで ping まで試せる軽量版です。
+`tools/mini-eve-ng/index.html` を開くだけで動きます。詳しくは [tools/mini-eve-ng/README.md](./tools/mini-eve-ng/README.md)。
+
 ### 実機連携
 
 ```bash
@@ -586,6 +591,7 @@ python tools/snmp_trap_receiver.py --trap-port 1162 --metrics-port 9162
 - 「CLIを使ってルーティングを勉強したい」→ ブラウザのエミュレータでラボ作成
 - 「実機と同じ設定を試したい」→ netmiko / RESTCONF / export deploy フロー
 - 「監視とアラートを確認したい」→ Prometheus + Alertmanager のサンプル
+- 「サーバーなしで、ブラウザだけでさっと試したい」→ `tools/mini-eve-ng/index.html`(ミニ EVE-NG)
 - 「機能追加の進捗を見たい」→ `IMPLEMENTATION_PROGRESS.md`
 
 ---
@@ -724,6 +730,7 @@ In the launcher, choose devices, add connections and open CLI terminals; create 
 - **Check monitoring and alerts**: Prometheus + Alertmanager samples (`tools/monitoring_stack/README.md`), the Cisco traffic
   monitoring IaC with Grafana (`iac/cisco-traffic-monitoring/`) or with Nirvana (`iac/nirvana-monitoring/`: snmp_exporter +
   VALHALLA + Loki + Nirvana, with the emulator's devices exporting real sFlow / NetFlow)
+- **Practise without a server**: `tools/mini-eve-ng/index.html` is a browser-only mini lab (routers, switches, PCs, IOS-style CLI, ping) ([README](tools/mini-eve-ng/README.md), Japanese)
 - **Watch real devices in 3D**: `cyber-view-standalone/` ([README](cyber-view-standalone/README.md#english))
 
 ## Documents

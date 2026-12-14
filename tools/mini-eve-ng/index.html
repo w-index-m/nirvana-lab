@@ -1,0 +1,1154 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ミニ EVE-NG</title>
+<meta name="claude:search" content="ブラウザだけで動く軽量なネットワーク検証環境。ルータ、L3スイッチ、L2スイッチ、PC を画面に置いて線でつなぎ、各機器のコンソールで Cisco IOS 風のコマンドを打って ping や traceroute を試せる。EVE-NG や GNS3、Packet Tracer に似た練習用ラボで、静的ルート、OSPF、VLAN の練習ラボ付き。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--field:light-dark(#fbfcfc,#0e1013);--ink:light-dark(#0d0f11,#eef1f3);--mute:light-dark(#46515a,#9aa5ad);--line:light-dark(#a9b2b9,#353d44);--panel:light-dark(#e9edf0,#1f2327);--red:light-dark(#e8251a,#ff4b3e);--dot:light-dark(#c3cbd1,#262c31)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,"Hiragino Sans","Noto Sans JP",sans-serif;font-weight:700;line-height:1.1;margin:0}
+button{font:inherit;font-size:14px;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px;min-height:40px;padding:0 14px;cursor:pointer}
+button:hover{border-color:var(--ink)}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+button.on{background:var(--ink);color:var(--field);border-color:var(--ink)}
+button.danger{color:var(--red);border-color:var(--red)}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+.top{background:#0d0f11;color:#f2f4f5;display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;padding:10px 16px}
+.brand{display:flex;gap:12px;align-items:center}
+.brand i{width:14px;height:14px;background:#e8251a;flex:none}
+.brand h1{font-size:24px}
+.brand p{margin:0;font-size:13px;color:#aeb7bd}
+.tools{display:flex;flex-wrap:wrap;gap:8px}
+.tools button{background:#1d2226;border-color:#3a434a;color:#f2f4f5}
+.tools button.on{background:#f2f4f5;color:#0d0f11}
+.seg{display:flex}.seg button:first-child{border-radius:6px 0 0 6px}.seg button:last-child{border-radius:0 6px 6px 0;border-left:0}
+.work{display:grid;grid-template-columns:96px minmax(0,1fr) minmax(330px,40%);height:calc(100dvh - 66px);min-height:560px}
+.pal{background:var(--panel);border-right:1px solid var(--line);padding:10px 8px;display:flex;flex-direction:column;gap:8px}
+.pal button{display:flex;flex-direction:column;align-items:center;gap:4px;height:auto;padding:8px 4px;font-size:12px;line-height:1.2;cursor:grab}
+.pal svg{width:52px;height:38px}
+.pal p{font-size:12px;color:var(--mute);margin:4px 0 0;line-height:1.4}
+.stage{position:relative;background:var(--field);overflow:hidden}
+#cv{width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none}
+.hint{position:absolute;top:10px;left:12px;right:12px;font-size:13px;color:var(--mute);pointer-events:none}
+.hint b{color:var(--ink)}
+.selc{position:absolute;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;max-width:calc(100% - 24px)}
+.selc b{font-family:"Inter Tight",sans-serif;font-size:17px}.selc span{font-size:13px;color:var(--mute)}
+.pop{position:absolute;z-index:5;background:var(--panel);border:1px solid var(--ink);border-radius:8px;padding:10px;width:240px;box-shadow:0 8px 24px #0004}
+.pop b{display:block;font-size:13px;margin-bottom:6px}
+.pop div{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.pop button{min-height:38px;padding:0 6px;font-size:13px}.pop button:disabled{opacity:.5;cursor:not-allowed;font-size:11px}
+.toast{position:absolute;right:12px;bottom:12px;background:var(--ink);color:var(--field);padding:8px 12px;border-radius:6px;font-size:14px;max-width:70%}
+.con{display:flex;flex-direction:column;background:#0b0d0f;color:#d9dfe3;border-left:1px solid var(--line)}
+.tabs{display:flex;gap:2px;overflow-x:auto;background:#16191c;padding:6px 6px 0;min-height:44px}
+.tabs button{background:#24292d;color:#c7cfd4;border:0;border-radius:6px 6px 0 0;min-height:38px;display:flex;gap:8px;align-items:center;flex:none}
+.tabs button.on{background:#0b0d0f;color:#fff;box-shadow:inset 0 2px 0 #e8251a}
+.tabs i{font-style:normal;color:#8c979e;padding:0 2px}.tabs i:hover{color:#ff4b3e}
+.term{flex:1;overflow-y:auto;padding:10px 12px;font:13.5px/1.45 "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;cursor:text}
+.term pre{margin:0;white-space:pre-wrap;word-break:break-all;font:inherit}
+.inrow{display:flex;align-items:baseline}.inrow span{white-space:pre;flex:none}
+.inrow input{flex:1;background:transparent;border:0;color:#fff;font:inherit;font-size:16px;padding:0;outline:none;caret-color:#e8251a}
+@media(min-width:901px){.inrow input{font-size:13.5px}}
+.keys{display:flex;gap:6px;padding:8px;background:#16191c;flex-wrap:wrap}
+.keys button{background:#24292d;color:#e2e7ea;border-color:#3a434a;min-height:40px;padding:0 12px;font-family:"JetBrains Mono",monospace;font-size:13px}
+.empty{flex:1;display:flex;flex-direction:column;justify-content:center;padding:24px;gap:10px;color:#aab4ba}
+.empty h3{color:#fff;font-size:22px}.empty p{margin:0;max-width:34em}
+.band{max-width:1240px;margin:0 auto;padding:36px 16px}
+.band>h2{font-size:32px;margin-bottom:6px}.band>p.lead{margin:0 0 20px;color:var(--mute);max-width:46em}
+.labs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px}
+.lab{background:var(--field);border:1px solid var(--line);border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:10px}
+.lab h3{font-size:21px}.lab .lv{font-size:13px;color:var(--red);font-weight:600}
+.lab ul{margin:0;padding-left:1.2em;font-size:15px}.lab li{margin:2px 0}
+.lab .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
+.lab .row button:first-child{background:var(--ink);color:var(--field);border-color:var(--ink)}
+details summary{cursor:pointer;font-size:14px;color:var(--mute);min-height:32px;display:flex;align-items:center}
+details pre{background:#0b0d0f;color:#d9dfe3;padding:12px;border-radius:6px;font:13px/1.5 "JetBrains Mono",monospace;margin:6px 0 0}
+.ref{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:24px}
+table{border-collapse:collapse;width:100%;font-size:15px;background:var(--field);border:1px solid var(--line)}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:13px;color:var(--mute)}
+td:first-child{font-weight:600;white-space:nowrap}
+td code{font-family:"JetBrains Mono",monospace;font-size:13px}
+.not{background:var(--ink);color:var(--field);border-radius:10px;padding:18px}
+.not h3{font-size:20px;margin-bottom:8px}.not ul{margin:0;padding-left:1.2em;font-size:15px}.not li{margin:4px 0}
+.dlg{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}
+.dlg>div{background:var(--panel);color:var(--ink);border-radius:10px;padding:18px;width:min(640px,100%);display:flex;flex-direction:column;gap:10px;max-height:90dvh}
+.dlg h3{font-size:20px}.dlg p{margin:0;font-size:15px}
+.dlg textarea{width:100%;min-height:220px;font:13px/1.4 "JetBrains Mono",monospace;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px;font-size:16px}
+@media(min-width:901px){.dlg textarea{font-size:13px}}
+.dlg .row{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center}
+.dlg .row span{margin-right:auto;font-size:14px;color:var(--mute)}
+foot{display:block}
+footer{max-width:1240px;margin:0 auto;padding:0 16px 40px;font-size:13px;color:var(--mute)}
+/* canvas */
+.nd{cursor:grab}.nd .ring{fill:none;stroke:none}
+.nd.sel .ring{stroke:var(--red);stroke-width:3}
+.nd.pick .ring{stroke:var(--red);stroke-width:3;stroke-dasharray:6 5}
+.body{fill:var(--ink)}.arw{stroke:var(--field);stroke-width:2.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.scr{fill:var(--field)}
+.badge{fill:var(--red)}.badget{fill:#fff;font:700 10px "Inter Tight",sans-serif}
+.nm{fill:var(--ink);font:600 16px "Inter Tight",Inter,sans-serif;text-anchor:middle;paint-order:stroke;stroke:var(--field);stroke-width:5px}
+.lk .hit{stroke:transparent;stroke-width:18}
+.lk .ln{stroke:var(--ink);stroke-width:2.5}
+.lk.down .ln{stroke:var(--red);stroke-dasharray:7 6}
+.lk.sel .ln{stroke-width:5}
+.lk .pt{fill:var(--ink)}.lk.down .pt{fill:var(--red)}
+.pl{fill:var(--mute);font:600 12px Inter,sans-serif;text-anchor:middle;dominant-baseline:middle;paint-order:stroke;stroke:var(--field);stroke-width:4px}
+@media(max-width:900px){
+ .work{grid-template-columns:minmax(0,1fr);height:auto}
+ .pal{flex-direction:row;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto}
+ .pal button{flex:1 0 76px}.pal p{display:none}
+ .stage{height:min(64vh,560px);min-height:340px}
+ .con{min-height:420px;height:70dvh;border-left:0;border-top:1px solid var(--line)}
+ .ref{grid-template-columns:minmax(0,1fr)}
+ .band>h2{font-size:26px}
+}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:400}.stack td:empty{display:none}.stack tr{border-bottom:1px solid var(--line);padding-inline:12px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<header class="top">
+  <div class="brand"><i></i><div><h1>ミニ EVE-NG</h1><p>機器を置いて線でつなぎ、コンソールで設定して ping を通す練習場</p></div></div>
+  <nav class="tools">
+    <div class="seg"><button id="mMove" class="on">移動</button><button id="mLink">線をつなぐ</button></div>
+    <button id="bNew">新規</button><button id="bExp">書き出し</button><button id="bImp">読み込み</button>
+  </nav>
+</header>
+<main class="work">
+  <aside class="pal" id="pal">
+    <button draggable="true" data-t="router"><svg viewBox="-34 -26 68 52"><g id="ic-router"></g></svg>ルータ</button>
+    <button draggable="true" data-t="l3sw"><svg viewBox="-34 -26 68 52"></svg>L3スイッチ</button>
+    <button draggable="true" data-t="l2sw"><svg viewBox="-34 -26 68 52"></svg>L2スイッチ</button>
+    <button draggable="true" data-t="pc"><svg viewBox="-34 -26 68 52"></svg>PC</button>
+    <p>ドラッグして置くか、タップで追加</p>
+  </aside>
+  <section class="stage" id="stage">
+    <svg id="cv" viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet" aria-label="トポロジー">
+      <defs><pattern id="dots" width="25" height="25" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.5" fill="var(--dot)"/></pattern></defs>
+      <rect x="-2000" y="-2000" width="5000" height="5000" fill="url(#dots)"/>
+      <g id="gl"></g><g id="gn"></g>
+    </svg>
+    <div class="hint" id="hint"></div>
+    <div class="selc" id="selc" hidden></div>
+    <div class="pop" id="pop" hidden></div>
+    <div class="toast" id="toast" hidden></div>
+  </section>
+  <section class="con" id="con">
+    <div class="tabs" id="tabs"></div>
+    <div class="term" id="term" hidden><pre id="out"></pre><div class="inrow"><span id="pr"></span><input id="cin" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="コマンド入力"></div></div>
+    <div class="keys" id="keys" hidden><button data-k="tab">Tab</button><button data-k="q">?</button><button data-k="up">↑</button><button data-k="down">↓</button><button data-k="end">end</button><button data-k="clr">画面を消す</button></div>
+    <div class="empty" id="empty"><h3>コンソール</h3><p>機器をダブルクリック（スマホは2回タップ）すると、ここにその機器のコンソールが開きます。複数の機器をタブで切り替えられます。</p><p>? でコマンドの候補、Tab で補完、↑↓ で履歴。sh ip int br のような省略形も使えます。</p></div>
+  </section>
+</main>
+
+<section class="band" id="labs-sec">
+  <h2>練習ラボ</h2>
+  <p class="lead">開くと、配線と途中までの設定が入った状態になります。ゴールを読んで、足りない設定をコンソールで入れてください。詰まったら答えのコマンドを見るか、そのまま流し込めます。</p>
+  <div class="labs" id="labs"></div>
+</section>
+
+<section class="band">
+  <h2>使えるコマンド</h2>
+  <p class="lead">Cisco IOS の書き方をまねています。省略形（conf t、int g0/0、sh run など）も通ります。</p>
+  <div class="ref">
+    <table class="stack">
+      <thead><tr><th>どこで</th><th>コマンド</th></tr></thead>
+      <tbody>
+        <tr><td>R1&gt; / R1#</td><td><code>enable</code> <code>configure terminal</code> <code>show ip interface brief</code> <code>show ip route</code> <code>show running-config</code> <code>show ip ospf neighbor</code> <code>show cdp neighbors</code> <code>show vlan brief</code> <code>show interfaces trunk</code> <code>ping</code> <code>traceroute</code> <code>write memory</code> と、<code>| include</code> <code>| section</code> <code>| begin</code></td></tr>
+        <tr><td>(config)#</td><td><code>hostname</code> <code>interface</code> <code>ip route 宛先 マスク 次ホップ [AD]</code> <code>router ospf</code> <code>vlan</code> <code>ip routing</code>（L3SW） <code>ip default-gateway</code>（SW） <code>do</code></td></tr>
+        <tr><td>(config-if)#</td><td><code>ip address</code> <code>shutdown</code> / <code>no shutdown</code> <code>description</code> <code>switchport mode access|trunk</code> <code>switchport access vlan</code> <code>switchport trunk allowed vlan</code> <code>no switchport</code>（L3SW） <code>encapsulation dot1Q</code>（ルータのサブIF） <code>ip ospf cost</code></td></tr>
+        <tr><td>(config-router)#</td><td><code>network アドレス ワイルドカード area 番号</code> <code>router-id</code> <code>passive-interface</code></td></tr>
+        <tr><td>PC&gt;</td><td><code>ip 192.168.1.10/24 192.168.1.1</code> <code>show ip</code> <code>ping</code> <code>trace</code> <code>set pcname</code> <code>clear ip</code></td></tr>
+      </tbody>
+    </table>
+    <div class="not">
+      <h3>まだできないこと</h3>
+      <ul>
+        <li>スパニングツリー。ループを作っても止まらず、検出もしません</li>
+        <li>OSPF のエリア分け（全部ひとつのエリアとして計算）、再配布、default-information originate</li>
+        <li>EIGRP・BGP・RIP、ACL、NAT、DHCP、HSRP、EtherChannel、IPv6</li>
+        <li>interface range、show interfaces の詳細、debug</li>
+        <li>Si-R・NX-OS・APRESIA など他社の CLI。作りの上では後から足せます</li>
+        <li>本物の OS は動かしていません。コマンドの返事はまねて作ったものです</li>
+      </ul>
+    </div>
+  </div>
+</section>
+<footer>設定と配線はこのブラウザに自動で保存されます。別の端末へ移すときは「書き出し」で JSON をコピーし、向こうで「読み込み」に貼ってください。</footer>
+<div class="dlg" id="dlg" hidden><div id="dlgb"></div></div>
+
+<script>
+/* mini-eve-ng engine: topology, L2/L3 simulation and a Cisco-like CLI. No DOM. */
+(function (root) {
+'use strict';
+// ---------- IP helpers ----------
+const ip2n = s => { if (typeof s !== 'string') return null; const p = s.split('.'); if (p.length !== 4) return null; let n = 0; for (const x of p) { if (!/^\d{1,3}$/.test(x)) return null; const v = +x; if (v > 255) return null; n = n * 256 + v; } return n; };
+const n2ip = n => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+const mlen = m => { let l = 0, z = false; for (let i = 31; i >= 0; i--) { if ((m >>> i) & 1) { if (z) return -1; l++; } else z = true; } return l; };
+const lmask = l => l <= 0 ? 0 : (0xFFFFFFFF << (32 - l)) >>> 0;
+const band = (a, b) => (a & b) >>> 0;
+const inv = m => (~m) >>> 0;
+const pad = (s, n) => String(s).padEnd(n);
+
+// ---------- device types ----------
+const rng = (p, a, b) => { const r = []; for (let i = a; i <= b; i++) r.push(p + i); return r; };
+const TYPES = {
+  router: { label: 'ルータ', pre: 'R', ports: rng('GigabitEthernet0/', 0, 3), model: 'IOSv', cap: 'R B S I' },
+  l3sw: { label: 'L3スイッチ', pre: 'SW', ports: rng('GigabitEthernet1/0/', 1, 8), model: 'C9300', cap: 'R S I' },
+  l2sw: { label: 'L2スイッチ', pre: 'SW', ports: rng('GigabitEthernet0/', 1, 8), model: 'C2960', cap: 'S I' },
+  pc: { label: 'PC', pre: 'PC', ports: ['eth0'], model: 'VPCS', cap: 'H' }
+};
+const isSw = d => d.type === 'l2sw' || d.type === 'l3sw';
+const canRoute = d => d.type === 'router' || (d.type === 'l3sw' && d.ipRouting);
+const isPhys = n => /^(GigabitEthernet[\d/]+|eth0)$/.test(n);
+const ab = n => n.replace('GigabitEthernet', 'Gi').replace('Loopback', 'Lo').replace('Vlan', 'Vl');
+const T0 = Date.now();
+
+function newIf(d, n) {
+  return { shutdown: d.type === 'router' && isPhys(n), ip: null, mask: null, desc: '', mode: 'dynamic', access: 1, allowed: null, sw: isSw(d) && isPhys(n), encap: null, cost: null };
+}
+function newTopo() { return { devices: [], links: [], seq: 0 }; }
+function nextName(t, pre) { let i = 1; while (t.devices.some(d => d.hostname.toUpperCase() === (pre + i).toUpperCase())) i++; return pre + i; }
+function addDevice(t, type, x, y, name) {
+  const T = TYPES[type];
+  const d = { id: 'd' + (++t.seq), type, x: Math.round(x), y: Math.round(y), hostname: name || nextName(t, T.pre), ifs: {}, vlans: isSw({ type }) ? { 1: 'default' } : {}, routes: [], ospf: null, ipRouting: type !== 'l2sw', gw: null };
+  for (const p of T.ports) d.ifs[p] = newIf(d, p);
+  if (isSw(d)) { d.ifs.Vlan1 = newIf(d, 'Vlan1'); d.ifs.Vlan1.shutdown = true; }
+  t.devices.push(d); return d;
+}
+const byId = (t, id) => t.devices.find(d => d.id === id);
+function linkAt(t, id, n) { return t.links.find(l => (l.a === id && l.ai === n) || (l.b === id && l.bi === n)); }
+function addLink(t, a, ai, b, bi) {
+  if (a === b) return '同じ機器どうしはつなげません';
+  if (linkAt(t, a, ai) || linkAt(t, b, bi)) return 'そのポートは使用中です';
+  const l = { id: 'l' + (++t.seq), a, ai, b, bi }; t.links.push(l); return l;
+}
+function removeLink(t, id) { t.links = t.links.filter(l => l.id !== id); }
+function removeDevice(t, id) { t.links = t.links.filter(l => l.a !== id && l.b !== id); t.devices = t.devices.filter(d => d.id !== id); }
+function ports(t, id) {
+  const d = byId(t, id); return TYPES[d.type].ports.map(p => { const l = linkAt(t, id, p); const peer = l ? byId(t, l.a === id ? l.b : l.a) : null; return { name: p, short: ab(p), peer: peer ? peer.hostname : null }; });
+}
+function ifKey(n) { const m = /^([A-Za-z]+)([\d/.]+)$/.exec(n) || [0, n, '']; const o = { Loopback: 0, GigabitEthernet: 1, eth: 1, Vlan: 2 }[m[1]]; return [o === undefined ? 3 : o, ...m[2].split(/[/.]/).map(Number)]; }
+function sortIfs(a) { return a.sort((x, y) => { const A = ifKey(x), B = ifKey(y); for (let i = 0; i < Math.max(A.length, B.length); i++) { const p = A[i] === undefined ? -1 : A[i], q = B[i] === undefined ? -1 : B[i]; if (p !== q) return p - q; } return 0; }); }
+
+// ---------- network state ----------
+function compute(t) {
+  const dev = new Map(t.devices.map(d => [d.id, d]));
+  const LA = new Map();
+  for (const l of t.links) { LA.set(l.a + '|' + l.ai, { peer: l.b, pif: l.bi }); LA.set(l.b + '|' + l.bi, { peer: l.a, pif: l.ai }); }
+  const gi = (id, n) => { const d = dev.get(id); return d && d.ifs[n]; };
+  const phys = (id, n) => { const i = gi(id, n); if (!i || i.shutdown) return false; const L = LA.get(id + '|' + n); if (!L) return false; const p = gi(L.peer, L.pif); return !!p && !p.shutdown; };
+  const opMode = (id, n) => { const i = gi(id, n); if (!i.sw) return 'routed'; if (i.mode !== 'dynamic') return i.mode; const L = LA.get(id + '|' + n); if (L) { const p = gi(L.peer, L.pif); if (p && p.sw && p.mode === 'trunk') return 'trunk'; } return 'access'; };
+  const par = new Map();
+  const f = k => { if (!par.has(k)) par.set(k, k); let r = k; while (par.get(r) !== r) r = par.get(r); let c = k; while (par.get(c) !== r) { const nx = par.get(c); par.set(c, r); c = nx; } return r; };
+  const u = (a, b) => { const x = f(a), y = f(b); if (x !== y) par.set(x, y); };
+  const vlanUp = new Set(); const tags = new Map();
+  const tagAdd = (id, n, v) => { const k = id + '|' + n; if (!tags.has(k)) tags.set(k, new Set()); tags.get(k).add(v); };
+  const trunkV = (d, i) => Object.keys(d.vlans).map(Number).filter(v => !i.allowed || i.allowed.includes(v));
+  for (const d of t.devices) {
+    for (const [n, i] of Object.entries(d.ifs)) {
+      if (!isPhys(n) || !phys(d.id, n)) continue;
+      const P = 'P|' + d.id + '|' + n + '|';
+      if (i.sw) {
+        if (opMode(d.id, n) === 'access') { if (d.vlans[i.access] !== undefined) { u(P + 'u', 'V|' + d.id + '|' + i.access); vlanUp.add(d.id + '|' + i.access); } }
+        else for (const v of trunkV(d, i)) { if (v === 1) u(P + 'u', 'V|' + d.id + '|1'); else { u(P + 't' + v, 'V|' + d.id + '|' + v); tagAdd(d.id, n, v); } vlanUp.add(d.id + '|' + v); }
+      } else u(P + 'u', 'L|' + d.id + '|' + n);
+    }
+    if (d.type === 'router') for (const [n, i] of Object.entries(d.ifs)) {
+      if (!n.includes('.') || i.shutdown || !i.encap) continue; const p = n.split('.')[0];
+      if (!phys(d.id, p)) continue; u('P|' + d.id + '|' + p + '|t' + i.encap, 'L|' + d.id + '|' + n); tagAdd(d.id, p, i.encap);
+    }
+  }
+  for (const l of t.links) {
+    if (!phys(l.a, l.ai)) continue;
+    u('P|' + l.a + '|' + l.ai + '|u', 'P|' + l.b + '|' + l.bi + '|u');
+    const A = tags.get(l.a + '|' + l.ai), B = tags.get(l.b + '|' + l.bi);
+    if (A && B) for (const v of A) if (B.has(v)) u('P|' + l.a + '|' + l.ai + '|t' + v, 'P|' + l.b + '|' + l.bi + '|t' + v);
+  }
+  const state = (d, n) => {
+    const i = d.ifs[n]; if (!i) return ['down', 'down'];
+    if (n.startsWith('Loopback')) return i.shutdown ? ['administratively down', 'down'] : ['up', 'up'];
+    if (n.includes('.')) { const ps = state(d, n.split('.')[0]); if (ps[0] !== 'up') return ps; return i.shutdown ? ['administratively down', 'down'] : ps; }
+    if (n.startsWith('Vlan')) { if (i.shutdown) return ['administratively down', 'down']; const v = +n.slice(4); return d.vlans[v] !== undefined && vlanUp.has(d.id + '|' + v) ? ['up', 'up'] : ['up', 'down']; }
+    if (i.shutdown) return ['administratively down', 'down'];
+    return phys(d.id, n) ? ['up', 'up'] : ['down', 'down'];
+  };
+  for (const d of t.devices) if (isSw(d)) for (const n of Object.keys(d.ifs)) if (n.startsWith('Vlan') && state(d, n)[1] === 'up') u('L|' + d.id + '|' + n, 'V|' + d.id + '|' + n.slice(4));
+  const eps = [];
+  for (const d of t.devices) for (const [n, i] of Object.entries(d.ifs)) {
+    if (i.ip == null || i.sw || state(d, n)[1] !== 'up') continue;
+    if (n.includes('.') && !i.encap) continue;
+    eps.push({ dev: d.id, ifn: n, ip: i.ip, mask: i.mask, seg: n.startsWith('Loopback') ? 'LO|' + d.id + '|' + n : f('L|' + d.id + '|' + n) });
+  }
+  const net = { t, dev, eps, phys, opMode, state, rt: new Map(), ospf: null, LA };
+  // connected
+  for (const d of t.devices) {
+    const R = [];
+    for (const e of eps.filter(e => e.dev === d.id)) {
+      R.push({ c: 'C', net: band(e.ip, e.mask), len: mlen(e.mask), ad: 0, m: 0, oif: e.ifn });
+      if (d.type !== 'pc' && mlen(e.mask) < 32) R.push({ c: 'L', net: e.ip, len: 32, ad: 0, m: 0, oif: e.ifn });
+    }
+    net.rt.set(d.id, R);
+  }
+  net.ospf = ospf(net);
+  for (const d of t.devices) {
+    const R = net.rt.get(d.id);
+    if (canRoute(d)) {
+      for (const r of net.ospf.routes.get(d.id) || []) R.push(r);
+      const pend = d.routes.slice();
+      for (let pass = 0; pass < 4 && pend.length; pass++) {
+        for (let k = pend.length - 1; k >= 0; k--) {
+          const s = pend[k]; let ok = false, oif = null;
+          if (s.nh != null) { const own = eps.some(e => e.dev === d.id && e.ip === s.nh); const r = lookupIn(R, s.nh); ok = !own && !!r && !(r.c === 'S' && r.net === s.net && r.len === mlen(s.mask)); }
+          else { ok = state(d, s.oif)[1] === 'up'; oif = s.oif; }
+          if (ok) { R.push({ c: 'S', net: s.net, len: mlen(s.mask), ad: s.ad || 1, m: 0, nh: s.nh, oif }); pend.splice(k, 1); }
+        }
+      }
+    } else {
+      const gw = d.type === 'pc' ? d.gw : d.gw;
+      if (gw != null && R.some(r => r.c === 'C' && band(gw, lmask(r.len)) === r.net)) R.push({ c: 'S', net: 0, len: 0, ad: 1, m: 0, nh: gw, oif: null });
+    }
+    // best per prefix
+    const best = new Map();
+    for (const r of R) { const k = r.net + '/' + r.len; const b = best.get(k); if (!b || r.ad < b.ad || (r.ad === b.ad && r.m < b.m)) best.set(k, r); }
+    net.rt.set(d.id, [...best.values()].sort((a, b) => a.net - b.net || a.len - b.len));
+  }
+  return net;
+}
+function lookupIn(R, ip) { let b = null; for (const r of R) if (band(ip, lmask(r.len)) === r.net && (!b || r.len > b.len)) b = r; return b; }
+
+function rid(net, d) {
+  if (d.ospf && d.ospf.rid != null) return d.ospf.rid;
+  const mine = net.eps.filter(e => e.dev === d.id); const lo = mine.filter(e => e.ifn.startsWith('Loopback'));
+  const c = (lo.length ? lo : mine).map(e => e.ip); return c.length ? Math.max(...c) : null;
+}
+function ospf(net) {
+  const R = net.t.devices.filter(d => d.ospf && canRoute(d) && rid(net, d) != null);
+  const info = new Map(), groups = new Map(), stubs = new Map();
+  for (const d of R) {
+    const list = [];
+    for (const e of net.eps.filter(e => e.dev === d.id)) {
+      const s = d.ospf.nets.find(s => band(e.ip, inv(s.wild)) === band(s.net, inv(s.wild)));
+      if (!s) continue;
+      const lo = e.ifn.startsWith('Loopback');
+      list.push({ e, area: s.area, cost: d.ifs[e.ifn].cost || 1, passive: lo || d.ospf.passive.includes(e.ifn), lo });
+    }
+    info.set(d.id, list);
+    stubs.set(d.id, list.map(o => o.lo ? { net: o.e.ip, len: 32, cost: o.cost } : { net: band(o.e.ip, o.e.mask), len: mlen(o.e.mask), cost: o.cost }));
+    for (const o of list) if (!o.passive) { const k = o.e.seg + '|' + band(o.e.ip, o.e.mask) + '|' + o.e.mask + '|' + o.area; if (!groups.has(k)) groups.set(k, []); groups.get(k).push({ d, o, rid: rid(net, d) }); }
+  }
+  const adj = new Map(); const add = (a, b, c, x) => { if (!adj.has(a)) adj.set(a, []); adj.get(a).push({ to: b, c, x }); };
+  const nbrs = new Map();
+  for (const [k, g] of groups) {
+    if (g.length < 2) continue;
+    const N = 'N|' + k;
+    for (const m of g) { add('R|' + m.d.id, N, m.o.cost, { oif: m.o.e.ifn }); add(N, 'R|' + m.d.id, 0, { ip: m.o.e.ip }); }
+    const ord = g.slice().sort((a, b) => b.rid - a.rid); const role = m => m === ord[0] ? 'DR' : m === ord[1] ? 'BDR' : 'DROTHER';
+    for (const me of g) for (const nb of g) {
+      if (me === nb) continue; const rn = role(nb), rm = role(me);
+      const st = rn !== 'DROTHER' ? 'FULL/' + rn : (rm !== 'DROTHER' ? 'FULL/DROTHER' : '2WAY/DROTHER');
+      if (!nbrs.has(me.d.id)) nbrs.set(me.d.id, []);
+      nbrs.get(me.d.id).push({ rid: nb.rid, ip: nb.o.e.ip, ifn: me.o.e.ifn, st });
+    }
+  }
+  const routes = new Map();
+  for (const root of R) {
+    const s0 = 'R|' + root.id, dist = new Map([[s0, 0]]), hop = new Map([[s0, null]]), done = new Set();
+    for (;;) {
+      let u = null; for (const [k, v] of dist) if (!done.has(k) && (u === null || v < dist.get(u))) u = k;
+      if (u === null) break; done.add(u);
+      for (const e of adj.get(u) || []) {
+        const nd = dist.get(u) + e.c; if (dist.has(e.to) && dist.get(e.to) <= nd) continue;
+        dist.set(e.to, nd);
+        let h; if (u === s0) h = { oif: e.x.oif, nh: null }; else { const hu = hop.get(u); h = hu.nh === null && u.startsWith('N|') ? { oif: hu.oif, nh: e.x.ip } : hu; }
+        hop.set(e.to, h);
+      }
+    }
+    const out = new Map();
+    for (const [node, dd] of dist) {
+      if (!node.startsWith('R|') || node === s0) continue; const h = hop.get(node); if (!h || h.nh == null) continue;
+      for (const s of stubs.get(node.slice(2)) || []) { const k = s.net + '/' + s.len, c = dd + s.cost, o = out.get(k); if (!o || c < o.m) out.set(k, { c: 'O', net: s.net, len: s.len, ad: 110, m: c, nh: h.nh, oif: h.oif }); }
+    }
+    routes.set(root.id, [...out.values()]);
+  }
+  const rids = new Map(R.map(d => [d.id, rid(net, d)]));
+  return { routes, nbrs, rids, info };
+}
+
+// ---------- forwarding ----------
+function lookup(net, id, ip) { return lookupIn(net.rt.get(id) || [], ip); }
+const owns = (net, id, ip) => net.eps.some(e => e.dev === id && e.ip === ip);
+const segOf = (net, id, n) => { const e = net.eps.find(e => e.dev === id && e.ifn === n); return e && e.seg; };
+function resolve(net, id, r, dst) {
+  if (r.c === 'C' || r.c === 'L') return { oif: r.oif, nh: dst };
+  if (r.nh == null) return { oif: r.oif, nh: dst, proxy: true };
+  if (r.c === 'O') return { oif: r.oif, nh: r.nh };
+  let nh = r.nh;
+  for (let k = 0; k < 6; k++) {
+    const q = lookup(net, id, nh); if (!q || q.c === 'L') return null;
+    if (q.c === 'C') return { oif: q.oif, nh };
+    if (q.c === 'O') return { oif: q.oif, nh: q.nh };
+    if (q.nh == null) return { oif: q.oif, nh, proxy: true };
+    nh = q.nh;
+  }
+  return null;
+}
+function arp(net, id, res, dst) {
+  const seg = segOf(net, id, res.oif); if (!seg) return null;
+  const ep = net.eps.find(e => e.seg === seg && e.ip === res.nh && e.dev !== id); if (ep) return ep;
+  if (res.proxy) return net.eps.find(e => { if (e.seg !== seg || e.dev === id || !canRoute(net.dev.get(e.dev))) return false; const r = lookup(net, e.dev, dst); return r && r.oif !== e.ifn; }) || null;
+  return null;
+}
+function walk(net, src, dst) {
+  const hops = [], arps = []; let cur = src;
+  for (let t = 0; t < 32; t++) {
+    if (owns(net, cur, dst)) return { ok: true, hops, end: cur, arps };
+    if (t > 0 && !canRoute(net.dev.get(cur))) return { ok: false, hops, fail: 'drop', at: cur };
+    const r = lookup(net, cur, dst); const res = r && resolve(net, cur, r, dst);
+    if (!res) return { ok: false, hops, fail: t === 0 ? 'noroute' : 'unreach', at: cur };
+    const ep = arp(net, cur, res, dst);
+    if (!ep) return { ok: false, hops, fail: 'arp', at: cur };
+    arps.push(cur + '|' + ep.ip); hops.push({ dev: ep.dev, ip: ep.ip }); cur = ep.dev;
+  }
+  return { ok: false, hops, fail: 'ttl', at: cur };
+}
+function srcIp(net, id, dst) {
+  if (owns(net, id, dst)) return dst;
+  const r = lookup(net, id, dst); const res = r && resolve(net, id, r, dst); if (!res) return null;
+  const e = net.eps.find(e => e.dev === id && e.ifn === res.oif); return e ? e.ip : null;
+}
+function ping(net, src, dst) {
+  const sip = srcIp(net, src, dst);
+  const fw = walk(net, src, dst);
+  if (!fw.ok || sip == null) return { ok: false, fw, sip };
+  const bk = walk(net, fw.end, sip);
+  return { ok: bk.ok && bk.end === src, fw, bk, sip, arps: fw.arps.concat(bk.arps || []) };
+}
+function canReturn(net, from, fromIp, to) { const w = walk(net, from, to); return w.ok; }
+
+// ---------- logs (link / protocol / OSPF changes) ----------
+function snapshot(net) {
+  const ifs = new Map(), nb = new Set();
+  for (const d of net.t.devices) { if (d.type === 'pc') continue; for (const n of Object.keys(d.ifs)) ifs.set(d.id + '|' + n, net.state(d, n).join('/')); }
+  for (const [id, list] of net.ospf.nbrs) for (const x of list) if (x.st.startsWith('FULL')) nb.add(id + '|' + x.ifn + '|' + x.rid);
+  return { ifs, nb };
+}
+function stamp() { const d = new Date(); const M = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getMonth()]; const z = (x, n = 2) => String(x).padStart(n, '0'); return `*${M} ${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}.${z(d.getMilliseconds(), 3)}: `; }
+function diffLogs(t, A, B) {
+  const out = new Map(); const push = (id, s) => { if (!out.has(id)) out.set(id, []); out.get(id).push(stamp() + s); };
+  for (const [k, v] of B.ifs) {
+    const old = A.ifs.get(k) || 'down/down'; if (old === v) continue;
+    const [id, n] = k.split('|'); const [s0, p0] = old.split('/'), [s1, p1] = v.split('/');
+    if (s0 !== s1) push(id, s1 === 'administratively down' ? `%LINK-5-CHANGED: Interface ${n}, changed state to administratively down` : `%LINK-3-UPDOWN: Interface ${n}, changed state to ${s1}`);
+    if (p0 !== p1) push(id, `%LINEPROTO-5-UPDOWN: Line protocol on Interface ${n}, changed state to ${p1}`);
+  }
+  const pid = id => { const d = byId(t, id); return d && d.ospf ? d.ospf.pid : 1; };
+  for (const k of B.nb) if (!A.nb.has(k)) { const [id, n, r] = k.split('|'); push(id, `%OSPF-5-ADJCHG: Process ${pid(id)}, Nbr ${n2ip(+r)} on ${n} from LOADING to FULL, Loading Done`); }
+  for (const k of A.nb) if (!B.nb.has(k)) { const [id, n, r] = k.split('|'); if (byId(t, id)) push(id, `%OSPF-5-ADJCHG: Process ${pid(id)}, Nbr ${n2ip(+r)} on ${n} from FULL to DOWN, Neighbor Down: Interface down or detached`); }
+  return out;
+}
+function withLogs(t, fn) { const A = snapshot(compute(t)); const r = fn(); const B = snapshot(compute(t)); return { r, logs: diffLogs(t, A, B) }; }
+
+// ---------- CLI ----------
+const H = {
+  enable: 'Turn on privileged commands', disable: 'Turn off privileged commands', configure: 'Enter configuration mode', terminal: 'Configure from the terminal',
+  show: 'Show running system information', ping: 'Send echo messages', traceroute: 'Trace route to destination', exit: 'Exit from the current mode', end: 'Exit from configure mode',
+  hostname: "Set system's network name", interface: 'Select an interface to configure', ip: 'Global IP configuration subcommands', route: 'Establish static routes / IP routing table',
+  routing: 'Enable IP routing', 'default-gateway': 'Specify default gateway (if not routing IP)', router: 'Enable a routing process', ospf: 'Open Shortest Path First (OSPF)',
+  vlan: 'VLAN commands', no: 'Negate a command or set its defaults', do: 'To run exec commands in config mode', address: 'Set the IP address of an interface',
+  shutdown: 'Shutdown the selected interface', description: 'Interface specific description', switchport: 'Set switching mode characteristics', mode: 'Set trunking mode of the interface',
+  access: 'Set access mode characteristics of the interface', trunk: 'Set trunking characteristics of the interface', allowed: 'Set allowed VLAN characteristics when interface is in trunking mode',
+  encapsulation: 'Set encapsulation type for an interface', dot1q: 'IEEE 802.1Q Virtual LAN', cost: 'Interface cost', network: 'Enable routing on an IP network', area: 'Set the OSPF area ID',
+  'router-id': 'router-id for this OSPF process', 'passive-interface': 'Suppress routing updates on an interface', name: 'Ascii name of the VLAN',
+  'running-config': 'Current operating configuration', brief: 'Brief summary', vlan_s: 'VTP VLAN status', interfaces: 'Interface status and configuration', cdp: 'CDP information',
+  neighbors: 'Neighbor entries', neighbor: 'Neighbor list', write: 'Write running configuration to memory', memory: 'Write to NV memory', copy: 'Copy from one file to another',
+  'startup-config': 'Copy to startup configuration'
+};
+const PH = { ip: ['A.B.C.D', 'IP address'], mask: ['A.B.C.D', 'IP subnet mask'], wild: ['A.B.C.D', 'OSPF wild card bits'], num: ['<0-4294967295>', 'Number'], vlan: ['<1-4094>', 'VLAN ID'], word: ['WORD', 'Name'], line: ['LINE', 'Text'], vlist: ['WORD', 'VLAN IDs of the allowed VLANs (e.g. 10,20-30 / all)'], dist: ['<1-255>', 'Distance metric for this route'] };
+function ifTypes(d, create) {
+  const r = [['GigabitEthernet', 'GigabitEthernet IEEE 802.3z']];
+  if (d.type === 'router' || d.type === 'l3sw') r.push(['Loopback', 'Loopback interface']);
+  if (isSw(d)) r.push(['Vlan', 'Catalyst Vlans']);
+  return r;
+}
+function parseIf(d, toks, i) {
+  let s = toks[i], n = 1; if (!s) return null;
+  if (/^[a-z-]+$/i.test(s) && toks[i + 1] && /^\d/.test(toks[i + 1])) { s += toks[i + 1]; n = 2; }
+  const m = /^([a-z-]+)([\d/.]+)$/i.exec(s); if (!m) return null;
+  const tp = m[1].toLowerCase(), num = m[2];
+  const c = ifTypes(d).filter(([k]) => k.toLowerCase().startsWith(tp)); if (c.length !== 1) return null;
+  const T = c[0][0];
+  if (T === 'GigabitEthernet') { const [base, sub] = num.split('.'); if (!d.ifs['GigabitEthernet' + base] || !isPhys('GigabitEthernet' + base)) return null; if (sub !== undefined) { if (d.type !== 'router' || !/^\d+$/.test(sub) || +sub < 1) return null; return { val: 'GigabitEthernet' + base + '.' + (+sub), n }; } return { val: 'GigabitEthernet' + base, n }; }
+  if (!/^\d+$/.test(num)) return null;
+  if (T === 'Vlan' && (+num < 1 || +num > 4094)) return null;
+  return { val: T + (+num), n };
+}
+function parseVlist(s) { if (s === 'all') return null; if (s === 'none') return []; if (!/^[\d,-]+$/.test(s)) return undefined; const r = new Set(); for (const p of s.split(',')) { if (!p) continue; const [a, b] = p.split('-').map(Number); if (!(a >= 1 && a <= 4094)) return undefined; const e = b === undefined ? a : b; if (!(e >= a && e <= 4094)) return undefined; for (let v = a; v <= e; v++) r.add(v); } return [...r].sort((x, y) => x - y); }
+function vcomp(a) { const o = []; for (let i = 0; i < a.length; i++) { let j = i; while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++; o.push(j > i + 1 ? a[i] + '-' + a[j] : (j === i + 1 ? a[i] + ',' + a[j] : '' + a[i])); i = j; } return o.join(','); }
+function matchParam(type, d, toks, i) {
+  const t = toks[i];
+  switch (type) {
+    case 'ip': case 'mask': case 'wild': return ip2n(t) != null ? { val: ip2n(t), n: 1 } : null;
+    case 'num': return /^\d+$/.test(t) && +t <= 4294967295 ? { val: +t, n: 1 } : null;
+    case 'dist': return /^\d+$/.test(t) && +t >= 1 && +t <= 255 ? { val: +t, n: 1 } : null;
+    case 'vlan': return /^\d+$/.test(t) && +t >= 1 && +t <= 4094 ? { val: +t, n: 1 } : null;
+    case 'word': return { val: t, n: 1 };
+    case 'line': return { val: toks.slice(i).join(' '), n: toks.length - i };
+    case 'if': return parseIf(d, toks, i);
+    case 'ipif': return ip2n(t) != null ? { val: { ip: ip2n(t) }, n: 1 } : (r => r && { val: { oif: r.val }, n: r.n })(parseIf(d, toks, i));
+    case 'vlist': return parseVlist(t.toLowerCase()) !== undefined ? { val: parseVlist(t.toLowerCase()), n: 1 } : null;
+  }
+  return null;
+}
+function build(list) {
+  const root = { kw: new Map(), ps: [] };
+  for (const [pat, fn] of list) {
+    let node = root;
+    for (const tok of pat.split(' ')) {
+      if (tok[0] === '<') { const ty = tok.slice(1, -1); let p = node.ps.find(p => p.ty === ty); if (!p) { p = { ty, node: { kw: new Map(), ps: [] } }; node.ps.push(p); } node = p.node; }
+      else { if (!node.kw.has(tok)) node.kw.set(tok, { kw: new Map(), ps: [] }); node = node.kw.get(tok); }
+    }
+    node.fn = fn;
+  }
+  return root;
+}
+function walkTree(root, d, toks) {
+  let node = root; const args = []; let i = 0;
+  while (i < toks.length) {
+    const tl = toks[i].toLowerCase();
+    let next = node.kw.get(tl);
+    if (!next) { const c = [...node.kw.keys()].filter(k => k.toLowerCase().startsWith(tl)); if (c.length > 1 && !node.ps.some(p => matchParam(p.ty, d, toks, i) && p.ty !== 'word' && p.ty !== 'line')) return { err: 'amb', pos: i }; if (c.length === 1) next = node.kw.get(c[0]); }
+    if (next) { node = next; i++; continue; }
+    let ok = false;
+    for (const p of node.ps) { const r = matchParam(p.ty, d, toks, i); if (r) { args.push(r.val); i += r.n; node = p.node; ok = true; break; } }
+    if (!ok) return { err: 'inv', pos: i, node };
+  }
+  return { node, args };
+}
+
+const MODES = { exec: '>', priv: '#', config: '(config)#', if: '(config-if)#', subif: '(config-subif)#', router: '(config-router)#', vlan: '(config-vlan)#' };
+function newSession() { return { mode: 'exec', ifn: null, vlan: null }; }
+function prompt(d, s) { return d.type === 'pc' ? d.hostname + '> ' : d.hostname + MODES[s.mode]; }
+
+function showCmds(priv, d) {
+  const L = [['show ip interface brief', c => showIpIntBr(c)], ['show ip route', c => showIpRoute(c)], ['show cdp neighbors', c => showCdp(c)]];
+  if (priv) L.push(['show running-config', c => runningConfig(c.d)]);
+  if (d.type !== 'l2sw') L.push(['show ip ospf neighbor', c => showOspfNbr(c)]);
+  if (isSw(d)) L.push(['show vlan brief', c => showVlan(c)], ['show interfaces trunk', c => showTrunk(c)]);
+  return L;
+}
+const TREES = new Map();
+function tree(d, mode) {
+  const key = d.type + '|' + mode + (d.type === 'l3sw' ? '' : '');
+  if (TREES.has(key)) return TREES.get(key);
+  const L = [];
+  const goEnd = c => { c.s.mode = 'priv'; c.log('%SYS-5-CONFIG_I: Configured from console by console'); };
+  const doCmd = ['do <line>', (c, [line]) => { const tmp = { mode: 'priv' }; c.out.push(...runIOS(c.t, c.d, tmp, line)); }];
+  const route = d.type !== 'l2sw', sw = isSw(d);
+  if (mode === 'exec' || mode === 'priv') {
+    L.push(['ping <ip>', (c, [ip]) => c.out.push(...iosPing(c, ip))], ['traceroute <ip>', (c, [ip]) => c.out.push(...iosTrace(c, ip))]);
+    for (const [p, fn] of showCmds(mode === 'priv', d)) L.push([p, c => c.out.push(...fn(c))]);
+    L.push(['exit', c => { c.s.mode = 'exec'; c.out.push('', d.hostname + ' con0 is now available', '', 'Press RETURN to get started.', ''); }]);
+    if (mode === 'exec') L.push(['enable', c => { c.s.mode = 'priv'; }]);
+    else L.push(['disable', c => { c.s.mode = 'exec'; }], ['configure terminal', c => { c.s.mode = 'config'; c.out.push('Enter configuration commands, one per line.  End with CNTL/Z.'); }],
+      ['write memory', c => c.out.push('Building configuration...', '[OK]')], ['copy running-config startup-config', c => c.out.push('Destination filename [startup-config]? ', 'Building configuration...', '[OK]')]);
+  } else {
+    L.push(['end', goEnd], doCmd);
+  }
+  if (mode === 'config') {
+    L.push(['exit', c => { c.s.mode = 'priv'; }],
+      ['hostname <word>', (c, [w]) => { if (!/^[A-Za-z][\w-]{0,62}$/.test(w)) return c.out.push('% Hostname contains one or more illegal characters.'); c.d.hostname = w; }],
+      ['interface <if>', (c, [n]) => enterIf(c, n)]);
+    if (route) {
+      L.push(['ip route <ip> <mask> <ipif>', (c, a) => ipRoute(c, a)], ['ip route <ip> <mask> <ipif> <dist>', (c, a) => ipRoute(c, a)],
+        ['no ip route <ip> <mask>', (c, [n, m]) => { c.d.routes = c.d.routes.filter(r => !(r.net === n && r.mask === m)); }],
+        ['no ip route <ip> <mask> <ipif>', (c, [n, m, x]) => { c.d.routes = c.d.routes.filter(r => !(r.net === n && r.mask === m && (x.ip != null ? r.nh === x.ip : r.oif === x.oif))); }],
+        ['router ospf <num>', (c, [p]) => { if (p < 1 || p > 65535) return c.out.push('% Invalid input: process id is 1-65535'); if (c.d.ospf && c.d.ospf.pid !== p) return c.out.push('% This mini lab supports one OSPF process per device (current: ' + c.d.ospf.pid + ')'); if (!c.d.ospf) c.d.ospf = { pid: p, nets: [], rid: null, passive: [] }; c.s.mode = 'router'; }],
+        ['no router ospf <num>', (c, [p]) => { if (c.d.ospf && c.d.ospf.pid === p) c.d.ospf = null; }]);
+    }
+    if (d.type === 'l3sw') L.push(['ip routing', c => { c.d.ipRouting = true; }], ['no ip routing', c => { c.d.ipRouting = false; }]);
+    if (sw) {
+      L.push(['ip default-gateway <ip>', (c, [g]) => { c.d.gw = g; }], ['no ip default-gateway', c => { c.d.gw = null; }],
+        ['vlan <vlan>', (c, [v]) => { if (v >= 1002 && v <= 1005) return c.out.push('% Default VLAN ' + v + ' may not be modified.'); if (c.d.vlans[v] === undefined) c.d.vlans[v] = 'VLAN' + String(v).padStart(4, '0'); c.s.mode = 'vlan'; c.s.vlan = v; }],
+        ['no vlan <vlan>', (c, [v]) => { if (v === 1) return c.out.push('%Default VLAN 1 may not be deleted.'); delete c.d.vlans[v]; }]);
+    }
+  }
+  if (mode === 'if') {
+    L.push(['exit', c => { c.s.mode = 'config'; }], ['interface <if>', (c, [n]) => enterIf(c, n)],
+      ['shutdown', c => { cur(c).shutdown = true; }], ['no shutdown', c => { cur(c).shutdown = false; }],
+      ['description <line>', (c, [t]) => { cur(c).desc = t; }], ['no description', c => { cur(c).desc = ''; }],
+      ['ip address <ip> <mask>', (c, [ip, m]) => ipAddr(c, ip, m)], ['no ip address', c => { const i = cur(c); i.ip = i.mask = null; }]);
+    if (route) L.push(['ip ospf cost <num>', (c, [v]) => { if (v < 1 || v > 65535) return c.out.push('% Invalid cost (1-65535)'); cur(c).cost = v; }], ['no ip ospf cost', c => { cur(c).cost = null; }]);
+    if (d.type === 'router') L.push(['encapsulation dot1q <vlan>', (c, [v]) => { if (!c.s.ifn.includes('.')) return c.out.push('% Configuring encapsulation is only allowed on subinterfaces in this lab (e.g. interface Gi0/0.10)'); cur(c).encap = v; }]);
+    if (sw) {
+      const swOnly = fn => (c, a) => { const i = cur(c); if (!isPhys(c.s.ifn)) return c.out.push('% Invalid input: not a switch port'); if (!i.sw) return c.out.push('% Command rejected: ' + c.s.ifn + ' is not a switching port.'); fn(c, a, i); };
+      L.push(['switchport mode access', swOnly((c, a, i) => { i.mode = 'access'; })], ['switchport mode trunk', swOnly((c, a, i) => { i.mode = 'trunk'; })],
+        ['no switchport mode', swOnly((c, a, i) => { i.mode = 'dynamic'; })],
+        ['switchport access vlan <vlan>', swOnly((c, [v], i) => { if (c.d.vlans[v] === undefined) { c.d.vlans[v] = 'VLAN' + String(v).padStart(4, '0'); c.out.push('% Access VLAN does not exist. Creating vlan ' + v); } i.access = v; })],
+        ['no switchport access vlan', swOnly((c, a, i) => { i.access = 1; })],
+        ['switchport trunk allowed vlan <vlist>', swOnly((c, [l], i) => { i.allowed = l; })]);
+      if (d.type === 'l3sw') L.push(['no switchport', c => { const i = cur(c); if (!isPhys(c.s.ifn)) return c.out.push('% Invalid input'); i.sw = false; }], ['switchport', c => { const i = cur(c); if (!isPhys(c.s.ifn)) return c.out.push('% Invalid input'); i.sw = true; i.ip = i.mask = null; }]);
+    }
+  }
+  if (mode === 'router') {
+    L.push(['exit', c => { c.s.mode = 'config'; }],
+      ['network <ip> <wild> area <num>', (c, [n, w, a]) => { const o = c.d.ospf; if (!o.nets.some(s => s.net === n && s.wild === w)) o.nets.push({ net: n, wild: w, area: a }); else o.nets.find(s => s.net === n && s.wild === w).area = a; }],
+      ['no network <ip> <wild> area <num>', (c, [n, w]) => { c.d.ospf.nets = c.d.ospf.nets.filter(s => !(s.net === n && s.wild === w)); }],
+      ['router-id <ip>', (c, [r]) => { c.d.ospf.rid = r; }], ['no router-id', c => { c.d.ospf.rid = null; }],
+      ['passive-interface <if>', (c, [n]) => { if (!c.d.ospf.passive.includes(n)) c.d.ospf.passive.push(n); }],
+      ['no passive-interface <if>', (c, [n]) => { c.d.ospf.passive = c.d.ospf.passive.filter(x => x !== n); }]);
+  }
+  if (mode === 'vlan') {
+    L.push(['exit', c => { c.s.mode = 'config'; }], ['name <word>', (c, [w]) => { c.d.vlans[c.s.vlan] = w.slice(0, 32); }], ['vlan <vlan>', (c, [v]) => { if (c.d.vlans[v] === undefined) c.d.vlans[v] = 'VLAN' + String(v).padStart(4, '0'); c.s.vlan = v; }]);
+  }
+  const tr = build(L); TREES.set(key, tr); return tr;
+}
+const cur = c => c.d.ifs[c.s.ifn];
+function enterIf(c, n) {
+  const d = c.d;
+  if (!d.ifs[n]) { d.ifs[n] = newIf(d, n); }
+  c.s.ifn = n; c.s.mode = n.includes('.') ? 'subif' : 'if';
+}
+function ipAddr(c, ip, m) {
+  const d = c.d, i = cur(c), n = c.s.ifn;
+  if (i.sw) return c.out.push('% IP addresses may not be configured on L2 links.');
+  if (n.includes('.') && !i.encap) return c.out.push('% Configuring IP routing on a LAN subinterface is only allowed if that', 'subinterface is already configured as part of an IEEE 802.10, IEEE 802.1Q,', 'or ISL vLAN.');
+  const l = mlen(m); if (l < 0 || l === 0) return c.out.push('Bad mask 0x' + m.toString(16).toUpperCase() + ' for address ' + n2ip(ip));
+  if (l < 31 && (band(ip, inv(m)) === 0 || band(ip, inv(m)) === inv(m))) return c.out.push('Bad mask /' + l + ' for address ' + n2ip(ip));
+  for (const [on, o] of Object.entries(d.ifs)) {
+    if (on === n || o.ip == null) continue; const sm = Math.min(l, mlen(o.mask)); const mm = lmask(sm);
+    if (band(ip, mm) === band(o.ip, mm)) return c.out.push('% ' + n2ip(band(ip, m)) + ' overlaps with ' + on);
+  }
+  i.ip = ip; i.mask = m;
+}
+function ipRoute(c, [net, m, x, ad]) {
+  const l = mlen(m); if (l < 0) return c.out.push('%Inconsistent address and mask');
+  if (band(net, m) !== net) return c.out.push('%Inconsistent address and mask');
+  if (x.oif && !c.d.ifs[x.oif]) return c.out.push('% Invalid interface');
+  const r = { net, mask: m, nh: x.ip != null ? x.ip : null, oif: x.oif || null, ad: ad || 1 };
+  c.d.routes = c.d.routes.filter(q => !(q.net === net && q.mask === m && q.nh === r.nh && q.oif === r.oif));
+  c.d.routes.push(r);
+}
+function tokens(line) { const t = []; line.replace(/\S+/g, (m, o) => { t.push({ t: m, o }); return m; }); return t; }
+function treeMode(s) { return s.mode === 'subif' ? 'if' : s.mode; }
+function runIOS(t, d, s, line) {
+  const out = [];
+  let filt = null; const pm = /\s\|\s*(\S+)\s*(.*)$/.exec(line);
+  if (pm) { line = line.slice(0, pm.index); filt = [pm[1].toLowerCase(), pm[2]]; }
+  const tk = tokens(line); if (!tk.length) return out;
+  const toks = tk.map(x => x.t);
+  const w = walkTree(tree(d, treeMode(s)), d, toks);
+  const pl = prompt(d, s).length;
+  if (w.err === 'amb') { out.push('% Ambiguous command:  "' + line.trim() + '"'); return out; }
+  if (w.err === 'inv') {
+    if (w.pos === 0 && (s.mode === 'exec' || s.mode === 'priv')) { out.push('Translating "' + toks[0] + '"', '% Unknown command or computer name, or unable to find computer address'); return out; }
+    out.push(' '.repeat(pl + tk[w.pos].o) + '^', "% Invalid input detected at '^' marker.", ''); return out;
+  }
+  if (!w.node.fn) { out.push('% Incomplete command.', ''); return out; }
+  if (filt && toks[0].toLowerCase()[0] !== 's') { out.push(' '.repeat(pl + pm.index) + '^', "% Invalid input detected at '^' marker."); return out; }
+  const c = { t, d, s, out: [], log: m => c.out.push(stamp() + m) };
+  w.node.fn(c, w.args);
+  let res = c.out;
+  if (filt) {
+    const [k, re] = filt; let rx; try { rx = new RegExp(re); } catch (e) { rx = { test: x => x.includes(re) }; }
+    if ('include'.startsWith(k)) res = res.filter(x => rx.test(x));
+    else if ('exclude'.startsWith(k)) res = res.filter(x => !rx.test(x));
+    else if ('begin'.startsWith(k)) { const i = res.findIndex(x => rx.test(x)); res = i < 0 ? [] : res.slice(i); }
+    else if ('section'.startsWith(k)) { const o = []; let on = false; for (const x of res) { if (/^\S/.test(x)) on = rx.test(x); if (on) o.push(x); } res = o; }
+  }
+  return out.concat(res);
+}
+function exec(t, d, s, line) {
+  let out;
+  const { logs } = withLogs(t, () => { out = d.type === 'pc' ? runPC(t, d, s, line) : runIOS(t, d, s, line); });
+  return { out, logs };
+}
+function help(t, d, s, body) {
+  if (d.type === 'pc') return PC_HELP.slice();
+  const tk = tokens(body), toks = tk.map(x => x.t), ctx = body === '' || /\s$/.test(body);
+  const tr = tree(d, treeMode(s));
+  const w = walkTree(tr, d, ctx ? toks : toks.slice(0, -1));
+  if (w.err) return w.err === 'amb' ? ['% Ambiguous command:  "' + body.trim() + '"'] : ['% Unrecognized command'];
+  const node = w.node;
+  if (!ctx) {
+    const p = toks[toks.length - 1].toLowerCase(); const r = [...node.kw.keys()].filter(k => k.toLowerCase().startsWith(p));
+    if (node.ps.some(x => x.ty === 'if' || x.ty === 'ipif')) for (const [k] of ifTypes(d)) if (k.toLowerCase().startsWith(p)) r.push(k);
+    return r.length ? [r.join('  '), ''] : ['% Unrecognized command'];
+  }
+  const rows = [];
+  for (const k of [...node.kw.keys()].sort()) rows.push([k, H[k === 'vlan' && toks[0] && 'show'.startsWith(toks[0].toLowerCase()) ? 'vlan_s' : k] || '']);
+  for (const p of node.ps) { if (p.ty === 'if' || p.ty === 'ipif') { if (p.ty === 'ipif') rows.push(['A.B.C.D', "Forwarding router's address"]); for (const x of ifTypes(d)) rows.push(x); } else rows.push(PH[p.ty] || [p.ty, '']); }
+  if (node.fn) rows.push(['<cr>', '']);
+  const w0 = Math.max(...rows.map(r => r[0].length), 4);
+  return rows.map(r => '  ' + pad(r[0], w0) + '  ' + r[1]).concat(['']);
+}
+function complete(t, d, s, line) {
+  if (d.type === 'pc') { const m = /^(\S*)$/.exec(line); if (!m) return null; const c = PC_CMDS.filter(x => x.startsWith(m[1].toLowerCase())); return c.length === 1 ? c[0] + ' ' : null; }
+  if (/\s$/.test(line) || !line) return null;
+  const tk = tokens(line), toks = tk.map(x => x.t);
+  const w = walkTree(tree(d, treeMode(s)), d, toks.slice(0, -1)); if (w.err) return null;
+  const p = toks[toks.length - 1].toLowerCase(), last = tk[tk.length - 1];
+  let c = [...w.node.kw.keys()].filter(k => k.toLowerCase().startsWith(p));
+  if (!c.length && w.node.ps.some(x => x.ty === 'if' || x.ty === 'ipif')) {
+    const m = /^([a-z-]+)(.*)$/i.exec(toks[toks.length - 1]);
+    if (m) { const ty = ifTypes(d).filter(([k]) => k.toLowerCase().startsWith(m[1].toLowerCase())); if (ty.length === 1) return line.slice(0, last.o) + ty[0][0] + m[2]; }
+    return null;
+  }
+  if (c.length !== 1) return null;
+  return line.slice(0, last.o) + c[0] + ' ';
+}
+
+// ---------- show commands ----------
+function showIpIntBr(c) {
+  const net = compute(c.t), d = c.d;
+  const o = ['Interface              IP-Address      OK? Method Status                Protocol'];
+  for (const n of sortIfs(Object.keys(d.ifs))) { const i = d.ifs[n], [st, pr] = net.state(d, n); o.push(pad(n, 23) + pad(i.ip != null ? n2ip(i.ip) : 'unassigned', 16) + 'YES ' + pad(i.ip != null ? 'manual' : 'unset', 7) + pad(st, 22) + pr); }
+  return o;
+}
+function age() { const s = Math.floor((Date.now() - T0) / 1000) + 61; const z = x => String(x).padStart(2, '0'); return z(Math.floor(s / 3600)) + ':' + z(Math.floor(s / 60) % 60) + ':' + z(s % 60); }
+function showIpRoute(c) {
+  const net = compute(c.t), d = c.d;
+  if (!canRoute(d)) return [d.gw != null ? 'Default gateway is ' + n2ip(d.gw) : 'Default gateway is not set', '', 'Host               Gateway           Last Use    Total Uses  Interface', 'ICMP redirect cache is empty'];
+  const o = ['Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP', '       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area ', '       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2', '       E1 - OSPF external type 1, E2 - OSPF external type 2', '       i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2', '       ia - IS-IS inter area, * - candidate default, U - per-user static route', '       o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP', '       + - replicated route, % - next hop override', ''];
+  const rs = net.rt.get(d.id) || []; const def = rs.find(r => r.len === 0);
+  o.push(def ? 'Gateway of last resort is ' + (def.nh != null ? n2ip(def.nh) : '0.0.0.0') + ' to network 0.0.0.0' : 'Gateway of last resort is not set', '');
+  const cf = n => { const a = n >>> 24; return a < 128 ? 8 : a < 192 ? 16 : 24; };
+  const line = (r, w) => { const code = r.c + (r.len === 0 ? '*' : ''); const p = pad(code, w) + n2ip(r.net) + '/' + r.len;
+    if (r.c === 'C' || r.c === 'L' || (r.c === 'S' && r.nh == null)) return p + ' is directly connected, ' + r.oif;
+    if (r.c === 'S') return p + ' [' + r.ad + '/0] via ' + n2ip(r.nh);
+    return p + ' [110/' + r.m + '] via ' + n2ip(r.nh) + ', ' + age() + ', ' + r.oif; };
+  const groups = new Map();
+  for (const r of rs) { const cl = cf(r.net); if (r.len < cl) { groups.set('x' + r.net + '/' + r.len, [r]); continue; } const k = 'g' + band(r.net, lmask(cl)); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  const keys = [...groups.keys()].sort((a, b) => groups.get(a)[0].net - groups.get(b)[0].net || groups.get(a)[0].len - groups.get(b)[0].len);
+  for (const k of keys) {
+    const g = groups.get(k), cl = cf(g[0].net);
+    if (k[0] === 'x' || (g.length === 1 && g[0].len === cl)) { o.push(line(g[0], 6)); continue; }
+    const ms = [...new Set(g.map(r => r.len))]; const cn = n2ip(band(g[0].net, lmask(cl)));
+    o.push('      ' + (ms.length > 1 ? cn + '/' + cl + ' is variably subnetted, ' + g.length + ' subnets, ' + ms.length + ' masks' : cn + '/' + ms[0] + ' is subnetted, ' + g.length + ' subnets'));
+    for (const r of g) o.push(line(r, 9));
+  }
+  return o;
+}
+function showCdp(c) {
+  const net = compute(c.t), d = c.d;
+  const o = ['Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge', '                  S - Switch, H - Host, I - IGMP, r - Repeater, P - Phone,', '                  D - Remote, C - CVTA, M - Two-port Mac Relay', '', 'Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID'];
+  let k = 0;
+  for (const n of sortIfs(Object.keys(d.ifs).filter(isPhys))) {
+    const L = net.LA.get(d.id + '|' + n); if (!L || !net.phys(d.id, n)) continue; const p = net.dev.get(L.peer); if (p.type === 'pc') continue;
+    const g = x => x.replace('GigabitEthernet', 'Gig ');
+    o.push(pad(p.hostname, 17) + pad(g(n), 18) + pad(String(120 + (k * 17) % 50), 11) + pad(TYPES[p.type].cap, 12) + pad(TYPES[p.type].model, 10) + g(L.pif)); k++;
+  }
+  o.push('', 'Total cdp entries displayed : ' + k); return o;
+}
+function showOspfNbr(c) {
+  const net = compute(c.t), d = c.d; if (!d.ospf) return [];
+  const o = ['', 'Neighbor ID     Pri   State           Dead Time   Address         Interface'];
+  for (const x of net.ospf.nbrs.get(d.id) || []) o.push(pad(n2ip(x.rid), 16) + pad('1', 6) + pad(x.st, 16) + pad('00:00:3' + (x.rid % 10), 12) + pad(n2ip(x.ip), 16) + x.ifn);
+  return o;
+}
+function showVlan(c) {
+  const net = compute(c.t), d = c.d;
+  const o = ['', 'VLAN Name                             Status    Ports', '---- -------------------------------- --------- -------------------------------'];
+  const acc = n => d.ifs[n].sw && net.opMode(d.id, n) !== 'trunk';
+  for (const v of Object.keys(d.vlans).map(Number).sort((a, b) => a - b)) {
+    const ps = sortIfs(Object.keys(d.ifs).filter(n => isPhys(n) && acc(n) && d.ifs[n].access === v)).map(ab);
+    const rows = []; for (let i = 0; i < ps.length; i += 4) rows.push(ps.slice(i, i + 4).join(', ') + (i + 4 < ps.length ? ',' : ''));
+    o.push(pad(v, 5) + pad(d.vlans[v], 33) + pad('active', 10) + (rows[0] || ''));
+    for (const r of rows.slice(1)) o.push(' '.repeat(48) + r);
+  }
+  o.push('1002 fddi-default                     act/unsup ', '1003 token-ring-default               act/unsup ', '1004 fddinet-default                  act/unsup ', '1005 trnet-default                    act/unsup ');
+  return o;
+}
+function showTrunk(c) {
+  const net = compute(c.t), d = c.d;
+  const tp = sortIfs(Object.keys(d.ifs).filter(n => isPhys(n) && d.ifs[n].sw && net.opMode(d.id, n) === 'trunk' && net.phys(d.id, n)));
+  if (!tp.length) return [];
+  const all = Object.keys(d.vlans).map(Number).sort((a, b) => a - b);
+  const o = ['', 'Port        Mode             Encapsulation  Status        Native vlan'];
+  for (const n of tp) o.push(pad(ab(n), 12) + pad(d.ifs[n].mode === 'trunk' ? 'on' : 'auto', 17) + pad('802.1q', 15) + pad('trunking', 14) + '1');
+  o.push('', 'Port        Vlans allowed on trunk'); for (const n of tp) o.push(pad(ab(n), 12) + (d.ifs[n].allowed ? vcomp(d.ifs[n].allowed) || 'none' : '1-4094'));
+  const act = n => vcomp(all.filter(v => !d.ifs[n].allowed || d.ifs[n].allowed.includes(v))) || 'none';
+  o.push('', 'Port        Vlans allowed and active in management domain'); for (const n of tp) o.push(pad(ab(n), 12) + act(n));
+  o.push('', 'Port        Vlans in spanning tree forwarding state and not pruned'); for (const n of tp) o.push(pad(ab(n), 12) + act(n));
+  return o;
+}
+function runningConfig(d) {
+  const o = ['Building configuration...', '', 'Current configuration : ' + (900 + Object.keys(d.ifs).length * 61) + ' bytes', '!', 'version ' + (d.type === 'router' ? '15.9' : d.type === 'l3sw' ? '17.9' : '15.2'), 'no service password-encryption', '!', 'hostname ' + d.hostname, '!'];
+  if (isSw(d)) { o.push('vtp mode transparent', '!'); for (const v of Object.keys(d.vlans).map(Number).sort((a, b) => a - b)) { if (v === 1) continue; o.push('vlan ' + v, ' name ' + d.vlans[v], '!'); } }
+  if (d.type === 'l3sw' && !d.ipRouting) o.push('no ip routing', '!'); else if (d.type === 'l3sw') o.push('ip routing', '!');
+  for (const n of sortIfs(Object.keys(d.ifs))) {
+    const i = d.ifs[n]; o.push('interface ' + n);
+    if (i.desc) o.push(' description ' + i.desc);
+    if (n.includes('.') && i.encap) o.push(' encapsulation dot1Q ' + i.encap);
+    if (i.sw) {
+      if (i.access !== 1) o.push(' switchport access vlan ' + i.access);
+      if (i.allowed) o.push(' switchport trunk allowed vlan ' + (vcomp(i.allowed) || 'none'));
+      if (i.mode !== 'dynamic') o.push(' switchport mode ' + i.mode);
+    } else {
+      if (d.type === 'l3sw' && isPhys(n)) o.push(' no switchport');
+      o.push(i.ip != null ? ' ip address ' + n2ip(i.ip) + ' ' + n2ip(i.mask) : ' no ip address');
+      if (i.cost) o.push(' ip ospf cost ' + i.cost);
+    }
+    if (i.shutdown) o.push(' shutdown');
+    o.push('!');
+  }
+  if (d.ospf) { o.push('router ospf ' + d.ospf.pid); if (d.ospf.rid != null) o.push(' router-id ' + n2ip(d.ospf.rid)); for (const p of d.ospf.passive) o.push(' passive-interface ' + p); for (const s of d.ospf.nets) o.push(' network ' + n2ip(s.net) + ' ' + n2ip(s.wild) + ' area ' + s.area); o.push('!'); }
+  if (d.gw != null && isSw(d)) o.push('ip default-gateway ' + n2ip(d.gw));
+  for (const r of d.routes) o.push('ip route ' + n2ip(r.net) + ' ' + n2ip(r.mask) + ' ' + (r.nh != null ? n2ip(r.nh) : r.oif) + (r.ad > 1 ? ' ' + r.ad : ''));
+  o.push('!', 'line con 0', ' logging synchronous', 'line vty 0 4', ' login', '!', 'end');
+  return o;
+}
+const ms = () => (Math.random() < 0.6 ? 1 : 2);
+function iosPing(c, dst) {
+  const net = compute(c.t), r = ping(net, c.d.id, dst), C = c.t._arp || (c.t._arp = new Set());
+  const o = ['Type escape sequence to abort.', 'Sending 5, 100-byte ICMP Echos to ' + n2ip(dst) + ', timeout is 2 seconds:'];
+  if (r.ok) { const miss = r.arps.some(k => !C.has(k)); r.arps.forEach(k => C.add(k)); o.push(miss ? '.!!!!' : '!!!!!', 'Success rate is ' + (miss ? 80 : 100) + ' percent (' + (miss ? 4 : 5) + '/5), round-trip min/avg/max = 1/1/' + (1 + ms()) + ' ms'); }
+  else if (r.fw.fail === 'unreach' && r.fw.at !== c.d.id && canReturn(net, r.fw.at, null, r.sip)) o.push('U.U.U', 'Success rate is 0 percent (0/5)');
+  else o.push('.....', 'Success rate is 0 percent (0/5)');
+  return o;
+}
+function traceLines(net, src, dst, sip, fmt) {
+  const w = walk(net, src, dst), o = [];
+  w.hops.forEach((h, k) => {
+    const last = w.ok && k === w.hops.length - 1;
+    const back = sip != null && canReturn(net, h.dev, h.ip, sip);
+    o.push(fmt(k + 1, back ? n2ip(h.ip) : null, last));
+  });
+  let n = w.hops.length;
+  if (!w.ok) {
+    if (w.fail === 'unreach' && w.hops.length && sip != null && canReturn(net, w.at, null, sip)) o.push(fmt(++n, n2ip(w.hops[w.hops.length - 1].ip), 'unreach'));
+    else for (let k = 0; k < 3; k++) o.push(fmt(++n, null, false));
+  }
+  return o;
+}
+function iosTrace(c, dst) {
+  const net = compute(c.t); const sip = srcIp(net, c.d.id, dst);
+  const o = ['Type escape sequence to abort.', 'Tracing the route to ' + n2ip(dst), 'VRF info: (vrf in name/id, vrf out name/id)'];
+  return o.concat(traceLines(net, c.d.id, dst, sip, (k, ip, x) => String(k).padStart(3) + ' ' + (ip ? ip + (x === 'unreach' ? ' !H  !H  !H' : ' ' + ms() + ' msec ' + ms() + ' msec ' + ms() + ' msec') : '*  *  *')));
+}
+
+// ---------- PC (VPCS style) ----------
+const PC_CMDS = ['ip', 'show', 'ping', 'trace', 'clear', 'set', 'help'];
+const PC_HELP = ['', '?                        Print help', 'ip ADDRESS/LEN [GATEWAY]  Configure the IP address (e.g. ip 192.168.1.10/24 192.168.1.1)', 'ip ADDRESS MASK [GATEWAY] Same, with a dotted mask', 'show [ip]                Print the IP settings', 'ping ADDRESS             Ping the host', 'trace ADDRESS            Print the route to the host', 'clear ip                 Clear the IP settings', 'set pcname NAME          Change the PC name', ''];
+function runPC(t, d, s, line) {
+  const a = line.trim().split(/\s+/).filter(Boolean); if (!a.length) return [];
+  const c0 = a[0].toLowerCase(), m = PC_CMDS.filter(x => x.startsWith(c0)), i = d.ifs.eth0;
+  const cmd = c0 === '?' ? 'help' : (m.length === 1 ? m[0] : (PC_CMDS.includes(c0) ? c0 : null));
+  if (!cmd) return ['Bad command: "' + line.trim() + '". Use ? for help.'];
+  if (cmd === 'help') return PC_HELP.slice();
+  if (cmd === 'show') return ['', 'NAME        : ' + d.hostname + '[1]', 'IP/MASK     : ' + (i.ip != null ? n2ip(i.ip) + '/' + mlen(i.mask) : '0.0.0.0/0'), 'GATEWAY     : ' + (d.gw != null ? n2ip(d.gw) : '0.0.0.0'), 'DNS         : ', 'MAC         : 00:50:79:66:68:' + d.id.replace(/\D/g, '').padStart(2, '0').slice(-2), 'MTU         : 1500', ''];
+  if (cmd === 'clear') { i.ip = i.mask = null; d.gw = null; return ['IPv4 address/mask, gateway, DNS, and DHCP cleared']; }
+  if (cmd === 'set') { if ((a[1] || '').toLowerCase().startsWith('pc') && a[2] && /^[A-Za-z][\w-]{0,23}$/.test(a[2])) { d.hostname = a[2]; return []; } return ['Usage: set pcname NAME']; }
+  if (cmd === 'ip') {
+    let ip, mask, gw = null; const p = a[1] || '';
+    if (p.includes('/')) { const [x, l] = p.split('/'); ip = ip2n(x); mask = /^\d+$/.test(l) && +l >= 1 && +l <= 32 ? lmask(+l) : null; gw = a[2] ? ip2n(a[2]) : null; if (a[2] && gw == null) return ['Invalid gateway']; }
+    else { ip = ip2n(p); const q = a[2]; if (q && /^\d{1,2}$/.test(q)) mask = lmask(+q); else if (q && ip2n(q) != null && a[3] && /^\d{1,2}$/.test(a[3])) { gw = ip2n(q); mask = lmask(+a[3]); } else if (q && ip2n(q) != null && mlen(ip2n(q)) > 0) { mask = ip2n(q); if (a[3]) { gw = ip2n(a[3]); if (gw == null) return ['Invalid gateway']; } } else if (!q) mask = lmask(24); }
+    if (ip == null || mask == null || mlen(mask) < 1) return ['Invalid address'];
+    if (gw != null && band(gw, mask) !== band(ip, mask)) return ['Invalid gateway: not in the same subnet'];
+    i.ip = ip; i.mask = mask; d.gw = gw;
+    return ['Checking for duplicate address...', d.hostname + ' : ' + n2ip(ip) + ' ' + n2ip(mask) + (gw != null ? ' gateway ' + n2ip(gw) : ''), ''];
+  }
+  const dst = ip2n(a[1] || ''); if (dst == null) return ['Invalid address'];
+  const net = compute(t); const ttl0 = id => net.dev.get(id).type === 'pc' ? 64 : 255;
+  if (cmd === 'ping') {
+    if (i.ip == null) return ['host (' + n2ip(dst) + ') not reachable'];
+    const r = ping(net, d.id, dst);
+    if (r.ok) { const ttl = ttl0(r.fw.end) - Math.max(0, r.bk.hops.length - 1); const o = []; for (let k = 1; k <= 5; k++) o.push('84 bytes from ' + n2ip(dst) + ' icmp_seq=' + k + ' ttl=' + ttl + ' time=' + (0.4 + Math.random() * 1.8).toFixed(3) + ' ms'); return o.concat(['']); }
+    if (r.fw.fail === 'noroute' || (r.fw.fail === 'arp' && r.fw.at === d.id)) return ['host (' + (r.fw.fail === 'arp' && d.gw != null && band(dst, i.mask) !== band(i.ip, i.mask) ? n2ip(d.gw) : n2ip(dst)) + ') not reachable', ''];
+    if (r.fw.fail === 'unreach' && r.fw.hops.length && canReturn(net, r.fw.at, null, i.ip)) { const h = n2ip(r.fw.hops[r.fw.hops.length - 1].ip); const o = []; for (let k = 1; k <= 5; k++) o.push('*' + h + ' icmp_seq=' + k + ' ttl=255 time=' + (0.5 + Math.random()).toFixed(3) + ' ms (ICMP type:3, code:1, Destination host unreachable)'); return o.concat(['']); }
+    const o = []; for (let k = 1; k <= 5; k++) o.push(n2ip(dst) + ' icmp_seq=' + k + ' timeout'); return o.concat(['']);
+  }
+  if (cmd === 'trace') {
+    const o = ['trace to ' + n2ip(dst) + ', 8 hops max, press Ctrl+C to stop'];
+    if (i.ip == null) return o.concat(['host (' + n2ip(dst) + ') not reachable']);
+    const t3 = () => (0.3 + Math.random() * 1.5).toFixed(3) + ' ms';
+    return o.concat(traceLines(net, d.id, dst, i.ip, (k, ip, x) => ' ' + k + '   ' + (ip ? (x === true ? '*' + ip + '   ' + t3() + ' (ICMP type:3, code:3, Destination port unreachable)' : x === 'unreach' ? '*' + ip + '   ' + t3() + ' (ICMP type:3, code:1, Destination host unreachable)' : ip + '   ' + t3() + '  ' + t3() + '  ' + t3()) : '*  *  *')), ['']);
+  }
+  return [];
+}
+
+// ---------- labs ----------
+function cfgIf(d, n, ip, mask) { const i = d.ifs[n] || (d.ifs[n] = newIf(d, n)); i.ip = ip2n(ip); i.mask = ip2n(mask); i.shutdown = false; }
+function pcIp(d, ip, len, gw) { d.ifs.eth0.ip = ip2n(ip); d.ifs.eth0.mask = lmask(len); d.gw = gw ? ip2n(gw) : null; }
+const LABS = [
+  { id: 'static', title: '静的ルートで2つのLANをつなぐ', level: '入門',
+    goal: ['PC1 から PC2 へ ping を通す', 'ルータの IP と PC の設定は済んでいます。足りないのは経路だけです', 'R1 で show ip route を見て、192.168.2.0/24 が無いことを確かめてから始めます'],
+    build() { const t = newTopo(); const p1 = addDevice(t, 'pc', 110, 330, 'PC1'), r1 = addDevice(t, 'router', 370, 330, 'R1'), r2 = addDevice(t, 'router', 630, 330, 'R2'), p2 = addDevice(t, 'pc', 890, 330, 'PC2');
+      addLink(t, p1.id, 'eth0', r1.id, 'GigabitEthernet0/1'); addLink(t, r1.id, 'GigabitEthernet0/0', r2.id, 'GigabitEthernet0/0'); addLink(t, r2.id, 'GigabitEthernet0/1', p2.id, 'eth0');
+      cfgIf(r1, 'GigabitEthernet0/1', '192.168.1.1', '255.255.255.0'); cfgIf(r1, 'GigabitEthernet0/0', '10.0.12.1', '255.255.255.252');
+      cfgIf(r2, 'GigabitEthernet0/0', '10.0.12.2', '255.255.255.252'); cfgIf(r2, 'GigabitEthernet0/1', '192.168.2.1', '255.255.255.0');
+      pcIp(p1, '192.168.1.10', 24, '192.168.1.1'); pcIp(p2, '192.168.2.10', 24, '192.168.2.1'); return t; },
+    answer: [['R1', ['configure terminal', 'ip route 192.168.2.0 255.255.255.0 10.0.12.2', 'end']], ['R2', ['configure terminal', 'ip route 192.168.1.0 255.255.255.0 10.0.12.1', 'end']], ['PC1', ['ping 192.168.2.10']]] },
+  { id: 'ospf', title: 'OSPF の三角形と迂回', level: '中級',
+    goal: ['3台のルータで OSPF（area 0）を動かし、ループバックどうしで ping を通す', 'show ip ospf neighbor で隣接が FULL になるのを確かめる', 'R1 の Gi0/0 を shutdown して、R1 から 2.2.2.2 への経路が R3 経由に変わるのを見る'],
+    build() { const t = newTopo(); const r1 = addDevice(t, 'router', 500, 130, 'R1'), r2 = addDevice(t, 'router', 230, 470, 'R2'), r3 = addDevice(t, 'router', 770, 470, 'R3');
+      addLink(t, r1.id, 'GigabitEthernet0/0', r2.id, 'GigabitEthernet0/0'); addLink(t, r2.id, 'GigabitEthernet0/1', r3.id, 'GigabitEthernet0/1'); addLink(t, r1.id, 'GigabitEthernet0/2', r3.id, 'GigabitEthernet0/2');
+      cfgIf(r1, 'GigabitEthernet0/0', '10.0.12.1', '255.255.255.0'); cfgIf(r1, 'GigabitEthernet0/2', '10.0.13.1', '255.255.255.0'); cfgIf(r1, 'Loopback0', '1.1.1.1', '255.255.255.255');
+      cfgIf(r2, 'GigabitEthernet0/0', '10.0.12.2', '255.255.255.0'); cfgIf(r2, 'GigabitEthernet0/1', '10.0.23.2', '255.255.255.0'); cfgIf(r2, 'Loopback0', '2.2.2.2', '255.255.255.255');
+      cfgIf(r3, 'GigabitEthernet0/1', '10.0.23.3', '255.255.255.0'); cfgIf(r3, 'GigabitEthernet0/2', '10.0.13.3', '255.255.255.0'); cfgIf(r3, 'Loopback0', '3.3.3.3', '255.255.255.255'); return t; },
+    answer: [['R1', ['configure terminal', 'router ospf 1', 'network 10.0.0.0 0.255.255.255 area 0', 'network 1.1.1.1 0.0.0.0 area 0', 'end']], ['R2', ['configure terminal', 'router ospf 1', 'network 10.0.0.0 0.255.255.255 area 0', 'network 2.2.2.2 0.0.0.0 area 0', 'end']], ['R3', ['configure terminal', 'router ospf 1', 'network 10.0.0.0 0.255.255.255 area 0', 'network 3.3.3.3 0.0.0.0 area 0', 'end']], ['R1', ['show ip ospf neighbor', 'ping 2.2.2.2']]] },
+  { id: 'vlan', title: 'VLAN と L3 スイッチでのルーティング', level: '中級',
+    goal: ['PC1（VLAN10）から PC2（VLAN20）へ ping を通す', 'SW1（L3）は SVI とトランクの設定済み。SW2（L2）は買ってきたままの状態です', 'SW2 で VLAN を作り、PC をつないだポートを割り当て、上りをトランクにします'],
+    build() { const t = newTopo(); const s1 = addDevice(t, 'l3sw', 500, 120, 'SW1'), s2 = addDevice(t, 'l2sw', 500, 330, 'SW2'), p1 = addDevice(t, 'pc', 270, 520, 'PC1'), p2 = addDevice(t, 'pc', 730, 520, 'PC2');
+      addLink(t, s1.id, 'GigabitEthernet1/0/1', s2.id, 'GigabitEthernet0/1'); addLink(t, s2.id, 'GigabitEthernet0/2', p1.id, 'eth0'); addLink(t, s2.id, 'GigabitEthernet0/3', p2.id, 'eth0');
+      s1.vlans[10] = 'SALES'; s1.vlans[20] = 'DEV'; s1.ifs['GigabitEthernet1/0/1'].mode = 'trunk'; s1.ifs['GigabitEthernet1/0/1'].allowed = [1, 10, 20];
+      cfgIf(s1, 'Vlan10', '192.168.10.1', '255.255.255.0'); cfgIf(s1, 'Vlan20', '192.168.20.1', '255.255.255.0');
+      pcIp(p1, '192.168.10.10', 24, '192.168.10.1'); pcIp(p2, '192.168.20.10', 24, '192.168.20.1'); return t; },
+    answer: [['SW2', ['configure terminal', 'vlan 10', 'name SALES', 'vlan 20', 'name DEV', 'exit', 'interface gi0/2', 'switchport mode access', 'switchport access vlan 10', 'interface gi0/3', 'switchport mode access', 'switchport access vlan 20', 'interface gi0/1', 'switchport mode trunk', 'end', 'show vlan brief']], ['PC1', ['ping 192.168.20.10']]] }
+];
+function runScript(t, name, cmds) {
+  const d = t.devices.find(x => x.hostname === name); if (!d) return { out: [], logs: new Map() };
+  const s = newSession(); const out = []; const logs = new Map();
+  if (d.type !== 'pc') { s.mode = 'priv'; }
+  for (const c of cmds) { out.push(prompt(d, s) + c); const r = exec(t, d, s, c); out.push(...r.out); for (const [k, v] of r.logs) { if (!logs.has(k)) logs.set(k, []); logs.get(k).push(...v); } }
+  return { out, logs, dev: d, s };
+}
+function serialize(t) { return JSON.stringify({ v: 1, devices: t.devices, links: t.links, seq: t.seq }); }
+function deserialize(s) {
+  const o = typeof s === 'string' ? JSON.parse(s) : s;
+  if (!o || !Array.isArray(o.devices) || !Array.isArray(o.links)) throw new Error('形式が違います');
+  const t = { devices: [], links: [], seq: +o.seq || 0 };
+  for (const d of o.devices) { if (!TYPES[d.type] || typeof d.id !== 'string') throw new Error('機器の種類が不明です'); const n = { id: d.id, type: d.type, x: +d.x || 100, y: +d.y || 100, hostname: String(d.hostname || 'X').slice(0, 63), ifs: {}, vlans: {}, routes: Array.isArray(d.routes) ? d.routes : [], ospf: d.ospf || null, ipRouting: d.ipRouting !== false, gw: d.gw == null ? null : +d.gw };
+    for (const p of TYPES[d.type].ports) n.ifs[p] = newIf(n, p);
+    for (const [k, v] of Object.entries(d.ifs || {})) n.ifs[k] = Object.assign(newIf(n, k), v);
+    for (const [k, v] of Object.entries(d.vlans || {})) n.vlans[+k] = String(v);
+    if (d.type === 'l2sw') n.ipRouting = false;
+    t.devices.push(n); }
+  for (const l of o.links) if (byId(t, l.a) && byId(t, l.b) && t.devices.length) t.links.push({ id: String(l.id), a: l.a, ai: l.ai, b: l.b, bi: l.bi });
+  for (const x of t.devices.concat(t.links)) { const m = /\d+$/.exec(x.id); if (m) t.seq = Math.max(t.seq, +m[0]); }
+  return t;
+}
+const API = { TYPES, LABS, newTopo, addDevice, addLink, removeLink, removeDevice, ports, byId, compute, newSession, prompt, exec, help, complete, withLogs, runScript, serialize, deserialize, ab, ip2n, n2ip, ping, walk, isSw };
+if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.MiniEve = API;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+{
+const E = window.MiniEve, $ = s => document.querySelector(s);
+const KEY = 'mini-eve-ng:v1', LKEY = 'mini-eve-ng:lab';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ICON = {
+  router: '<circle class="body" r="25"/><path class="arw" d="M0 -17V-6M-4 -10L0 -6L4 -10M0 17V6M-4 10L0 6L4 10M-6 0H-17M-13 -4L-17 0L-13 4M6 0H17M13 -4L17 0L13 4"/>',
+  l2sw: '<rect class="body" x="-31" y="-21" width="62" height="42" rx="5"/><path class="arw" d="M-19 -7H19M14 -12L19 -7L14 -2M19 7H-19M-14 2L-19 7L-14 12"/>',
+  l3sw: '<rect class="body" x="-31" y="-21" width="62" height="42" rx="5"/><path class="arw" d="M-19 -7H19M14 -12L19 -7L14 -2M19 7H-19M-14 2L-19 7L-14 12"/><rect class="badge" x="17" y="-27" width="22" height="15" rx="3"/><text class="badget" x="28" y="-16" text-anchor="middle">L3</text>',
+  pc: '<rect class="body" x="-24" y="-22" width="48" height="34" rx="4"/><rect class="scr" x="-19" y="-17" width="38" height="24" rx="2"/><rect class="body" x="-4" y="12" width="8" height="6"/><rect class="body" x="-15" y="17" width="30" height="5" rx="2"/>'
+};
+document.querySelectorAll('#pal button').forEach(b => { b.querySelector('svg').innerHTML = ICON[b.dataset.t]; });
+
+let topo, sel = null, mode = 'move', pend = null, curLab = null;
+const cons = new Map(); let tabs = [], active = null;
+function save() { try { localStorage.setItem(KEY, E.serialize(topo)); localStorage.setItem(LKEY, curLab || ''); } catch (e) {} }
+try { const s = localStorage.getItem(KEY); if (s) { topo = E.deserialize(s); curLab = localStorage.getItem(LKEY) || null; } } catch (e) { topo = null; }
+if (!topo) { topo = E.LABS[0].build(); curLab = E.LABS[0].id; }
+
+const svg = $('#cv'), gl = $('#gl'), gn = $('#gn'), stage = $('#stage');
+function draw() {
+  const net = E.compute(topo); let L = '', N = '';
+  for (const l of topo.links) {
+    const a = E.byId(topo, l.a), b = E.byId(topo, l.b); if (!a || !b) continue;
+    const up = net.phys(l.a, l.ai), dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+    const r = 36, lo = Math.min(len * 0.32, 74);
+    L += `<g class="lk ${up ? 'up' : 'down'}${sel && sel.k === 'l' && sel.id === l.id ? ' sel' : ''}" data-l="${l.id}"><line class="hit" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/><line class="ln" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>` +
+      `<circle class="pt" r="4.5" cx="${a.x + ux * r}" cy="${a.y + uy * r}"/><circle class="pt" r="4.5" cx="${b.x - ux * r}" cy="${b.y - uy * r}"/>` +
+      `<text class="pl" x="${a.x + ux * lo}" y="${a.y + uy * lo}">${E.ab(l.ai)}</text><text class="pl" x="${b.x - ux * lo}" y="${b.y - uy * lo}">${E.ab(l.bi)}</text></g>`;
+  }
+  for (const d of topo.devices) {
+    N += `<g class="nd${sel && sel.k === 'd' && sel.id === d.id ? ' sel' : ''}${pend && pend.a === d.id ? ' pick' : ''}" data-id="${d.id}" transform="translate(${d.x} ${d.y})"><circle class="ring" r="40"/>${ICON[d.type]}<text class="nm" y="52">${esc(d.hostname)}</text></g>`;
+  }
+  gl.innerHTML = L; gn.innerHTML = N;
+}
+function hint() {
+  const h = $('#hint');
+  if (mode === 'link') { if (pend) { const d = E.byId(topo, pend.a); h.innerHTML = `<b>${esc(d.hostname)} ${esc(E.ab(pend.ai))}</b> から。つなぐ先の機器を選んでください（Esc か何もない所で取り消し）`; } else h.innerHTML = '<b>線をつなぐ:</b> 1台目の機器を選んでください'; }
+  else h.innerHTML = topo.devices.length ? '機器はドラッグで移動。ダブルクリック（2回タップ）でコンソール' : '左の機器をドラッグして置くか、タップで追加してください';
+}
+let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; }, 2800); }
+function pt(e) { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); }
+function toStage(x, y) { const m = svg.getScreenCTM(), r = stage.getBoundingClientRect(); return [m.a * x + m.e - r.left, m.d * y + m.f - r.top]; }
+
+function select(s) { sel = s; renderSel(); draw(); }
+function renderSel() {
+  const c = $('#selc');
+  if (sel && sel.k === 'd') { const d = E.byId(topo, sel.id); if (!d) { sel = null; return renderSel(); }
+    const used = E.ports(topo, d.id).filter(p => p.peer).length;
+    c.innerHTML = `<b>${esc(d.hostname)}</b><span>${E.TYPES[d.type].label}・ポート ${used}/${E.TYPES[d.type].ports.length} 使用</span><button data-a="con">コンソール</button><button data-a="del" class="danger">削除</button>`; c.hidden = false; }
+  else if (sel && sel.k === 'l') { const l = topo.links.find(x => x.id === sel.id); if (!l) { sel = null; return renderSel(); }
+    c.innerHTML = `<b>${esc(E.byId(topo, l.a).hostname)} ${E.ab(l.ai)} — ${esc(E.byId(topo, l.b).hostname)} ${E.ab(l.bi)}</b><button data-a="del" class="danger">線を消す</button>`; c.hidden = false; }
+  else c.hidden = true;
+}
+$('#selc').addEventListener('click', e => {
+  const a = e.target.closest('button'); if (!a || !sel) return;
+  if (a.dataset.a === 'con') openCon(sel.id);
+  if (a.dataset.a === 'del') delSel();
+});
+function delSel() {
+  if (!sel) return;
+  const r = E.withLogs(topo, () => { if (sel.k === 'd') { E.removeDevice(topo, sel.id); closeTab(sel.id); cons.delete(sel.id); } else E.removeLink(topo, sel.id); });
+  spread(r.logs); sel = null; save(); renderSel(); draw(); renderCon();
+}
+
+// palette
+function freeSpot() {
+  for (let y = 110; y < 560; y += 120) for (let x = 120; x < 920; x += 130) if (topo.devices.every(d => Math.hypot(d.x - x, d.y - y) > 95)) return [x, y];
+  return [500 + Math.random() * 60, 310 + Math.random() * 60];
+}
+function addAt(type, x, y) { const d = E.addDevice(topo, type, clamp(x, 40, 960), clamp(y, 40, 570)); curLab = null; save(); select({ k: 'd', id: d.id }); hint(); }
+$('#pal').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { const [x, y] = freeSpot(); addAt(b.dataset.t, x, y); } });
+$('#pal').addEventListener('dragstart', e => { const b = e.target.closest('button'); if (b) e.dataTransfer.setData('text/plain', b.dataset.t); });
+svg.addEventListener('dragover', e => e.preventDefault());
+svg.addEventListener('drop', e => { e.preventDefault(); const t = e.dataTransfer.getData('text/plain'); if (!E.TYPES[t]) return; const p = pt(e); addAt(t, p.x, p.y); });
+
+// canvas pointer
+let drag = null, lastTap = { id: null, t: 0 };
+svg.addEventListener('pointerdown', e => {
+  hidePop();
+  const n = e.target.closest('.nd'), l = e.target.closest('.lk');
+  if (n) { const d = E.byId(topo, n.dataset.id), p = pt(e); drag = { d, ox: p.x - d.x, oy: p.y - d.y, sx: e.clientX, sy: e.clientY, moved: false }; svg.setPointerCapture(e.pointerId); return; }
+  if (l && mode === 'move') { select({ k: 'l', id: l.dataset.l }); return; }
+  if (pend) { pend = null; hint(); }
+  select(null);
+});
+svg.addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6) return;
+  drag.moved = true; if (mode !== 'move') return;
+  const p = pt(e); drag.d.x = Math.round(clamp(p.x - drag.ox, 40, 960)); drag.d.y = Math.round(clamp(p.y - drag.oy, 40, 570)); draw();
+});
+const endDrag = e => {
+  if (!drag) return; const d = drag.d, m = drag.moved; drag = null;
+  if (m && mode === 'move') { save(); return; }
+  if (m) return;
+  if (mode === 'link') return pickNode(d);
+  const now = Date.now();
+  if (lastTap.id === d.id && now - lastTap.t < 380) { lastTap = { id: null, t: 0 }; select({ k: 'd', id: d.id }); openCon(d.id); return; }
+  lastTap = { id: d.id, t: now }; select({ k: 'd', id: d.id });
+};
+svg.addEventListener('pointerup', endDrag);
+svg.addEventListener('pointercancel', () => { drag = null; });
+
+// linking
+function setMode(m) { mode = m; pend = null; $('#mMove').classList.toggle('on', m === 'move'); $('#mLink').classList.toggle('on', m === 'link'); hidePop(); if (m === 'link') select(null); hint(); draw(); }
+$('#mMove').onclick = () => setMode('move'); $('#mLink').onclick = () => setMode('link');
+function pickNode(d) {
+  if (pend && pend.a === d.id) { toast('別の機器を選んでください'); return; }
+  const ps = E.ports(topo, d.id), free = ps.filter(p => !p.peer);
+  if (!free.length) { toast(d.hostname + ' に空いているポートがありません'); return; }
+  if (free.length === 1) return choose(d.id, free[0].name);
+  const pop = $('#pop');
+  pop.innerHTML = `<b>${esc(d.hostname)} のどのポートを使いますか</b><div>${ps.map(p => p.peer ? `<button disabled>${p.short} → ${esc(p.peer)}</button>` : `<button data-if="${p.name}">${p.short}</button>`).join('')}</div>`;
+  pop.dataset.id = d.id; pop.hidden = false;
+  const [x, y] = toStage(d.x, d.y), r = stage.getBoundingClientRect();
+  pop.style.left = clamp(x + 30, 8, r.width - pop.offsetWidth - 8) + 'px';
+  pop.style.top = clamp(y - 20, 8, r.height - pop.offsetHeight - 8) + 'px';
+}
+function hidePop() { $('#pop').hidden = true; }
+$('#pop').addEventListener('click', e => { const b = e.target.closest('button[data-if]'); if (b) { hidePop(); choose($('#pop').dataset.id, b.dataset.if); } });
+function choose(id, ifn) {
+  if (!pend) { pend = { a: id, ai: ifn }; hint(); draw(); return; }
+  const r = E.withLogs(topo, () => E.addLink(topo, pend.a, pend.ai, id, ifn));
+  if (typeof r.r === 'string') toast(r.r); else { spread(r.logs); curLab = curLab; save(); }
+  pend = null; hint(); draw(); renderCon();
+}
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea')) return;
+  if (e.key === 'Escape') { if (pend) { pend = null; hint(); draw(); } hidePop(); closeDlg(); }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && sel && $('#dlg').hidden) { e.preventDefault(); delSel(); }
+});
+
+// consoles
+function banner(d) { return d.type === 'pc' ? ['', 'Welcome to Virtual PC Simulator, version 0.8 (mini)', "Press '?' to get help.", ''] : ['', d.hostname + ' con0 is now available', '', 'Press RETURN to get started.', '']; }
+function con(id) { if (!cons.has(id)) cons.set(id, { s: E.newSession(), buf: banner(E.byId(topo, id)), hist: [], hi: -1 }); return cons.get(id); }
+function spread(logs) { for (const [id, lines] of logs) if (E.byId(topo, id)) con(id).buf.push(...lines); }
+const cin = $('#cin'), out = $('#out'), term = $('#term');
+const narrow = matchMedia('(max-width:900px)');
+function openCon(id) {
+  con(id); if (!tabs.includes(id)) tabs.push(id); active = id; renderCon();
+  if (narrow.matches) $('#con').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  cin.focus({ preventScroll: true });
+}
+function closeTab(id) { tabs = tabs.filter(x => x !== id); if (active === id) active = tabs[tabs.length - 1] || null; }
+function renderCon() {
+  tabs = tabs.filter(id => E.byId(topo, id)); if (active && !E.byId(topo, active)) active = tabs[tabs.length - 1] || null;
+  $('#tabs').innerHTML = tabs.map(id => `<button class="${id === active ? 'on' : ''}" data-id="${id}"><span>${esc(E.byId(topo, id).hostname)}</span><i data-x="1" aria-label="閉じる">×</i></button>`).join('');
+  const has = !!active; term.hidden = !has; $('#keys').hidden = !has; $('#empty').hidden = has;
+  if (!has) return;
+  const c = con(active); if (c.buf.length > 1500) c.buf.splice(0, c.buf.length - 1500);
+  out.textContent = c.buf.join('\n') + '\n';
+  $('#pr').textContent = E.prompt(E.byId(topo, active), c.s);
+  term.scrollTop = term.scrollHeight;
+}
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (e.target.dataset.x) closeTab(b.dataset.id); else active = b.dataset.id; renderCon(); if (active) cin.focus({ preventScroll: true }); });
+term.addEventListener('click', () => { if (!getSelection().toString()) cin.focus({ preventScroll: true }); });
+function runLine(line) {
+  if (!active) return; const d = E.byId(topo, active), c = con(active);
+  c.buf.push(E.prompt(d, c.s) + line);
+  if (line.trim()) { c.hist.push(line); if (c.hist.length > 200) c.hist.shift(); } c.hi = -1;
+  const r = E.exec(topo, d, c.s, line);
+  c.buf.push(...r.out); spread(r.logs);
+  save(); draw(); renderSel(); renderCon();
+}
+function doHelp(body) { if (!active) return; const d = E.byId(topo, active), c = con(active); c.buf.push(E.prompt(d, c.s) + body + '?', ...E.help(topo, d, c.s, body)); renderCon(); cin.value = body; cin.setSelectionRange(body.length, body.length); }
+function doTab() { if (!active) return; const d = E.byId(topo, active), r = E.complete(topo, d, con(active).s, cin.value); if (r != null) cin.value = r; }
+function hist(k) { if (!active) return; const c = con(active), h = c.hist; if (!h.length) return; if (c.hi < 0) c.hi = h.length; c.hi = clamp(c.hi + k, 0, h.length); cin.value = c.hi >= h.length ? '' : h[c.hi]; }
+cin.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter') { e.preventDefault(); const v = cin.value; cin.value = ''; runLine(v); }
+  else if (e.key === 'Tab') { e.preventDefault(); doTab(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); hist(-1); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); hist(1); }
+  else if ((e.key === 'z' || e.key === 'Z') && e.ctrlKey) { e.preventDefault(); endKey(); }
+});
+cin.addEventListener('input', () => { const i = cin.value.indexOf('?'); if (i >= 0) doHelp(cin.value.slice(0, i)); });
+function endKey() { if (!active) return; const s = con(active).s; if (/config|if|router|vlan/.test(s.mode)) { cin.value = ''; runLine('end'); } }
+$('#keys').addEventListener('pointerdown', e => { if (e.target.closest('button')) e.preventDefault(); });
+$('#keys').addEventListener('click', e => {
+  const k = e.target.closest('button'); if (!k) return;
+  ({ tab: doTab, q: () => doHelp(cin.value), up: () => hist(-1), down: () => hist(1), end: endKey, clr: () => { if (active) { con(active).buf = []; renderCon(); } } })[k.dataset.k]();
+});
+
+// dialogs
+function dlg(html, wire) { $('#dlgb').innerHTML = html; $('#dlg').hidden = false; wire($('#dlgb')); }
+function closeDlg() { $('#dlg').hidden = true; }
+$('#dlg').addEventListener('click', e => { if (e.target.id === 'dlg' || e.target.dataset.close) closeDlg(); });
+function confirmBox(title, msg, ok, fn) { dlg(`<h3>${title}</h3><p>${msg}</p><div class="row"><button data-close="1">やめる</button><button class="on" id="dOk">${ok}</button></div>`, b => { b.querySelector('#dOk').onclick = () => { closeDlg(); fn(); }; }); }
+function replaceTopo(t, lab) { topo = t; curLab = lab || null; cons.clear(); tabs = []; active = null; sel = null; pend = null; save(); setMode('move'); renderSel(); renderCon(); }
+$('#bNew').onclick = () => confirmBox('空のキャンバスにしますか', 'いまの機器と配線、設定はすべて消えます。残したいときは先に「書き出し」でコピーしてください。', '空にする', () => replaceTopo(E.newTopo()));
+$('#bExp').onclick = () => {
+  const j = JSON.stringify(JSON.parse(E.serialize(topo)), null, 1);
+  dlg(`<h3>構成を書き出す</h3><p>機器・配線・設定をまとめた JSON です。コピーしてメモや別の端末に貼っておけます。</p><textarea readonly id="dTx"></textarea><div class="row"><span id="dSt"></span><button data-close="1">閉じる</button><button class="on" id="dCp">コピー</button></div>`, b => {
+    b.querySelector('#dTx').value = j;
+    b.querySelector('#dCp').onclick = () => { navigator.clipboard.writeText(j).then(() => { b.querySelector('#dSt').textContent = 'コピーしました'; }, () => { const t = b.querySelector('#dTx'); t.focus(); t.select(); b.querySelector('#dSt').textContent = '選択したので Ctrl+C（長押し）でコピーしてください'; }); };
+  });
+};
+$('#bImp').onclick = () => dlg(`<h3>構成を読み込む</h3><p>書き出した JSON を貼るか、ファイルを選んでください。いまの構成は置きかわります。</p><textarea id="dTx" placeholder='{"v":1,"devices":[...]}'></textarea><input type="file" id="dF" accept=".json,application/json,text/plain"><div class="row"><span id="dSt"></span><button data-close="1">やめる</button><button class="on" id="dGo">読み込む</button></div>`, b => {
+  b.querySelector('#dF').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(t => { b.querySelector('#dTx').value = t; }); };
+  b.querySelector('#dGo').onclick = () => { try { const t = E.deserialize(b.querySelector('#dTx').value); closeDlg(); replaceTopo(t); toast('読み込みました'); } catch (err) { b.querySelector('#dSt').textContent = '読み込めませんでした: ' + (err instanceof SyntaxError ? 'JSON として読めません' : err.message); } };
+});
+
+// labs
+$('#labs').innerHTML = E.LABS.map(l => `<article class="lab"><span class="lv">${l.level}</span><h3>${l.title}</h3><ul>${l.goal.map(g => `<li>${g}</li>`).join('')}</ul>` +
+  `<details><summary>答えのコマンドを見る</summary><pre>${l.answer.map(([n, c]) => '! ' + n + '\n' + c.join('\n')).join('\n\n')}</pre></details>` +
+  `<div class="row"><button data-lab="${l.id}">このラボを開く</button><button data-ans="${l.id}">答えを流し込む</button></div></article>`).join('');
+$('#labs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const lab = E.LABS.find(l => l.id === (b.dataset.lab || b.dataset.ans)); if (!lab) return;
+  if (b.dataset.lab) confirmBox('「' + lab.title + '」を開きますか', 'いまの機器と配線、設定は置きかわります。残したいときは先に「書き出し」でコピーしてください。', '開く', () => { replaceTopo(lab.build(), lab.id); scrollTo({ top: 0, behavior: 'smooth' }); toast('ラボを開きました。機器をダブルクリックしてコンソールへ'); });
+  else {
+    if (curLab !== lab.id) { toast('先にこのラボを開いてください'); return; }
+    let last = null;
+    for (const [n, cmds] of lab.answer) { const r = E.runScript(topo, n, cmds); if (!r.dev) continue; const c = con(r.dev.id); c.buf.push(...r.out); c.s = r.s; spread(r.logs); if (!tabs.includes(r.dev.id)) tabs.push(r.dev.id); last = r.dev.id; }
+    active = last; save(); draw(); renderCon(); scrollTo({ top: 0, behavior: 'smooth' }); toast('答えを入れました。コンソールで結果を確かめられます');
+  }
+});
+new ResizeObserver(() => { if (!$('#pop').hidden) hidePop(); }).observe(stage);
+hint(); draw(); renderCon();
+}
+</script>
+</body>
+</html>
