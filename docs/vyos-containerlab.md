@@ -191,7 +191,7 @@ claude mcp add nirvana-vyos -- python -m tools.vyos_mcp
 | `NIRVANA_VYOS_CHANGES` | `vyos_changes.json` | 変更案を置くファイル(MCP の窓口とニルバーナで共有) |
 | `NIRVANA_VYOS_TIMEOUT` | `30` | 秒 |
 
-管理ネットワーク `172.30.36.0/24` は、AI コマンドラボ(`iac/ai-command-lab/` の 172.30.30〜35。iol-switch は
+管理ネットワーク `172.30.36.0/24` は、AI コマンドラボ(`iac/ai-command-lab/` の 172.30.30〜35・40。iol-switch は
 172.30.33)と重ならないようにしてあります。以前は 172.30.33 で iol-switch とぶつかっていました。
 すでに古い定義で立てていた場合は `containerlab destroy` してから立て直し、`./iac/vyos-lab/inventory.sh` を
 もう一度実行してください。
