@@ -210,27 +210,93 @@ PR #97 の `.netlab/inventory.json` も同じ形なので、そちらのラボ�
 
 ## 確かめたこと・まだのこと
 
-**この開発環境では本物の VyOS をまだ動かしていません**(VyOS のイメージを取ってこられず、containerlab も
-動かせないため)。代わりに、VyOS の HTTP API と同じ形で答える偽のサーバー(`tools/vyos_fake_api.py`)と、
-偽の SSH を相手に確かめました。
+### 本物の VyOS で確かめた(2026-12-15)
 
-確かめたこと:
+VyOS 公式のコンテナ **VyOS 1.3.0-epa2**(Docker Hub の `vyos/vyos:1.3-epa2`。この環境では Docker Hub が
+混んでいたので同じものを `mirror.gcr.io` から取得)を docker で起動し、ニルバーナの API と MCP の窓口から
+操作しました。VyOS 1.5 Stream の ISO は、この開発環境から VyOS のサイトに届かず使えていません。
 
-- 自動テスト 72 件(`tests/test_vyos_containerlab.py`): show/設定の振り分け、inventory.json の読み方、
-  HTTP API に送るフォームの形(`data` と `key`)、鍵違い、偽の VyOS 相手の 変更案 → 承認 → 入れる → 元に戻す、
-  VyOS が断ったときの表示、SSH で送るコマンド(`vyatta-op-cmd-wrapper`・`vbash` のスクリプト)、
-  画面の API、AI の案(AI はモック)、MCP の窓口。
-- 実際にニルバーナを起動し、偽の VyOS 相手に画面を操作(Playwright、上の画像)。
-- 承認の抜け道を塞いだあと(2026-12-15): MCP の窓口と端末の承認を本物の別プロセスとして起動し、
-  AI 役が `apply_config` を呼ぶと「道具 apply_config はありません」、`request_apply` は「人の承認待ちです」で
-  装置は変わらず、パイプで流した `approve` は「端末で実行してください」で断られることを確かめました。
-  変更案は別プロセスのニルバーナからも「承認待ち」に見えます(自動テスト)。
+| 試したこと | 経路 | 結果 |
+|---|---|---|
+| つながるか試す | HTTP API・SSH | ○ 版 `VyOS 1.3.0-epa2`・ホスト名が両方で出る |
+| show version / interfaces / ip route / configuration commands | HTTP API・SSH | ○ 本物の出力。設定のパスワード・API の鍵は `****` |
+| ping / traceroute | SSH | ○ `2 received, 0% packet loss` |
+| 変更案 → 承認なしで入れる | /vyos の API | ○ 「承認(approve)が無いので入れません」で断る |
+| 変更案 → 承認して入れる(保存も) | HTTP API・SSH | ○ static route と host-name が入り、`/config/config.boot` にも保存 |
+| 元に戻す | HTTP API・SSH | ○ 入れる前の設定に戻る(下の直し 1 のあと) |
+| MCP: 知らない引数・`apply_config`・`request_apply` に `approve` | MCP の窓口 | ○ すべて断り、装置は変わらない |
+| MCP: `request_apply` → 人が端末で承認 → `get_change` | MCP の窓口と端末 | ○ 頼んだ時点では装置は変わらず、人が ID を打ち直したときだけ入る。パイプからは断る |
+| MCP: `request_rollback` → 人が /vyos で戻す | MCP とニルバーナ | ○ ニルバーナの承認待ちに「戻してほしい」と出て、戻すと元どおり |
+| わざと断られる変更(next-hop の無い static route) | HTTP API・SSH | ○ VyOS の断りの文がそのまま出る(下の直し 2) |
+
+本物で初めて分かり、直したこと:
+
+1. **元に戻すと VyOS に断られた。** 足した static route を戻すとき、葉の `next-hop` だけを delete していたため、
+   VyOS が「next-hop か blackhole が要る」で commit を断った。入れる前に無かった節ごと(例: `protocols static route`)
+   delete するようにした。
+2. **断られた変更でも一部が入っていた。** VyOS は節ごとに commit するので、`host-name` と壊れた static route を
+   一度に入れると、host-name だけ入って static route は断られる。以前はこれを「失敗」とだけ記録して戻せなかった。
+   今は入れる前と後の設定を比べ、変わっていれば **partial(一部だけ入った)** として承認待ちに出し、
+   「元に戻す」で入れる前の設定に戻せる。
+3. **「つながるか試す」で HTTP API が失敗と出た。** `GET /info` は新しめの版にしか無く、1.3 では 404 だった。
+   無いときは `show version` とホスト名の読み出しで代わりに調べる。SSH の版も 1 語だけ(`VyOS`)しか
+   読めていなかったのを直した。
+
+この開発環境だけの事情で手を入れたところ(WSL2 では要らない見込み、未確認):
+
+- この環境のカーネルに IPv6 が無いため、VyOS の nginx が `[::]` で待ち受けられず HTTP API が上がらなかった。
+  コンテナの中の `/usr/share/vyos/templates/https/nginx.default.tmpl` から `listen [::]` の行を消した。
+- コンテナには HTTPS の自己署名証明書が無かったので `make-ssl-cert generate-default-snakeoil` で作った。
+- `eth0` の設定と dummy インタフェースは、IPv6 と dummy のカーネル機能が無く commit できないので使わなかった。
+- 公式の 1.4-rolling(2021-12)のコンテナも試したが、この環境では commit のたびに
+  「Failed to generate committed config」になり使えなかった。
 
 まだ確かめていないこと(WSL2 で試してほしいこと):
 
-- 本物の VyOS 1.5 で HTTP API・SSH が上のとおり答えるか(特に `show` の結果と、設定を入れたときの返事)。
+- VyOS 1.5 Stream(containerlab の `vyosnetworks_vyos`)。1.3 と API の形は同じだったが、1.5 の出力の違いは未確認。
 - containerlab の証明書(`NIRVANA_VYOS_CA`)で https の確認が通るか。
-- ping・traceroute(SSH)。偽の VyOS には SSH が無いので「つながるか試す」で SSH は失敗と出ます。
+- `/vyos` の「承認待ち」の欄の見た目(この環境にブラウザが無く、画面の API と JavaScript の文法だけ確認)。
+
+### ISO が無くても本物の VyOS で試す(WSL2)
+
+containerlab を使わず、VyOS 公式の 1.3 のコンテナで試せます(上で確かめた方法)。
+
+```bash
+docker network create --subnet 172.30.36.0/24 vyosnet
+docker run -d --name vy1 --hostname vy1 --privileged --network vyosnet --ip 172.30.36.11 \
+  -v /lib/modules:/lib/modules:ro vyos/vyos:1.3-epa2 /sbin/init
+sleep 40                                     # 起動を待つ
+docker exec vy1 make-ssl-cert generate-default-snakeoil --force-overwrite
+cat > /tmp/vy.sh <<'X'
+#!/bin/vbash
+source /opt/vyatta/etc/functions/script-template
+configure
+set service ssh
+set service https api keys id nirvana key admin
+commit
+save
+exit
+X
+docker cp /tmp/vy.sh vy1:/tmp/vy.sh && docker exec vy1 chmod 755 /tmp/vy.sh
+docker exec vy1 sg vyattacfg -c /tmp/vy.sh
+
+# ニルバーナ(リポジトリのフォルダで)。1.3 のログインは vyos / vyos
+NIRVANA_VYOS_NODES=vy1=172.30.36.11 NIRVANA_VYOS_USER=vyos NIRVANA_VYOS_PASSWORD=vyos \
+NIRVANA_VYOS_API_KEY=admin NETLAB_AUTH_DISABLE=1 python app.py
+```
+
+`http://localhost:8000/vyos` で「つながるか試す」が 2 つとも「つながりました」になれば準備完了です。
+HTTP API が上がらないときは `docker exec vy1 journalctl -u nginx` を見てください(この開発環境では IPv6 が無いのが原因でした)。
+片付けは `docker rm -f vy1 && docker network rm vyosnet`。
+
+### 偽の VyOS で確かめたこと(2026-12-14〜15)
+
+- 自動テスト(`tests/test_vyos_containerlab.py`): show/設定の振り分け、inventory.json の読み方、
+  HTTP API に送るフォームの形(`data` と `key`)、鍵違い、変更案 → 承認 → 入れる → 元に戻す、
+  VyOS が断ったとき・一部だけ入ったとき、`/info` の無い版、SSH で送るコマンド、画面の API、AI の案(AI はモック)、
+  MCP の窓口。偽の VyOS は、本物で分かった振る舞い(値が 1 つの葉は置き換わる・節ごとの commit・`/info` が無い版)を
+  まねるようにした。
+- 承認の抜け道を塞いだあと: MCP の窓口と端末の承認を本物の別プロセスとして起動して確認。
 
 ### 偽の VyOS で試すとき(VyOS が無くても画面を見られる)
 
