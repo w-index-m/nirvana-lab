@@ -28,7 +28,11 @@ KIND ?= slow
 NODE ?= f1
 IF   ?= eth1
 
-.PHONY: help up reset down status save graph devices images check gnmi vyos-image netem netem-show netem-clear
+# make uplink-bgp で使う(例: make uplink-bgp PEER=192.168.1.1 PEER_AS=65001)
+PEER    ?=
+PEER_AS ?=
+
+.PHONY: help up reset down status save graph devices images check gnmi vyos-image netem netem-show netem-clear uplink-up uplink-down uplink-show uplink-bgp
 
 help:    ## このヘルプ
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -81,3 +85,16 @@ netem-show: ## 今入っている遅延・ロス(全ノード)
 
 netem-clear: ## 遅延・ロスを外す(例: make netem-clear NODE=f1 IF=eth1)
 	CLAB="$(CLAB)" ./netem.sh clear $(NODE) $(IF) $(TOPO)
+
+uplink-up: ## WSL2 側で外の実機への道をつなぐ(uplink.clab.yml を起動したあと)
+	./uplink.sh up
+
+uplink-down: ## uplink-up で足したものを外す
+	./uplink.sh down
+
+uplink-show: ## 外とのつなぎの様子(経路・NAT・BGP)
+	./uplink.sh show
+
+uplink-bgp: ## edge から実機へ BGP を張る(例: make uplink-bgp PEER=192.168.1.1 PEER_AS=65001)
+	@test -n "$(PEER)" -a -n "$(PEER_AS)" || { echo "PEER=<実機の IP> PEER_AS=<実機の AS> を付けてください"; exit 1; }
+	./uplink.sh bgp $(PEER) $(PEER_AS)

@@ -34,6 +34,7 @@ flowchart LR
 | `srl-gnmi.clab.yml` | SR Linux と FRR の eBGP。SR Linux の状態を gNMI で読む | s1 ─BGP─ f1 | なし(どちらも無料で pull) |
 | `monitor.clab.yml` | `srl-gnmi` と同じ 2 台に、監視の部品(Prometheus・Grafana・Loki ほか)を足す | s1 ─BGP─ f1 + 監視 6 個 | なし(すべて無料で pull) |
 | `ids.clab.yml` | 攻撃役・Suricata(検知)・サーバー役を FRR 1 台の前後に置く | atk ─ ids ─ r1 ─ srv | なし(すべて無料で pull) |
+| `uplink.clab.yml` | ラボの外の実機(手元のルータ・スイッチ)と WSL2 経由でつなぐ。edge(FRR)と実機で eBGP | pc ─ edge ─ WSL2 ─ 実機 | なし(すべて無料で pull) |
 
 どのひな形も、管理網(Ethernet0/0・eth0 がつながる網)の IP を固定しています。ひな形ごとに網を分けているので、2 つ同時に立ててもぶつかりません。
 
@@ -47,6 +48,7 @@ flowchart LR
 | `srl-gnmi` | 172.30.35.0/24 | s1(SR Linux).11 / f1(FRR).31 |
 | `monitor` | 172.30.40.0/24 | s1 .11 / f1 .31 / gnmic .101 / prometheus .102 / snmp .103 / loki .104 / alloy .105 / grafana .106 |
 | `ids` | 172.30.41.0/24 | r1(FRR).31 / atk .51 / ids .52 / srv .53 |
+| `uplinklab` | 172.30.42.0/24 | edge(FRR).31 / pc .51 |
 
 機器の最初の設定はフォルダ(`ailab/` など)に入っています。IOL は `*.partial.cfg` で、containerlab が入れる基本の設定(管理 IP・`admin` ユーザ・SSH)の**後ろに足されます**。中身はループバック・配線した IF の IP・OSPF(または VLAN)だけです。
 
@@ -71,6 +73,8 @@ flowchart LR
 | VyOS のイメージを ISO から作る | `make vyos-image ISO=~/vyos-….iso` |
 | SR Linux の BGP の状態を gNMI で読む | `make gnmi`(`srl-gnmi` を立てた後) |
 | リンクに遅延・ロスを入れる / 見る / 外す | `make netem KIND=slow NODE=f1 IF=eth1` / `make netem-show` / `make netem-clear NODE=f1 IF=eth1` |
+| 外の実機につなぐ口を開ける / 閉じる / 見る | `make uplink-up` / `make uplink-down` / `make uplink-show`(`uplink.clab.yml` を立てた後) |
+| 実機と BGP をつなぐ | `make uplink-bgp PEER=<実機の IP> PEER_AS=<実機の AS>` |
 
 自分で作った IOL のイメージ名が既定(`vrnetlab/cisco_iol:17.16.01a` / `vrnetlab/cisco_iol:L2-17.16.01a`)と違うときは、名前を渡します。`down` のときも同じ名前を渡してください(containerlab は片付けのときもトポロジを読み直します)。
 
@@ -352,6 +356,93 @@ make down TOPO=frr-triangle.clab.yml
 
 - containerlab の新しい版では、トポロジの YAML の線(links)に直接 netem を書けるようになりました(2026-11 に取り込み)。まだ番号付きの版で出ていないため、このひな形では使わず、どの版でも動く `containerlab tools netem` にしました。
 
+## 外の実機とつなぐ(uplink.clab.yml)
+
+ラボ(WSL2 の中のコンテナ)と、手元にある本物のルータやスイッチを 1 本の道でつなぎます。ラボ側の出口役は FRR 1 台(edge)で、実機とは eBGP で経路をやりとりします。
+
+```mermaid
+flowchart LR
+  pc["pc\n10.0.98.10"] -- "eth1 ↔ eth2\n10.0.98.0/24" --> edge["edge(FRR)\nAS 65098\n10.0.99.2"]
+  edge -- "eth1 ↔ clab-uplink\n10.0.99.0/30" --> wsl["WSL2\n10.0.99.1\n(NAT で外へ)"]
+  wsl -- "Windows の LAN" --> real["実機\n(例: AS 65001)"]
+```
+
+- ラボの中から実機へ向かう通信は、WSL2 で **NAT**(送り元を Windows の IP に書き換え)されて出ていきます。実機からは「Windows の PC から来た」ように見えます。
+- そのため、**実機から BGP を張りに来ることはできません**。ラボ(edge)から張りに行き、実機側は「待つだけ(passive)」にします。
+
+| つなぎ方 | 中身 | このひな形 |
+| --- | --- | --- |
+| `host:clab-uplink`(既定) | edge の線の片方を WSL2 そのものに出す。WSL2 から先は NAT | これを使う |
+| WSL2 のミラーモード | WSL2 が Windows と同じ IP を持つ。外から WSL2 へ届きやすくなる | 下の「外から入ってくる通信」 |
+| `macvlan:` | コンテナを LAN に直接出す | WSL2 では動かないことが多い(下) |
+| vxlan(`vxlan-stitch`) | 別の Linux とトンネルでつなぐ | 参考のみ(下) |
+
+### 動かし方(WSL2)
+
+```bash
+make up TOPO=uplink.clab.yml        # edge と pc を立てる(sudo が要ります)
+make uplink-up                      # WSL2 側: IP・転送・NAT・ファイアウォールの許可
+make uplink-bgp PEER=192.168.1.254 PEER_AS=65001   # 実機の IP と AS
+make uplink-show                    # WSL2 の経路・NAT と、edge の BGP の様子
+docker exec clab-uplinklab-pc ping -c 3 192.168.1.254   # pc → 実機
+```
+
+片付けは `make uplink-down` のあと `make down TOPO=uplink.clab.yml` です。`UPLINK_DRY=1 ./uplink.sh up` で、実際には入れずに打つコマンドだけ表示します。WSL2 の外へ出る口(既定は WSL2 の既定経路の口、ふつうは `eth0`)を変えるときは `WAN_IF=eth1 make uplink-up` のように渡します。
+
+### 実機側の設定(Cisco IOS の例)
+
+Windows の LAN 側の IP が `192.168.1.10`、実機が `192.168.1.254`(AS 65001)の例です。ラボからの BGP は NAT で Windows の IP から来るので、相手(neighbor)には **Windows の IP** を書き、自分からは張りに行かない(passive)ようにします。
+
+```
+router bgp 65001
+ neighbor 192.168.1.10 remote-as 65098
+ neighbor 192.168.1.10 transport connection-mode passive
+ neighbor 192.168.1.10 ebgp-multihop 4
+ address-family ipv4
+  network 192.168.50.0 mask 255.255.255.0
+  neighbor 192.168.1.10 activate
+```
+
+- `ebgp-multihop` は、返事が Windows の NAT と WSL2 を通って edge に届くまでの段数の分です(edge 側も `make uplink-bgp` で 8 にしています)。
+- ラボの中から、実機の**後ろの網**(上の例の 192.168.50.0/24)へ ping を通すには、BGP で経路を覚えるだけでは足りません。WSL2(と、Windows)がその網への道を知っている必要があります。`make uplink-up` は WSL2 の既定経路をそのまま使うので、実機の後ろの網が Windows の既定経路と違う方向にあるときは、Windows で道を足します(管理者の PowerShell): `route -p add 192.168.50.0 mask 255.255.255.0 192.168.1.254`
+- 実機の IOS が古くて `transport connection-mode passive` が無いときは、その行を省いてもかまいません(実機から張りに来ても NAT で届かず、ラボからの接続だけが通ります)。
+
+### 外から入ってくる通信(実機 → ラボ)
+
+既定の NAT モードでは、実機からラボの中の IP(10.0.98.10 など)へは届きません。ラボ → 実機の向きだけで足りる試験(BGP・ping・traceroute・SNMP の取得)なら、このままで十分です。
+
+逆向きも試したいときは、WSL2 をミラーモードにします。
+
+1. Windows 11 22H2 以降で、`%UserProfile%\.wslconfig` に次を書き、`wsl --shutdown` で WSL2 を止めてから開き直します。
+   ```ini
+   [wsl2]
+   networkingMode=mirrored
+   ```
+2. ミラーモードでは、外から WSL2 へ入る通信を Hyper-V のファイアウォールが止めます。管理者の PowerShell で許可します。
+   `Set-NetFirewallHyperVVMSetting -Name '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -DefaultInboundAction Allow`
+3. 実機に、ラボの網への道を足します(例: `ip route 10.0.98.0 255.255.255.0 192.168.1.10`)。WSL2 の NAT(MASQUERADE)を外すかどうかも合わせて考えます。
+
+**この手順はまだ確かめていません。** ミラーモードはこの作業環境では試せず、Windows の設定に手を入れるので、試すときは自分の PC で一つずつ確かめてください。
+
+### 気をつけること
+
+- **macvlan**: コンテナを LAN に直接出す `macvlan:` は、WSL2 の仮想の LAN では外まで届かないという報告が多く、このひな形では使っていません。
+- **vxlan**: 別の Linux の PC(実機の近くに置いたもの)とトンネルでつなぐなら、containerlab の `vxlan-stitch`(相手の IP・VNI・UDP 4789)が使えます。トンネルの分だけ 50 バイト小さい MTU にする必要があります。ここでは参考として挙げるだけで、ひな形は用意していません。
+- **ポートの転送(portproxy)**: Windows の `netsh interface portproxy` は TCP しか転送しないので、BGP(TCP 179)には使えても ping や SNMP(UDP)には使えません。
+- **Docker Desktop**: containerlab の Windows の説明では、WSL2 の中に Docker を直接入れる形(Docker Desktop を使わない)が前提です。WSL の版は 2.4.4 以降。
+- **管理網**: `uplinklab` の管理網は 172.30.42.0/24 で、ほかのひな形とは重なりません。ラボの網(10.0.98.0/24・10.0.99.0/30)が手元の LAN と重なるときは、`uplink.clab.yml`・`uplink/edge.frr.conf`・`uplink.sh` の 3 つを同じように書き換えます(3 つが合っているかは試験で見ています)。
+
+### 確かめたこと・まだのこと
+
+- 作業環境で、Docker のコンテナを WSL2 役と実機役(FRR)に見立てて同じつなぎ方を組み、次を確かめました。
+  - edge → 実機の eBGP が Established になり、経路をやりとりすること。
+  - pc → 実機の ping が通ること。実機の後ろの網へは、WSL2 役に道を足したあとで通ること。
+  - 実機 → ラボの向きは NAT のため届かないこと(予想どおり)。
+  - `uplink.sh down` で、足したもの(IP・経路・NAT・ファイアウォールの許可)が全部消えること。
+- 途中で見つけて直したこと: containerlab のコンテナでは、FRR に書いた既定経路(`ip route 0.0.0.0/0`)が管理網の既定経路に負けて使われません。edge の起動時に `ip route replace default via 10.0.99.1 dev eth1 onlink` を入れるようにしました。また、既定経路しか道が無い相手との eBGP は「Waiting for NHT」のまま張れないので、`ip nht resolve-via-default` を入れています。
+- トポロジは `make check` と containerlab の公式のスキーマで OK、`uplink.sh` の打つコマンドは `UPLINK_DRY=1` で確かめ、試験(`tests/test_ai_command_lab.py`)に入れました。
+- **まだのこと**: 本物の WSL2 での `make up`・`make uplink-up`、本物のルータとの BGP、ミラーモードでの逆向きの通信。
+
 ## VyOS・SR Linux でできること(BGP・OSPF・SNMP・gNMI)
 
 | やりたいこと | IOL | VyOS | SR Linux | FRR |
@@ -387,8 +478,8 @@ VyOS の欄は、VyOS の設定の定義(GitHub の `vyos/vyos-1x` の `interfac
 
 **確かめたこと(このリポジトリの作業環境で):**
 
-- 7 つのトポロジを `make check` 相当(`netlab_inventory.py --check`)で確かめ、すべて OK。IF 名の書き方(IOL は `Ethernet<スロット>/<ポート>`・FRR と VyOS は `eth1` から・SR Linux は `e1-1`)、管理 IP が網の中か・重なりが無いか、L2 版のイメージと `type: l2` が合っているか、最初の設定のファイルがあるか、を見ています。
-- containerlab の公式のスキーマ(`schemas/clab.schema.json`、2026-12-14 時点)でも 6 つとも OK。わざと間違えた書き方は検出されることも確かめました。
+- 9 つのトポロジを `make check` 相当(`netlab_inventory.py --check`)で確かめ、すべて OK。IF 名の書き方(IOL は `Ethernet<スロット>/<ポート>`・FRR と VyOS は `eth1` から・SR Linux は `e1-1`)、管理 IP が網の中か・重なりが無いか、L2 版のイメージと `type: l2` が合っているか、最初の設定のファイルがあるか、を見ています。
+- containerlab の公式のスキーマ(`schemas/clab.schema.json`、2026-12-14 時点)でも 9 つとも OK。わざと間違えた書き方は検出されることも確かめました。
 - `containerlab inspect --format json` の形(ラボ名 → 機器の配列、`ipv4_address` は `172.20.20.4/24` のように `/24` 付き)は containerlab のソースで確かめ、その形から機器の一覧を作る試験を `tests/test_ai_command_lab.py` に入れています。
 
 - VyOS の `v1.config.boot` は Go のテンプレートとして展開でき(containerlab と同じ書き方)、括弧の数が合うことを確かめました。使った項目(IF のアドレス・OSPF の area と network・BGP の system-as・neighbor・SNMP の community)は `vyos/vyos-1x` の設定の定義にあります。
@@ -418,3 +509,4 @@ VyOS の欄は、VyOS の設定の定義(GitHub の `vyos/vyos-1x` の `interfac
 - 遅延・ロス: [containerlab: tools netem set](https://containerlab.dev/cmd/tools/netem/set/) / [reset](https://containerlab.dev/cmd/tools/netem/reset/) / [show](https://containerlab.dev/cmd/tools/netem/show/)(出ていく側だけ、入れ直すと置き換わる)、YAML で書けるようにした変更 [srl-labs/containerlab#3595](https://github.com/srl-labs/containerlab/pull/3595)、WSL2 のカーネルの設定 [microsoft/WSL2-Linux-Kernel の config-wsl](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.18.y/arch/x86/configs/config-wsl)(`CONFIG_NET_SCH_NETEM=m`)、読み込めるモジュールが増えた話 [microsoft/WSL#11837](https://github.com/microsoft/WSL/issues/11837)
 - [containerlab: FRR](https://containerlab.dev/manual/kinds/frr/) / [inspect](https://containerlab.dev/cmd/inspect/) / [Windows(WSL)](https://containerlab.dev/windows/)
 - [Microsoft: WSL の詳細設定(.wslconfig)](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)
+- 外の実機とつなぐ: [containerlab: リンクの種類(`host`・`macvlan`・`mgmt-net`)](https://containerlab.dev/manual/network/)、[vxlan-stitch](https://containerlab.dev/manual/multi-node/)、[Microsoft: WSL のネットワーク(NAT・ミラーモード、Hyper-V のファイアウォール)](https://learn.microsoft.com/en-us/windows/wsl/networking)、ミラーモードで外から入れない件 [microsoft/WSL#10535](https://github.com/microsoft/WSL/issues/10535)、WSL2 の macvlan [Docker Community Forums 149534](https://forums.docker.com/t/149534)、FRR の [`ip nht resolve-via-default`](https://docs.frrouting.org/en/latest/zebra.html)

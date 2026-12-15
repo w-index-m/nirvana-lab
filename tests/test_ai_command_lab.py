@@ -24,7 +24,7 @@ def test_templates_exist():
     names = {p.name for p in TOPOS}
     assert {"ailab.clab.yml", "frr-triangle.clab.yml", "iol-pair.clab.yml",
             "iol-switch.clab.yml", "vyos-mix.clab.yml", "srl-gnmi.clab.yml",
-            "monitor.clab.yml", "ids.clab.yml"} <= names
+            "monitor.clab.yml", "ids.clab.yml", "uplink.clab.yml"} <= names
 
 
 @pytest.mark.parametrize("path", TOPOS, ids=lambda p: p.name)
@@ -403,3 +403,86 @@ def test_netem_make_targets():
     # 例に出したノードと IF が三角形のラボにあること
     tri = (LAB / "frr-triangle.clab.yml").read_text(encoding="utf-8")
     assert '["f1:eth1", "f2:eth1"]' in tri
+
+
+UPLINK = LAB / "uplink.sh"
+
+
+def _uplink(*args, **env):
+    import subprocess
+    return subprocess.run(["sh", str(UPLINK), *args], capture_output=True, text=True,
+                          env=dict(os.environ, UPLINK_DRY="1", WAN_IF="eth0", **env))
+
+
+def test_host_endpoint_is_allowed_but_checked(tmp_path):
+    base = """name: t
+topology:
+  nodes:
+    a:
+      kind: linux
+      image: alpine:3
+  links:
+    - endpoints: ["a:eth1", "%s"]
+"""
+    ok = tmp_path / "ok.clab.yml"
+    ok.write_text(base % "host:clab-uplink")
+
+    def link_errs(path):
+        return [e for e in ni.check_topology(ni.load_topology(path, env={}), tmp_path)
+                if e.startswith("リンク")]
+    assert link_errs(ok) == []
+    for bad in ("host:", "host:this-name-is-too-long"):
+        p = tmp_path / "bad.clab.yml"
+        p.write_text(base % bad)
+        assert link_errs(p), bad
+
+
+def test_uplink_up_down_dry_run():
+    up = _uplink("up")
+    assert up.returncode == 0, up.stderr
+    assert "ip addr replace 10.0.99.1/30 dev clab-uplink" in up.stdout
+    assert "ip route replace 10.0.98.0/24 via 10.0.99.2 dev clab-uplink" in up.stdout
+    assert "-s 10.0.98.0/24 -o eth0 -m comment --comment ailab-uplink -j MASQUERADE" in up.stdout
+    assert "-I DOCKER-USER -i clab-uplink" in up.stdout
+    down = _uplink("down")
+    assert down.returncode == 0, down.stderr
+    # up で足した規則を同じ形で外すこと
+    added = [ln.replace(" -I ", " -D ") for ln in up.stdout.splitlines() if ln.startswith("iptables")]
+    removed = [ln for ln in down.stdout.splitlines() if ln.startswith("iptables")]
+    assert sorted(added) == sorted(removed)
+    assert "ip route del 10.0.98.0/24" in down.stdout
+
+
+def test_uplink_bgp_dry_run_and_errors():
+    r = _uplink("bgp", "192.168.1.1", "65001")
+    assert r.returncode == 0, r.stderr
+    for part in ("docker exec clab-uplinklab-edge vtysh", "ip nht resolve-via-default",
+                 "router bgp 65098", "neighbor 192.168.1.1 remote-as 65001",
+                 "neighbor 192.168.1.1 ebgp-multihop 8", "network 10.0.98.0/24"):
+        assert part in r.stdout
+    assert _uplink("bgp", "192.168.1.1", "abc").returncode == 2
+    assert _uplink("bgp", "192.168.1.1").returncode == 2
+    assert _uplink().returncode == 2
+
+
+def test_uplink_addresses_agree():
+    import yaml
+    topo = yaml.safe_load((LAB / "uplink.clab.yml").read_text(encoding="utf-8"))
+    edge = topo["topology"]["nodes"]["edge"]
+    assert ["edge:eth1", "host:clab-uplink"] in [ln["endpoints"] for ln in topo["topology"]["links"]]
+    # edge の既定経路は WSL2 側(uplink.sh の HOST_IP)へ向けること
+    assert any("default via 10.0.99.1 dev eth1" in c for c in edge["exec"])
+    frr = (LAB / edge["startup-config"]).read_text(encoding="utf-8")
+    assert "ip address 10.0.99.2/30" in frr and "ip address 10.0.98.1/24" in frr
+    assert "ip nht resolve-via-default" in frr
+    sh = UPLINK.read_text(encoding="utf-8")
+    assert "HOST_IP=10.0.99.1/30" in sh and "EDGE_IP=10.0.99.2" in sh
+    assert any("10.0.98.10/24" in c for c in topo["topology"]["nodes"]["pc"]["exec"])
+
+
+def test_uplink_make_targets():
+    mk = (LAB / "Makefile").read_text(encoding="utf-8")
+    for target in ("uplink-up:", "uplink-down:", "uplink-show:", "uplink-bgp:"):
+        assert target in mk
+    assert "./uplink.sh bgp $(PEER) $(PEER_AS)" in mk
+    assert os.access(UPLINK, os.X_OK)

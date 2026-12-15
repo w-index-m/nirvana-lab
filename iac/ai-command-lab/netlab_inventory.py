@@ -38,6 +38,11 @@ ACCESS = {
 HELPER_KINDS = {"linux"}
 # containerlab が同じ機器として受け付ける別名
 KIND_ALIAS = {"srl": "nokia_srlinux"}
+# リンクの端に書ける、ノードではない特別な名前(containerlab の短い書き方)
+#   host:<IF>     線の片側を containerlab を動かしている Linux に出す
+#   macvlan:<IF>  Linux の物理 IF に macvlan でつなぐ
+#   mgmt-net:<IF> 管理ネットワークのブリッジにつなぐ
+SPECIAL_ENDPOINTS = {"host", "macvlan", "mgmt-net"}
 
 _ENV_RE = re.compile(r"\$\{(\w+)(?::?[=-]([^}]*))?\}")
 
@@ -191,6 +196,12 @@ def check_topology(topo: dict, base_dir: str | Path = ".") -> list[str]:
             continue
         for ep in ends:
             node, _, intf = ep.partition(":")
+            if node in SPECIAL_ENDPOINTS and node not in topo["nodes"]:
+                if not intf:
+                    errs.append(f"リンク {ep}: {node}: の後ろに Linux 側の IF 名がありません")
+                elif len(intf) > 15:
+                    errs.append(f"リンク {ep}: Linux の IF 名は 15 文字までです({intf})")
+                continue
             if node not in topo["nodes"]:
                 errs.append(f"リンク {ep}: ノード {node} がありません")
                 continue
