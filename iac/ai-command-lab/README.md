@@ -1,6 +1,6 @@
 # AI コマンド実行ラボ(containerlab + Cisco IOL / VyOS / SR Linux)のひな形
 
-Windows の WSL2 の中に containerlab で Cisco IOL(IOS on Linux)・FRR・VyOS・Nokia SR Linux を並べ、AI(Claude Code)に MCP サーバ経由で show を打たせるためのひな形です。考え方は設計メモ [docs/ai-driven-command-lab.md](../../docs/ai-driven-command-lab.md) にあります。
+Windows の WSL2 の中に containerlab で Cisco IOL(IOS on Linux)・FRR・VyOS・Nokia SR Linux を並べ、AI(Claude Code)に MCP サーバ経由で show を打たせるためのひな形です。考え方は設計メモ [docs/ai-driven-command-lab.md](../../docs/ai-driven-command-lab.md) にあります。自分の PC の LLM(Ollama + Qwen)から使う手順は [docs/ollama-local-llm-command-lab.md](../../docs/ollama-local-llm-command-lab.md) です。
 
 > **このリポジトリの作業環境では、containerlab も機器も動かしていません。** IOL のイメージは Cisco の契約が要るためここには無く、VyOS のイメージも ISO から作る必要があり、containerlab も入っていません。確かめたのは「トポロジの書き方」と「機器の一覧を作る部分」だけです(最後の「確かめたこと・まだのこと」)。初めて `make up` するときは、うまく立たない所が出るかもしれません。
 
