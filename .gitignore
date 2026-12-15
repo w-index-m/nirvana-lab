@@ -61,3 +61,6 @@ iac/nirvana-monitoring/lab/.probe_*
 
 # start.sh が依存を入れ終えた印(requirements.txt のハッシュ)
 .deps-installed
+vyos_audit.jsonl
+iac/vyos-lab/.netlab/
+iac/vyos-lab/clab-*/

@@ -1,0 +1,241 @@
+# ニルバーナから containerlab の VyOS を操作する
+
+WSL2 の containerlab で動かす**本物の VyOS** に、ニルバーナの画面(`/vyos`)と AI から
+コマンドを送り、結果を見るための仕組みです。VyOS をまねて作ったもの(エミュレーション)ではありません。
+
+![/vyos の画面(偽の VyOS 相手に、変更案 → 承認 → 入れる まで動かしたところ)](images/vyos-containerlab-page.png)
+
+## 全体の絵
+
+```mermaid
+flowchart LR
+  subgraph PC["Windows の PC"]
+    B["ブラウザ<br>http://localhost:8000/vyos"]
+    subgraph WSL["WSL2 (Ubuntu)"]
+      N["ニルバーナ<br>python app.py"]
+      M["AI 用の窓口<br>python -m tools.vyos_mcp"]
+      subgraph CL["containerlab (docker)"]
+        V1["vy1<br>172.30.33.11"]
+        V2["vy2<br>172.30.33.12"]
+        V1 ---|eth1| V2
+      end
+    end
+  end
+  B --> N
+  N -->|"HTTP API (https)<br>show / 設定"| V1
+  N -->|"SSH<br>ping・traceroute"| V1
+  N --> V2
+  M --> V1
+  M --> V2
+```
+
+- **show で見る**: `show interfaces` などはボタン一つで実行し、すぐ結果が出ます。
+- **設定を変える**: いきなりは入れません。「変更案を作る」→ 中身を確かめて「承認」にチェック →「入れる」。
+  入れたあとは、増えた行・消えた行と「元に戻すときに入れる行」が出て、「元に戻す」で取り消せます。
+- **AI に案を作らせる**: 日本語で頼むと、AI が `set` 行の案を作ります(Groq・Mistral・Ollama のどれかが要ります)。
+  案は変更案の欄に入るだけで、入れるのは人の承認のあとです。
+- **操作の記録**: 誰が・どのノードに・何をしたかを `vyos_audit.jsonl` に 1 行ずつ残し、画面の下に出します。
+
+### 守っていること
+
+| 決まり | 理由 |
+|---|---|
+| 画面から実行できるのは `show`・`ping`・`traceroute` だけ | `configure`・`reboot`・`delete` などを打ち間違えても動かないように |
+| 管理用の `eth0`、HTTP API の鍵、SSH・ログインのパスワードは変えない | ニルバーナからつながらなくなるため |
+| 設定は「変更案 → 承認 → 入れる」の順 | 人が中身を見てから入れるため |
+| つなぐ先はプライベートアドレスだけ(既定) | 間違えて外のサーバーに送らないように(`NIRVANA_VYOS_ALLOW` で変更) |
+| 画面と記録ではパスワード・鍵を `****` に伏せる | 設定の表示に暗号化したパスワードが入るため |
+
+## WSL2 での使い方
+
+前提: WSL2 の Ubuntu に docker と containerlab(0.67 以降)が入っていること。
+このリポジトリを WSL2 側に clone してあること(`git clone https://github.com/w-index-m/nirvana-lab.git`)。
+
+### 1. VyOS のイメージを作る(最初の 1 回)
+
+VyOS は docker イメージが配られていないので、ISO から作ります。VyOS 1.5 系(rolling / stream)の ISO を
+VyOS のサイトから取ってきて、同じフォルダで次を実行します(`vyos.iso` は取ってきたファイル名に置き換え)。
+
+```bash
+sudo apt-get install -y squashfs-tools
+mkdir -p rootfs unsquashfs
+sudo mount -o loop vyos.iso rootfs
+sudo unsquashfs -f -d unsquashfs/ rootfs/live/filesystem.squashfs
+sudo tar -C unsquashfs -c . | docker import - vyos:latest
+sudo umount rootfs
+docker images vyos      # vyos  latest  … と出れば OK
+```
+
+手順が変わっていることがあるので、うまくいかないときは containerlab の公式ドキュメントの
+「Kinds → VyOS」のページを見てください。イメージ名を `vyos:latest` 以外にしたときは、
+次の手順で `VYOS_IMAGE=<名前>` を付けます。
+
+### 2. ラボを立てる
+
+```bash
+cd nirvana-lab
+sudo containerlab deploy -t iac/vyos-lab/vyos.clab.yml
+# イメージ名を変えたとき: sudo VYOS_IMAGE=vyos:1.5 containerlab deploy -t iac/vyos-lab/vyos.clab.yml
+./iac/vyos-lab/inventory.sh
+```
+
+`inventory.sh` は次のように表示します(ニルバーナはこのファイルを読んでノードを知ります)。
+
+```
+書きました: .../iac/vyos-lab/.netlab/inventory.json
+  clab-vyos-vy1  vyosnetworks_vyos  172.30.33.11/24  running
+  clab-vyos-vy2  vyosnetworks_vyos  172.30.33.12/24  running
+```
+
+VyOS が起動しきるまで 1〜2 分かかります。先に VyOS 側で動いているか確かめるなら:
+
+```bash
+docker exec -it clab-vyos-vy1 su - admin      # VyOS の CLI に入る(パスワード admin)
+show version
+exit
+```
+
+### 3. ニルバーナを起動する
+
+```bash
+export NIRVANA_VYOS_CA=$PWD/clab-vyos/.tls/ca/ca.pem    # containerlab の証明書(あれば)
+NETLAB_AUTH_DISABLE=1 python app.py                       # ログインを省く場合
+```
+
+ブラウザで `http://localhost:8000/vyos` を開きます(ログインを省かないときは、先に `http://localhost:8000/`
+でログインしておきます)。
+
+`NIRVANA_VYOS_CA` を付けないと、証明書を確かめずにつなぎます(ラボ専用)。画面の上に
+「証明書 未確認(ラボ用)」と出ます。
+
+### 4. 画面で確かめる
+
+1. 左の「ノード」に `vy1`・`vy2` が出ます。`vy1` を選んで「つながるか試す」を押すと、
+   「HTTP API: つながりました 1.5-… vy1」「SSH: つながりました」と出れば OK です。
+2. 「show interfaces」のボタンを押すと、`eth0`(管理)と `eth1` が出ます。
+3. 変更案の欄に次を書いて「変更案を作る」→「承認」にチェック →「入れる」:
+   ```
+   set interfaces ethernet eth1 address '10.10.0.1/24'
+   set interfaces ethernet eth1 description 'uplink'
+   ```
+4. もう一度 `show interfaces` を押すと、`eth1` に `10.10.0.1/24 uplink` が付いています。
+5. `vy2` にも `set interfaces ethernet eth1 address '10.10.0.2/24'` を入れ、`vy1` で
+   `ping 10.10.0.2` のボタンを押すと応答が返ります(ping は SSH で実行します)。
+6. 「元に戻してよい」にチェックして「元に戻す」で、入れた行が消えます。
+
+### 5. AI(Claude など)から使う
+
+MCP の窓口を用意しています。AI に見せる道具は次の 7 つです(PR #97 の設計メモ
+`docs/ai-driven-command-lab.md` と同じ名前にそろえています)。
+
+| 道具 | すること |
+|---|---|
+| `list_devices` | ノードの一覧 |
+| `run_show` | show・ping・traceroute を実行 |
+| `get_config` | 今の設定(`show configuration commands`、パスワードは伏せる) |
+| `propose_config` | 変更案を作る(まだ入れない) |
+| `apply_config` | 承認した変更案を入れる(人の確認が要る印付き) |
+| `rollback` | 入れた変更を元に戻す(人の確認が要る印付き) |
+| `get_audit_log` | 操作の記録 |
+
+Claude Code に登録する例(リポジトリのフォルダで):
+
+```bash
+claude mcp add nirvana-vyos -- python -m tools.vyos_mcp
+```
+
+### 設定(環境変数)
+
+| 名前 | 既定 | 中身 |
+|---|---|---|
+| `NIRVANA_VYOS_NODES` | なし | `vy1=172.30.33.11,vy2=172.30.33.12` のように「名前=管理IP」。inventory.json より優先 |
+| `NIRVANA_VYOS_INVENTORY` | なし | `containerlab inspect --format json` の結果のファイル。無ければ `iac/vyos-lab/.netlab/inventory.json` などを探す |
+| `NIRVANA_VYOS_USER` / `NIRVANA_VYOS_PASSWORD` | `admin` / `admin` | ラボの初期値。変えたらここも変える |
+| `NIRVANA_VYOS_API_KEY` | パスワードと同じ | HTTP API の鍵(containerlab の VyOS はパスワードと同じ) |
+| `NIRVANA_VYOS_CA` | なし | `clab-vyos/.tls/ca/ca.pem`。無ければ証明書を確かめない |
+| `NIRVANA_VYOS_TRANSPORT` | `auto` | `api`(HTTP API だけ)/ `ssh`(SSH だけ)/ `auto`(API を先に、ping・traceroute は SSH) |
+| `NIRVANA_VYOS_ALLOW` | プライベートアドレス | つないでよいネットワーク(カンマ区切り) |
+| `NIRVANA_VYOS_AUDIT` | `vyos_audit.jsonl` | 操作の記録のファイル |
+| `NIRVANA_VYOS_TIMEOUT` | `30` | 秒 |
+
+管理ネットワーク `172.30.33.0/24` は、PR #97 の AI コマンドラボ(172.30.30〜32)と重ならないようにしてあります。
+PR #97 の `.netlab/inventory.json` も同じ形なので、そちらのラボに VyOS を足した場合も読めます。
+
+## 困ったとき
+
+| 出る文言 | 見るところ |
+|---|---|
+| `ノード 'vy1' が見つかりません` | `./iac/vyos-lab/inventory.sh` を実行したか。または `NIRVANA_VYOS_NODES` を付ける |
+| `HTTP API の鍵が違います` | `NIRVANA_VYOS_PASSWORD` / `NIRVANA_VYOS_API_KEY` |
+| `HTTP API につなげません` | VyOS が起動しきっているか(1〜2 分)。`docker ps` で `clab-vyos-vy1` が Up か |
+| `SSH でつなげません` | ping・traceroute だけ使えません。show と設定は HTTP API で動きます |
+| `つないでよいネットワークではありません` | `NIRVANA_VYOS_ALLOW` に管理ネットワークを足す |
+| `AI(Groq・Mistral・Ollama)が見つからない` | AI の鍵か Ollama を用意するか、`set` 行を手で書く |
+
+## 確かめたこと・まだのこと
+
+**この開発環境では本物の VyOS をまだ動かしていません**(VyOS のイメージを取ってこられず、containerlab も
+動かせないため)。代わりに、VyOS の HTTP API と同じ形で答える偽のサーバー(`tools/vyos_fake_api.py`)と、
+偽の SSH を相手に確かめました。
+
+確かめたこと:
+
+- 自動テスト 55 件(`tests/test_vyos_containerlab.py`): show/設定の振り分け、inventory.json の読み方、
+  HTTP API に送るフォームの形(`data` と `key`)、鍵違い、偽の VyOS 相手の 変更案 → 承認 → 入れる → 元に戻す、
+  VyOS が断ったときの表示、SSH で送るコマンド(`vyatta-op-cmd-wrapper`・`vbash` のスクリプト)、
+  画面の API、AI の案(AI はモック)、MCP の窓口。
+- 実際にニルバーナを起動し、偽の VyOS 相手に画面を操作(Playwright、上の画像)。
+
+まだ確かめていないこと(WSL2 で試してほしいこと):
+
+- 本物の VyOS 1.5 で HTTP API・SSH が上のとおり答えるか(特に `show` の結果と、設定を入れたときの返事)。
+- containerlab の証明書(`NIRVANA_VYOS_CA`)で https の確認が通るか。
+- ping・traceroute(SSH)。偽の VyOS には SSH が無いので「つながるか試す」で SSH は失敗と出ます。
+
+### 偽の VyOS で試すとき(VyOS が無くても画面を見られる)
+
+```bash
+python -m tools.vyos_fake_api --port 18443 &
+NETLAB_AUTH_DISABLE=1 NIRVANA_VYOS_NODES=vy1=http://127.0.0.1:18443 python app.py
+```
+
+### 記録(偽の VyOS 相手、2026-12-14)
+
+```
+$ curl -s localhost:8010/api/vyos/check?node=vy1
+{"ok":true,"node":"vy1","host":"http://127.0.0.1:18443",
+ "api":{"ok":true,"version":"1.5-stream-2025-Q2 (fake)","hostname":"vy1"},
+ "ssh":{"ok":false,"error":"SSH でつなげません(SSHException: Error reading SSH protocol banner)"}}
+
+$ curl -s -X POST localhost:8010/api/vyos/show -d '{"node":"vy1","command":"show version"}'
+{"ok":true,"node":"vy1","command":"show version","via":"api",
+ "output":"Version:          VyOS 1.5-stream-2025-Q2 (fake)\nRelease train:    current\nHostname:         vy1"}
+
+$ curl -s -X POST localhost:8010/api/vyos/show -d '{"node":"vy1","command":"configure"}'
+{"ok":false,"error":"この画面から実行するのは show・ping・traceroute だけです"}
+
+$ curl -s -X POST localhost:8010/api/vyos/propose \
+    -d '{"node":"vy1","lines":["set service https api keys id x key y","delete interfaces ethernet eth0"]}'
+{"ok":true,"change":{"id":"37ae889029","node":"vy1","lines":[],
+ "rejected":[{"line":"set service https api keys id x key y","reason":"HTTP API の鍵は変えません"},
+             {"line":"delete interfaces ethernet eth0","reason":"管理用の eth0 は変えません(つながらなくなるため)"}], ...}}
+
+$ curl -s -X POST localhost:8010/api/vyos/apply -d '{"change_id":"2626c89528"}'
+{"ok":false,"error":"承認(approve)が無いので入れません"}
+
+$ curl -s -X POST localhost:8010/api/vyos/ai_propose -d '{"node":"vy1","request":"eth1 に説明を"}'
+{"ok":false,"error":"AI(Groq・Mistral・Ollama)が見つからないので案を作れません。set 行を手で書いてください"}
+```
+
+(`-H 'Content-Type: application/json'` は省略して書いています。)
+
+## ファイル
+
+| ファイル | 中身 |
+|---|---|
+| `engine/vyos_client.py` | VyOS への接続(HTTP API・SSH)、変更案・承認・元に戻す、記録 |
+| `static/vyos.html` / `app.py` の `/api/vyos/*` | 画面と API |
+| `tools/vyos_mcp.py` | AI 用の窓口(MCP、標準入出力) |
+| `tools/vyos_fake_api.py` | 試験用の偽の VyOS(HTTP API だけ) |
+| `iac/vyos-lab/vyos.clab.yml` / `inventory.sh` | containerlab のラボとノード一覧の作成 |
+| `tests/test_vyos_containerlab.py` | テスト 55 件 |

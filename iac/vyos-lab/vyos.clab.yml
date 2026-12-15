@@ -1,0 +1,30 @@
+# ニルバーナから操作する VyOS 2 台のラボ(WSL2 の containerlab 用)
+#
+#   containerlab deploy -t iac/vyos-lab/vyos.clab.yml
+#   ./iac/vyos-lab/inventory.sh        # ニルバーナが読むノード一覧を作る
+#
+# - kind: vyosnetworks_vyos は containerlab 0.67 以降の VyOS(1.5 以降)。
+#   イメージは VyOS の ISO から自分で作る(docs/vyos-containerlab.md の「1. イメージを作る」)。
+#   作ったイメージの名前に合わせて image を書き換えるか、VYOS_IMAGE で渡す。
+# - HTTP API は最初から有効、ログインは admin / admin(ラボの初期値)。
+# - 管理ネットワーク 172.30.33.0/24 は AI コマンドラボ(172.30.30〜32)と重ならないようにしてある。
+# - eth1 どうしをつなぐだけ。IP アドレスはニルバーナの画面(/vyos)から入れて試す。
+name: vyos
+
+mgmt:
+  network: clab-vyos-mgmt
+  ipv4-subnet: 172.30.33.0/24
+
+topology:
+  kinds:
+    vyosnetworks_vyos:
+      image: ${VYOS_IMAGE:=vyos:latest}
+  nodes:
+    vy1:
+      kind: vyosnetworks_vyos
+      mgmt-ipv4: 172.30.33.11
+    vy2:
+      kind: vyosnetworks_vyos
+      mgmt-ipv4: 172.30.33.12
+  links:
+    - endpoints: ["vy1:eth1", "vy2:eth1"]
