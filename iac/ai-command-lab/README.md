@@ -35,6 +35,7 @@ flowchart LR
 | `monitor.clab.yml` | `srl-gnmi` と同じ 2 台に、監視の部品(Prometheus・Grafana・Loki ほか)を足す | s1 ─BGP─ f1 + 監視 6 個 | なし(すべて無料で pull) |
 | `ids.clab.yml` | 攻撃役・Suricata(検知)・サーバー役を FRR 1 台の前後に置く | atk ─ ids ─ r1 ─ srv | なし(すべて無料で pull) |
 | `uplink.clab.yml` | ラボの外の実機(手元のルータ・スイッチ)と WSL2 経由でつなぐ。edge(FRR)と実機で eBGP | pc ─ edge ─ WSL2 ─ 実機 | なし(すべて無料で pull) |
+| `vios.clab.yml` | Cisco vIOS(VM)2 台 + FRR 1 台、OSPF。コンテナの中で本物の IOS の VM を動かす | v1 ─ v2 ─ f1 ─ v1 | vIOS(CML の qcow2 から作る。KVM が要る) |
 
 どのひな形も、管理網(Ethernet0/0・eth0 がつながる網)の IP を固定しています。ひな形ごとに網を分けているので、2 つ同時に立ててもぶつかりません。
 
@@ -49,6 +50,7 @@ flowchart LR
 | `monitor` | 172.30.40.0/24 | s1 .11 / f1 .31 / gnmic .101 / prometheus .102 / snmp .103 / loki .104 / alloy .105 / grafana .106 |
 | `ids` | 172.30.41.0/24 | r1(FRR).31 / atk .51 / ids .52 / srv .53 |
 | `uplinklab` | 172.30.42.0/24 | edge(FRR).31 / pc .51 |
+| `vioslab` | 172.30.43.0/24 | v1(vIOS).11 / v2(vIOS).12 / f1(FRR).13 |
 
 機器の最初の設定はフォルダ(`ailab/` など)に入っています。IOL は `*.partial.cfg` で、containerlab が入れる基本の設定(管理 IP・`admin` ユーザ・SSH)の**後ろに足されます**。中身はループバック・配線した IF の IP・OSPF(または VLAN)だけです。
 
@@ -69,7 +71,8 @@ flowchart LR
 | 図をブラウザで見る(:50080) | `make graph` |
 | 全部消して立て直す | `make reset` |
 | 片付ける | `make down` |
-| 手元の IOL / FRR / VyOS / SR Linux のイメージ | `make images` |
+| 手元の IOL / vIOS / FRR / VyOS / SR Linux のイメージ | `make images` |
+| VM(vIOS)を動かせるか確かめる(KVM・CPU・メモリ) | `make check-kvm` |
 | VyOS のイメージを ISO から作る | `make vyos-image ISO=~/vyos-….iso` |
 | SR Linux の BGP の状態を gNMI で読む | `make gnmi`(`srl-gnmi` を立てた後) |
 | リンクに遅延・ロスを入れる / 見る / 外す | `make netem KIND=slow NODE=f1 IF=eth1` / `make netem-show` / `make netem-clear NODE=f1 IF=eth1` |
@@ -443,6 +446,111 @@ router bgp 65001
 - トポロジは `make check` と containerlab の公式のスキーマで OK、`uplink.sh` の打つコマンドは `UPLINK_DRY=1` で確かめ、試験(`tests/test_ai_command_lab.py`)に入れました。
 - **まだのこと**: 本物の WSL2 での `make up`・`make uplink-up`、本物のルータとの BGP、ミラーモードでの逆向きの通信。
 
+## VM の機器を動かす(vios.clab.yml)
+
+IOL・FRR・VyOS はコンテナそのものとして動きます。Cisco vIOS のように「VM でしか動かない」機器は、**コンテナの中で VM(QEMU)を動かす**形で containerlab に入れます。この入れ物を作る道具が vrnetlab です。
+
+```mermaid
+flowchart LR
+  subgraph win["Windows"]
+    subgraph wsl["WSL2(Linux)"]
+      subgraph c1["コンテナ v1"]
+        q1["QEMU の VM\nvIOS"]
+      end
+      subgraph c2["コンテナ v2"]
+        q2["QEMU の VM\nvIOS"]
+      end
+      f1["コンテナ f1\nFRR"]
+      kvm["/dev/kvm\n(VM を速く動かす)"]
+    end
+  end
+  q1 -- "Gi0/1 ↔ Gi0/1\n10.43.12.0/24" --- q2
+  q2 -- "Gi0/2 ↔ eth1\n10.43.23.0/24" --- f1
+  f1 -- "eth2 ↔ Gi0/2\n10.43.13.0/24" --- q1
+  kvm -.-> q1
+  kvm -.-> q2
+```
+
+- WSL2 自体が Windows の上の VM なので、その中でさらに VM を動かすことになります(**入れ子の仮想化**)。これが使えないと、vIOS はとても遅くなるか起動しません。
+- 3 台は OSPF(area 0)でつながり、各機器のループバック(10.43.255.1〜3)へ互いに届けば成功です。
+
+### 手順(WSL2)
+
+**1. Windows 側の準備**(最初の 1 回)
+
+- Windows 11 であること(入れ子の仮想化は Windows 11 だけ)。
+- BIOS(UEFI)で CPU の仮想化(Intel VT-x / AMD-V・SVM)を有効にする。
+- `%UserProfile%\.wslconfig` に次を書き、`wsl --shutdown` で WSL2 を止めてから開き直します。`nestedVirtualization` は既定で有効ですが、明示しておくと分かりやすいです。
+  ```ini
+  [wsl2]
+  nestedVirtualization=true
+  memory=8GB
+  processors=4
+  ```
+  vIOS はルータ 1 台に約 512 MB(スイッチ版は 768 MB)、ほかに WSL2・Docker の分が要ります。
+
+**2. 使えるか確かめる**
+
+```bash
+make check-kvm
+```
+
+`/dev/kvm` が OK、CPU の `vmx`/`svm` が OK なら次へ。`/dev/kvm` があっても権限で使えないときは、`/etc/wsl.conf` に次を足して WSL2 を開き直します(containerlab の WSL の説明にある書き方です)。
+
+```ini
+[boot]
+command = /bin/bash -ec "chown -v root:kvm /dev/kvm && chmod 660 /dev/kvm"
+```
+
+**3. vIOS のイメージを作る**(vrnetlab)
+
+vIOS の元のファイル(qcow2)は、CML の refplat(`vios-adventerprisek9-m.spa.159-3.m10.qcow2` など)から持ってきます。IOL と同じで、配っていい物ではないので自分のものを使います。
+
+```bash
+git clone https://github.com/srl-labs/vrnetlab.git ~/vrnetlab
+cd ~/vrnetlab/cisco/vios
+cp ~/refplat/vios-adventerprisek9-m.spa.159-3.m10.qcow2 cisco_vios-159-3.M10.qcow2   # 名前を決まった形に
+make docker-image
+docker images | grep cisco_vios      # vrnetlab/cisco_vios:159-3.M10 ができる
+```
+
+- ファイル名は `cisco_vios-<版>.qcow2`(スイッチ版は `cisco_viosl2-<版>.qcow2`、タグは `L2-<版>`)。この名前からタグが決まります。
+- 名前が既定(`vrnetlab/cisco_vios:159-3.M10`)と違うときは、`make up TOPO=vios.clab.yml VIOS_IMAGE=vrnetlab/cisco_vios:<タグ>` のように渡します(`down` のときも同じ)。
+
+**4. 立てて確かめる**
+
+```bash
+cd ~/nirvana-lab/iac/ai-command-lab
+make up TOPO=vios.clab.yml       # v2 は v1 の起動が終わってから(VM なので数分かかります)
+make status TOPO=vios.clab.yml
+ssh admin@172.30.43.11           # パスワード admin
+```
+
+v1 に入ったら、次を打ちます。
+
+```
+show ip interface brief          ← Gi0/1・Gi0/2 に 10.43.x.1 が付いているか
+show ip ospf neighbor            ← v2 と f1 が FULL か
+ping 10.43.255.2 source lo0
+ping 10.43.255.3 source lo0
+```
+
+片付けは `make down TOPO=vios.clab.yml` です。
+
+### 気をつけること
+
+- **起動に時間がかかる**: IOL は数十秒ですが、vIOS は VM の起動と、containerlab が最初の設定を流し込む分で数分かかります。`v2` は `v1` が起動し終わる(healthy)まで待ってから作るようにしています(2 台同時に起動して WSL2 を詰まらせないため)。
+- **Gi0/0 は管理用**: containerlab の vIOS の基本の設定では、Gi0/0 は管理網(VRF `clab-mgmt`)です。配線は `eth1` から書き、ひな形の `eth1`・`eth2` は Gi0/1・Gi0/2 になるはずです。
+- **IF の名前は要確認**: containerlab の vIOS の説明には「eth1 = GigabitEthernet0」とも書かれていて、上の「eth1 = Gi0/1」と食い違います。最初に `show ip interface brief` で確かめ、違っていたら `vios/v1.cfg`・`vios/v2.cfg` の IF 名を直してください(`make check` は `eth1` と `Gi<番号>` のどちらの書き方も通します)。
+- **最初の設定は「足す」形**: `vios/*.cfg` の中身は、containerlab が入れる基本の設定(管理 IP・`admin` ユーザ・SSH)の後ろに足されます。IOL の `.partial.cfg` と同じ考え方です。
+- **KVM が無いと**: vrnetlab は `/dev/kvm` が無いと KVM 無しで VM を動かします。動くこともありますが、とても遅く、ラボとしては実用になりません。
+
+### 確かめたこと・まだのこと
+
+- `make check TOPO=vios.clab.yml` と containerlab の公式のスキーマで OK(`stages` の `wait-for` も含む)。vIOS の IF 名・`type`(router か switch)の検査を `netlab_inventory.py` に足し、試験(`tests/test_ai_command_lab.py`)に入れました。
+- `make check-kvm` は作業環境で動かし、「/dev/kvm が無い・vmx/svm が無い」と正しく表示することを確かめました(この作業環境では VM を動かせません)。
+- **まだのこと**: vrnetlab でのイメージ作り、本物の WSL2 での `make up`、vIOS の IF 名(Gi0/1 か Gi0)、OSPF の隣接。どれも手元の WSL2 で確かめる必要があります。
+
 ## VyOS・SR Linux でできること(BGP・OSPF・SNMP・gNMI)
 
 | やりたいこと | IOL | VyOS | SR Linux | FRR |
@@ -478,8 +586,8 @@ VyOS の欄は、VyOS の設定の定義(GitHub の `vyos/vyos-1x` の `interfac
 
 **確かめたこと(このリポジトリの作業環境で):**
 
-- 9 つのトポロジを `make check` 相当(`netlab_inventory.py --check`)で確かめ、すべて OK。IF 名の書き方(IOL は `Ethernet<スロット>/<ポート>`・FRR と VyOS は `eth1` から・SR Linux は `e1-1`)、管理 IP が網の中か・重なりが無いか、L2 版のイメージと `type: l2` が合っているか、最初の設定のファイルがあるか、を見ています。
-- containerlab の公式のスキーマ(`schemas/clab.schema.json`、2026-12-14 時点)でも 9 つとも OK。わざと間違えた書き方は検出されることも確かめました。
+- 10 のトポロジを `make check` 相当(`netlab_inventory.py --check`)で確かめ、すべて OK。IF 名の書き方(IOL は `Ethernet<スロット>/<ポート>`・FRR と VyOS は `eth1` から・SR Linux は `e1-1`)、管理 IP が網の中か・重なりが無いか、L2 版のイメージと `type: l2` が合っているか、最初の設定のファイルがあるか、を見ています。
+- containerlab の公式のスキーマ(`schemas/clab.schema.json`、2026-12-14 時点)でも 10 とも OK。わざと間違えた書き方は検出されることも確かめました。
 - `containerlab inspect --format json` の形(ラボ名 → 機器の配列、`ipv4_address` は `172.20.20.4/24` のように `/24` 付き)は containerlab のソースで確かめ、その形から機器の一覧を作る試験を `tests/test_ai_command_lab.py` に入れています。
 
 - VyOS の `v1.config.boot` は Go のテンプレートとして展開でき(containerlab と同じ書き方)、括弧の数が合うことを確かめました。使った項目(IF のアドレス・OSPF の area と network・BGP の system-as・neighbor・SNMP の community)は `vyos/vyos-1x` の設定の定義にあります。
@@ -490,7 +598,7 @@ VyOS の欄は、VyOS の設定の定義(GitHub の `vyos/vyos-1x` の `interfac
 - 実際の `make up`(containerlab・IOL・FRR はこの環境では動かせません)。
 - IOL の最初の設定(`*.partial.cfg`)が入って OSPF の隣接が張れること。
 - IOL⇔FRR の `mtu: 1500` が要るかどうか。
-- vrnetlab でのイメージ作り(手元の CML の refplat が要ります)。
+- vrnetlab でのイメージ作り(手元の CML の refplat が要ります)。IOL・vIOS とも。
 - VyOS のイメージ作り(ISO から)と、`vyos-mix` の OSPF・BGP・SNMP が実際に動くこと。
 - SR Linux の `s1.cli` が 25.3.1 で通ること(`afi-safi` と `ebgp-default-policy` の書き方)と、`make gnmi` の結果。
 
@@ -510,3 +618,4 @@ VyOS の欄は、VyOS の設定の定義(GitHub の `vyos/vyos-1x` の `interfac
 - [containerlab: FRR](https://containerlab.dev/manual/kinds/frr/) / [inspect](https://containerlab.dev/cmd/inspect/) / [Windows(WSL)](https://containerlab.dev/windows/)
 - [Microsoft: WSL の詳細設定(.wslconfig)](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)
 - 外の実機とつなぐ: [containerlab: リンクの種類(`host`・`macvlan`・`mgmt-net`)](https://containerlab.dev/manual/network/)、[vxlan-stitch](https://containerlab.dev/manual/multi-node/)、[Microsoft: WSL のネットワーク(NAT・ミラーモード、Hyper-V のファイアウォール)](https://learn.microsoft.com/en-us/windows/wsl/networking)、ミラーモードで外から入れない件 [microsoft/WSL#10535](https://github.com/microsoft/WSL/issues/10535)、WSL2 の macvlan [Docker Community Forums 149534](https://forums.docker.com/t/149534)、FRR の [`ip nht resolve-via-default`](https://docs.frrouting.org/en/latest/zebra.html)
+- VM の機器: [containerlab: Cisco vIOS](https://containerlab.dev/manual/kinds/cisco_vios/)(`type` は router と switch、Gi0/0 は管理用、最初の設定は足す形)、[containerlab: vrnetlab](https://containerlab.dev/manual/vrnetlab/)(入れ子の仮想化が要る)、[vrnetlab: cisco/vios](https://github.com/srl-labs/vrnetlab/tree/master/cisco/vios)(ファイル名とタグ、メモリ)、[containerlab: ノードの `stages`](https://containerlab.dev/manual/nodes/#stages)(`wait-for` の healthy)、[Microsoft: .wslconfig の `nestedVirtualization`・`memory`・`processors`](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)

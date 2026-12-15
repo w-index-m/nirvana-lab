@@ -40,7 +40,11 @@ def test_simple_parser_matches_yaml(path):
     text = ni.expand_env(path.read_text(encoding="utf-8"), {})
     a = ni._parse_simple(text)
     b = yaml.safe_load(text)
-    assert a["topology"]["nodes"] == b["topology"]["nodes"]
+    # 入れ子の設定(stages など)は簡易版では読まない。読む必要があるのは平らな値だけ
+    flat = {n: {k: v for k, v in cfg.items() if not isinstance(v, dict)}
+            for n, cfg in b["topology"]["nodes"].items()}
+    assert {n: {k: v for k, v in cfg.items() if v != ""} for n, cfg in a["topology"]["nodes"].items()} == \
+        {n: {k: v for k, v in cfg.items() if v != ""} for n, cfg in flat.items()}
     assert a["mgmt"]["ipv4-subnet"] == b["mgmt"]["ipv4-subnet"]
     assert [l["endpoints"] for l in a["topology"]["links"]] == \
         [l["endpoints"] for l in b["topology"]["links"]]
@@ -163,7 +167,7 @@ def test_makefile_targets_and_images():
     for var in ("IOL_IMAGE", "IOL_L2_IMAGE", "VYOS_IMAGE", "SRL_IMAGE"):
         assert f"{var}=$({var})" in mk
     for p in TOPOS:
-        for img in ("${IOL_IMAGE:=", "${IOL_L2_IMAGE:=", "${VYOS_IMAGE:=", "${SRL_IMAGE:="):
+        for img in ("${IOL_IMAGE:=", "${IOL_L2_IMAGE:=", "${VYOS_IMAGE:=", "${SRL_IMAGE:=", "${VIOS_IMAGE:="):
             for seg in p.read_text(encoding="utf-8").split(img)[1:]:
                 default = seg.split("}")[0]
                 assert default in mk, (p.name, default)
@@ -486,3 +490,65 @@ def test_uplink_make_targets():
         assert target in mk
     assert "./uplink.sh bgp $(PEER) $(PEER_AS)" in mk
     assert os.access(UPLINK, os.X_OK)
+
+
+# --- vrnetlab の VM(vIOS)を混ぜる -------------------------------------------
+
+def test_vios_lab_lines_up():
+    import yaml
+    topo = yaml.safe_load((LAB / "vios.clab.yml").read_text(encoding="utf-8"))
+    assert topo["mgmt"]["ipv4-subnet"] == "172.30.43.0/24"
+    nodes = topo["topology"]["nodes"]
+    assert topo["topology"]["kinds"]["cisco_vios"]["image"] == "${VIOS_IMAGE:=vrnetlab/cisco_vios:159-3.M10}"
+    # 2 台目は 1 台目の VM が起動し終わってから(同時に起動すると重くなるため)
+    assert nodes["v2"]["stages"]["create"]["wait-for"] == [{"node": "v1", "stage": "healthy"}]
+    v1 = (LAB / nodes["v1"]["startup-config"]).read_text(encoding="utf-8")
+    v2 = (LAB / nodes["v2"]["startup-config"]).read_text(encoding="utf-8")
+    f1 = (LAB / nodes["f1"]["startup-config"]).read_text(encoding="utf-8")
+    # 3 本のリンクの両端が同じサブネット
+    assert "10.43.12.1 255.255.255.0" in v1 and "10.43.12.2 255.255.255.0" in v2
+    assert "10.43.13.1 255.255.255.0" in v1 and "ip address 10.43.13.3/24" in f1
+    assert "10.43.23.2 255.255.255.0" in v2 and "ip address 10.43.23.3/24" in f1
+    # 管理用の Gi0/0 は containerlab のテンプレートが受け持つので触らない
+    for cfg in (v1, v2):
+        body = "\n".join(ln for ln in cfg.splitlines() if not ln.startswith("!"))
+        assert "GigabitEthernet0/0\n" not in body and "vrf" not in body.lower()
+
+
+def test_vios_interface_and_type_checks(tmp_path):
+    base = (LAB / "vios.clab.yml").read_text(encoding="utf-8")
+    for name in ("v1.cfg", "v2.cfg", "f1.conf"):
+        (tmp_path / "vios").mkdir(exist_ok=True)
+        (tmp_path / "vios" / name).write_text((LAB / "vios" / name).read_text(encoding="utf-8"))
+    ok = tmp_path / "ok.clab.yml"
+    ok.write_text(base.replace('["v1:eth1", "v2:eth1"]', '["v1:Gi1", "v2:GigabitEthernet1"]'))
+    assert ni.check_topology(ni.load_topology(ok, env={}), tmp_path) == []
+    bad = tmp_path / "bad.clab.yml"
+    bad.write_text(base.replace('["v1:eth1", "v2:eth1"]', '["v1:eth0", "v2:Fa0/1"]')
+                       .replace("kind: cisco_vios\n      mgmt-ipv4: 172.30.43.11",
+                                "kind: cisco_vios\n      type: l3\n      mgmt-ipv4: 172.30.43.11"))
+    errs = ni.check_topology(ni.load_topology(bad, env={}), tmp_path)
+    assert sum("vIOS のインタフェース" in e for e in errs) == 2, errs
+    assert any("vIOS の type" in e for e in errs), errs
+
+
+def test_vios_role_and_access():
+    topo = ni.load_topology(LAB / "vios.clab.yml", env={})
+    topo["nodes"]["v2"]["type"] = "switch"
+    inv = {"vioslab": [
+        {"name": "clab-vioslab-v1", "kind": "cisco_vios", "state": "running",
+         "image": "vrnetlab/cisco_vios:159-3.M10", "ipv4_address": "172.30.43.11/24"},
+        {"name": "clab-vioslab-v2", "kind": "cisco_vios", "state": "running",
+         "image": "vrnetlab/cisco_vios:L2-20200929", "ipv4_address": "172.30.43.12/24"}]}
+    devices, _ = ni.read_devices(inv, topo)
+    roles = {d["name"]: d["role"] for d in devices}
+    assert roles == {"v1": "ルータ", "v2": "L2 スイッチ"}
+    assert devices[0]["access"].startswith("ssh admin@172.30.43.11")
+
+
+def test_vios_make_targets():
+    mk = (LAB / "Makefile").read_text(encoding="utf-8")
+    assert "VIOS_IMAGE   ?= vrnetlab/cisco_vios:159-3.M10" in mk
+    assert "VIOS_IMAGE=$(VIOS_IMAGE)" in mk and "cisco_vios|" in mk
+    assert "check-kvm:" in mk and "/dev/kvm" in mk
+

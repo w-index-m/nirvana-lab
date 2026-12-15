@@ -31,6 +31,8 @@ ACCESS = {
     "frr": "ssh admin@<IP>(vtysh が開く)",
     "vyosnetworks_vyos": "ssh admin@<IP>(パスワード admin)",
     "nokia_srlinux": "ssh admin@<IP>(パスワード NokiaSrl1!)、gNMI は <IP>:57400",
+    # vrnetlab の VM。起動に数分かかる(KVM が要る)
+    "cisco_vios": "ssh admin@<IP>(パスワード admin、VM の起動に数分)",
     # 監視・攻撃役などの部品。AI がつなぐ機器の一覧には入れない(read_devices で外す)
     "linux": "docker exec -it clab-<LAB>-<NAME> sh(監視などの部品)",
 }
@@ -134,6 +136,8 @@ def load_topology(path: str | Path, env: dict | None = None) -> dict:
 _IOL_IF = re.compile(r"^(?:Ethernet|e)(\d+)/(\d+)$", re.I)
 _ETH_IF = re.compile(r"^eth(\d+)$")
 _SRL_IF = re.compile(r"^(?:e1-(\d+)|ethernet-1/(\d+))$")
+# containerlab の cisco_vios が受け付ける形(nodes/cisco_vios/cisco-vios.go)
+_VIOS_IF = re.compile(r"^(?:eth(\d+)|(?:Gi|GigabitEthernet)\s?(\d+))$")
 
 
 def _is_l2(node: dict) -> bool:
@@ -165,6 +169,8 @@ def check_topology(topo: dict, base_dir: str | Path = ".") -> list[str]:
                 errs.append(f"{name}: L2 なのにイメージ {n['image']!r} が L2 版に見えません(タグは L2-<版>)")
             if not _is_l2(n) and tag.lower().startswith("l2-"):
                 errs.append(f"{name}: L2 版のイメージ {n['image']!r} に type: l2 がありません")
+        if n["kind"] == "cisco_vios" and n["type"] not in ("", "router", "switch"):
+            errs.append(f"{name}: vIOS の type は router か switch です({n['type']!r})")
         ip = n["mgmt_ipv4"]
         if not ip:
             errs.append(f"{name}: mgmt-ipv4 がありません(MCP サーバは固定の管理 IP で機器を探します)")
@@ -223,6 +229,10 @@ def check_topology(topo: dict, base_dir: str | Path = ".") -> list[str]:
                 m = _SRL_IF.match(intf)
                 if not m or (m.group(1) or m.group(2)) == "0":
                     errs.append(f"リンク {ep}: SR Linux のインタフェースは e1-1 か ethernet-1/1 の形です")
+            elif kind == "cisco_vios":
+                m = _VIOS_IF.match(intf)
+                if not m or m.group(1) == "0":
+                    errs.append(f"リンク {ep}: vIOS のインタフェースは eth1, eth2, …(eth0 は管理用)か Gi<番号> です")
             key = f"{node}:{intf.lower()}"
             used[key] = used.get(key, 0) + 1
     for key, cnt in used.items():
@@ -274,7 +284,9 @@ def read_devices(inventory: dict, topo: dict) -> tuple[list[dict], list[str]]:
         devices.append({
             "name": node,
             "kind": kind,
-            "role": "L2 スイッチ" if kind == "cisco_iol" and _is_l2({**tnode, "image": r.get("image", tnode.get("image", ""))}) else ("ルータ" if kind else ""),
+            "role": "L2 スイッチ" if (kind == "cisco_iol" and _is_l2({**tnode, "image": r.get("image", tnode.get("image", ""))}))
+                    or (kind == "cisco_vios" and (tnode.get("type") or r.get("type")) == "switch")
+                    else ("ルータ" if kind else ""),
             "ip": str(ip),
             "image": r.get("image", ""),
             "access": ACCESS.get(kind, "(このラボでは使わない kind)").replace("<IP>", str(ip)),
