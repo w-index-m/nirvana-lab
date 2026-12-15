@@ -14,9 +14,11 @@ IOL_L2_IMAGE ?= vrnetlab/cisco_iol:L2-17.16.01a
 # VyOS は ISO から自分で作るイメージ(make vyos-image)、SR Linux は無料で pull できるイメージ
 VYOS_IMAGE   ?= vyos:1.5-stream
 SRL_IMAGE    ?= ghcr.io/nokia/srlinux:25.3.1
+# vIOS は CML の qcow2 から vrnetlab で作る VM のイメージ(README の「VM を混ぜる」)
+VIOS_IMAGE   ?= vrnetlab/cisco_vios:159-3.M10
 
 # sudo は環境変数を引き継がないので env で渡します(destroy でも同じ値が要ります)。
-CLAB = sudo env IOL_IMAGE=$(IOL_IMAGE) IOL_L2_IMAGE=$(IOL_L2_IMAGE) VYOS_IMAGE=$(VYOS_IMAGE) SRL_IMAGE=$(SRL_IMAGE) containerlab
+CLAB = sudo env IOL_IMAGE=$(IOL_IMAGE) IOL_L2_IMAGE=$(IOL_L2_IMAGE) VYOS_IMAGE=$(VYOS_IMAGE) SRL_IMAGE=$(SRL_IMAGE) VIOS_IMAGE=$(VIOS_IMAGE) containerlab
 
 # make gnmi で読む SR Linux と、読むパス
 GNMI_HOST ?= 172.30.35.11
@@ -32,7 +34,7 @@ IF   ?= eth1
 PEER    ?=
 PEER_AS ?=
 
-.PHONY: help up reset down status save graph devices images check gnmi vyos-image netem netem-show netem-clear uplink-up uplink-down uplink-show uplink-bgp
+.PHONY: help up reset down status save graph devices images check gnmi vyos-image netem netem-show netem-clear uplink-up uplink-down uplink-show uplink-bgp check-kvm
 
 help:    ## このヘルプ
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -64,8 +66,8 @@ graph:   ## 図をブラウザで見る(:50080)
 devices: ## AI がつなぐ機器の一覧(.netlab/inventory.json を読む)
 	@python3 netlab_inventory.py --topology $(TOPO) --inventory .netlab/inventory.json
 
-images:  ## 手元にある IOL / FRR / VyOS / SR Linux のイメージ
-	@docker images --format '{{.Repository}}:{{.Tag}}\t{{.Size}}' | grep -E 'cisco_iol|frrouting|vyos|srlinux' || echo "IOL / FRR / VyOS / SR Linux のイメージがありません(README の「イメージを用意する」)"
+images:  ## 手元にある IOL / FRR / VyOS / SR Linux / vIOS のイメージ
+	@docker images --format '{{.Repository}}:{{.Tag}}\t{{.Size}}' | grep -E 'cisco_iol|cisco_vios|frrouting|vyos|srlinux' || echo "IOL / FRR / VyOS / SR Linux / vIOS のイメージがありません(README の「イメージを用意する」)"
 
 check:   ## トポロジの書き方だけ確かめる(機器は立てない)
 	@python3 netlab_inventory.py --topology $(TOPO) --check
@@ -98,3 +100,9 @@ uplink-show: ## 外とのつなぎの様子(経路・NAT・BGP)
 uplink-bgp: ## edge から実機へ BGP を張る(例: make uplink-bgp PEER=192.168.1.1 PEER_AS=65001)
 	@test -n "$(PEER)" -a -n "$(PEER_AS)" || { echo "PEER=<実機の IP> PEER_AS=<実機の AS> を付けてください"; exit 1; }
 	./uplink.sh bgp $(PEER) $(PEER_AS)
+
+check-kvm: ## VM(vIOS)を動かせるか確かめる(/dev/kvm・CPU 数・空きメモリ)
+	@if [ -e /dev/kvm ]; then echo "OK  /dev/kvm があります: $$(ls -l /dev/kvm)"; else echo "NG  /dev/kvm がありません(README の「VM を混ぜる」の .wslconfig と BIOS の仮想化支援)"; fi
+	@echo "    CPU: $$(nproc) 個"
+	@awk '/MemAvailable/ {printf "    空きメモリ: %d MB(vIOS 1 台に約 512 MB + α)\n", $$2/1024}' /proc/meminfo
+	@grep -qE 'vmx|svm' /proc/cpuinfo && echo "OK  CPU の仮想化支援(vmx/svm)が見えます" || echo "NG  CPU の仮想化支援(vmx/svm)が見えません"
