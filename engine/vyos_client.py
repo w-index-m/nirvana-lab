@@ -15,13 +15,18 @@
   - つなぎ先は「ノード一覧に載っている」かつ「許可したネットワーク(既定は
     プライベートアドレスだけ)」の装置だけ。
   - show は自由に、設定は「案を出す(propose)→人が承認して入れる(apply)」の 2 段。
+    AI(MCP)ができるのは案を出すことと「入れてほしい」と頼むこと(request)まで。
+    入れる・戻すは人だけ(ニルヴァーナの /vyos か、端末の
+    python3 -m tools.vyos_mcp approve <ID>)。who="mcp" の apply/rollback は断る。
+  - 変更案は JSON に置き、MCP のプロセスとニルヴァーナで同じものを見る
+    (NIRVANA_VYOS_CHANGES、既定 vyos_changes.json)。
   - 管理用の eth0・HTTP API・SSH・ログインユーザーを壊す設定、再起動・
     電源断・設定ファイルの読み込み・イメージの追加は入れない。
   - 出力のパスワード・鍵は伏せる。出力は 20,000 文字まで。
   - 操作は JSONL に記録する(NIRVANA_VYOS_AUDIT、既定 vyos_audit.jsonl)。
 
 設定(環境変数):
-  NIRVANA_VYOS_NODES       "vy1=172.30.33.11,vy2=172.30.33.12" のように名前=管理IP
+  NIRVANA_VYOS_NODES       "vy1=172.30.36.11,vy2=172.30.36.12" のように名前=管理IP
   NIRVANA_VYOS_INVENTORY   containerlab inspect --format json の結果のファイル
                            (既定: .netlab/inventory.json と
                             iac/vyos-lab/.netlab/inventory.json があれば読む)
@@ -32,6 +37,7 @@
   NIRVANA_VYOS_TRANSPORT   api / ssh / auto(既定 auto)
   NIRVANA_VYOS_ALLOW       つないでよいネットワーク(カンマ区切り)。既定はプライベート
   NIRVANA_VYOS_TIMEOUT     秒(既定 30)
+  NIRVANA_VYOS_CHANGES     変更案を置くファイル(既定 vyos_changes.json)
 """
 from __future__ import annotations
 
@@ -41,8 +47,10 @@ import os
 import re
 import shlex
 import threading
+import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -83,6 +91,7 @@ class Settings:
     timeout: float = 30.0
     allow: Tuple[str, ...] = DEFAULT_ALLOW
     audit_path: str = "vyos_audit.jsonl"
+    changes_path: str = "vyos_changes.json"
     nodes_spec: str = ""
     inventory: str = ""
 
@@ -103,6 +112,7 @@ class Settings:
                    api_key=env.get("NIRVANA_VYOS_API_KEY", pw), ca=env.get("NIRVANA_VYOS_CA", ""),
                    transport=tr, timeout=timeout, allow=allow,
                    audit_path=env.get("NIRVANA_VYOS_AUDIT", "vyos_audit.jsonl"),
+                   changes_path=env.get("NIRVANA_VYOS_CHANGES", "vyos_changes.json"),
                    nodes_spec=env.get("NIRVANA_VYOS_NODES", ""),
                    inventory=env.get("NIRVANA_VYOS_INVENTORY", ""))
 
@@ -481,16 +491,33 @@ class Change:
     rejected: List[dict]
     created: float
     reason: str = ""
-    state: str = "proposed"          # proposed / applied / rolled_back / failed
+    state: str = "proposed"          # proposed / applying / applied / rolled_back / failed
     before: str = ""
     after: str = ""
     result: str = ""
     rollback_lines: List[str] = field(default_factory=list)
+    proposer: str = "ui"              # 案を出した人(ui / mcp / ai)
+    request: str = ""                 # AI が頼んだこと: "" / apply / rollback
+    request_save: bool = False
+    requested_at: float = 0.0
+    requested_by: str = ""
+    decided_by: str = ""              # 入れた・戻した人
+    updated: float = 0.0
+
+    _STORED = ("id", "node", "lines", "rejected", "created", "reason", "state", "result",
+               "rollback_lines", "proposer", "request", "request_save", "requested_at",
+               "requested_by", "decided_by", "updated")
 
     def as_dict(self):
-        return {"id": self.id, "node": self.node, "lines": self.lines, "rejected": self.rejected,
-                "created": self.created, "reason": self.reason, "state": self.state,
-                "result": self.result, "rollback_lines": self.rollback_lines}
+        return {k: getattr(self, k) for k in self._STORED}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Change":
+        kw = {k: d[k] for k in cls._STORED if k in d}
+        kw.setdefault("lines", [])
+        kw.setdefault("rejected", [])
+        kw.setdefault("created", 0.0)
+        return cls(**kw)
 
 
 def _set_lines(text: str) -> List[str]:
@@ -522,6 +549,7 @@ class VyosClient:
         self.transports = transports or {"api": ApiTransport(self.s), "ssh": SshTransport(self.s)}
         self.changes: Dict[str, Change] = {}
         self._lock = threading.Lock()
+        self._store_lock = threading.RLock()
 
     # ── ノード ──
     def nodes(self) -> List[VyosNode]:
@@ -584,6 +612,118 @@ class VyosClient:
                 continue
         return out
 
+    # ── 変更案の置き場(MCP のプロセスとニルヴァーナで共有する) ──
+    KEEP_CHANGES = 200
+
+    def _changes_file(self) -> str:
+        path = self.s.changes_path
+        return path if os.path.isabs(path) else os.path.join(self.root, path)
+
+    def _read_changes(self) -> Dict[str, Change]:
+        try:
+            with open(self._changes_file(), encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        out = {}
+        for d in data.get("changes", []) if isinstance(data, dict) else []:
+            try:
+                ch = Change.from_dict(d)
+            except TypeError:
+                continue
+            out[ch.id] = ch
+        return out
+
+    def _write_changes(self):
+        path = self._changes_file()
+        keep = sorted(self.changes.values(), key=lambda c: c.created)[-self.KEEP_CHANGES:]
+        self.changes = {c.id: c for c in keep}
+        d = os.path.dirname(path) or "."
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=".vyos_changes.", dir=d)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"changes": [c.as_dict() for c in keep]}, f, ensure_ascii=False, indent=1)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
+    @contextmanager
+    def _store(self):
+        """ファイルの錠をかけて読み直し、抜けるときに書き戻す。"""
+        with self._store_lock:
+            lockf = None
+            try:
+                lockf = open(self._changes_file() + ".lock", "a")
+                try:
+                    import fcntl
+                    fcntl.flock(lockf, fcntl.LOCK_EX)
+                except (ImportError, OSError):
+                    pass
+            except OSError:
+                lockf = None
+            try:
+                on_disk = self._read_changes()
+                for cid, ch in on_disk.items():
+                    mine = self.changes.get(cid)
+                    if mine and mine.updated > ch.updated:
+                        continue
+                    if mine:       # 手元にだけある入れる前後の設定は残す
+                        ch.before, ch.after = mine.before, mine.after
+                    self.changes[cid] = ch
+                yield self.changes
+                self._write_changes()
+            finally:
+                if lockf:
+                    lockf.close()
+
+    def get_change(self, change_id: str) -> dict:
+        with self._store() as chs:
+            ch = chs.get(change_id)
+        if not ch:
+            raise VyosError("その変更案は見つかりません")
+        return ch.as_dict()
+
+    def list_changes(self, limit: int = 50) -> List[dict]:
+        with self._store() as chs:
+            items = sorted(chs.values(), key=lambda c: c.created, reverse=True)
+        return [c.as_dict() for c in items[:max(1, limit)]]
+
+    def pending(self) -> List[dict]:
+        """人の判断を待っているもの(案のまま・戻してほしいと頼まれたもの)。"""
+        with self._store() as chs:
+            items = [c for c in chs.values()
+                     if c.state == "proposed" or (c.state == "applied" and c.request == "rollback")]
+        items.sort(key=lambda c: (0 if c.request else 1, -c.created))
+        return [c.as_dict() for c in items]
+
+    def request(self, change_id: str, action: str, save: bool = False, who: str = "mcp") -> dict:
+        """AI が「入れてほしい / 戻してほしい」と頼むだけ。装置には触らない。"""
+        if action not in ("apply", "rollback"):
+            raise VyosError("頼めるのは apply か rollback だけです")
+        with self._store() as chs:
+            ch = chs.get(change_id)
+            if not ch:
+                raise VyosError("その変更案は見つかりません(作り直してください)")
+            if action == "apply" and ch.state != "proposed":
+                raise VyosError(f"この変更案は {ch.state} です")
+            if action == "rollback" and ch.state != "applied":
+                raise VyosError("元に戻せる変更がありません")
+            if action == "apply" and not ch.lines:
+                raise VyosError("入れられる行がありません")
+            ch.request, ch.request_save = action, bool(save) if action == "apply" else False
+            ch.requested_at, ch.requested_by, ch.updated = time.time(), who, time.time()
+            d = ch.as_dict()
+        self.audit({"who": who, "node": ch.node, "action": "request_" + action, "change": ch.id,
+                    "saved": d["request_save"]})
+        return d
+
+    @staticmethod
+    def _human_only(who: str, what: str):
+        if who in ("mcp", "ai"):
+            raise VyosError(f"{what}のは人だけです。AI は request_{'apply' if what == '入れる' else 'rollback'}"
+                            " で頼み、人がニルヴァーナの /vyos か端末で承認します")
+
     # ── 操作 ──
     def check(self, name: str) -> dict:
         n = self.node(name)
@@ -636,36 +776,45 @@ class VyosClient:
                 rejected.append({"line": ln.strip(), "reason": why})
             else:
                 ok.append(ln.strip())
+        now = time.time()
         ch = Change(id=uuid.uuid4().hex[:10], node=name, lines=ok, rejected=rejected,
-                    created=time.time(), reason=reason)
-        with self._lock:
-            self.changes[ch.id] = ch
+                    created=now, reason=reason, proposer=who, updated=now)
+        with self._store() as chs:
+            chs[ch.id] = ch
         self.audit({"who": who, "node": name, "action": "propose", "change": ch.id, "lines": ok,
                     "rejected": rejected, "reason": reason})
         return ch.as_dict()
 
     def apply(self, change_id: str, approve: bool = False, save: bool = False, who: str = "ui") -> dict:
-        ch = self.changes.get(change_id)
-        if not ch:
-            raise VyosError("その変更案は見つかりません(作り直してください)")
-        if not approve:
-            raise VyosError("承認(approve)が無いので入れません")
-        if ch.state != "proposed":
-            raise VyosError(f"この変更案は {ch.state} です")
-        if not ch.lines:
-            raise VyosError("入れられる行がありません")
+        self._human_only(who, "入れる")
+        with self._store() as chs:
+            ch = chs.get(change_id)
+            if not ch:
+                raise VyosError("その変更案は見つかりません(作り直してください)")
+            if not approve:
+                raise VyosError("承認(approve)が無いので入れません")
+            if ch.state != "proposed":
+                raise VyosError(f"この変更案は {ch.state} です")
+            if not ch.lines:
+                raise VyosError("入れられる行がありません")
+            ch.state, ch.updated = "applying", time.time()     # 二重に入れないための印
         try:
             ch.before, _ = self._call(ch.node, "config_commands")
             res, via = self._call(ch.node, "configure", ch.lines, save)
             ch.after, _ = self._call(ch.node, "config_commands")
         except VyosError as e:
-            ch.state, ch.result = "failed", str(e)
+            with self._store() as chs:
+                ch.state, ch.result, ch.updated, ch.decided_by = "failed", str(e), time.time(), who
+                chs[ch.id] = ch
             self.audit({"who": who, "node": ch.node, "action": "apply", "change": ch.id, "result": "error",
                         "reason": str(e)})
             raise
-        ch.state = "applied"
-        ch.result = cap(mask(res)) or "入れました"
-        ch.rollback_lines = rollback_lines(ch.before, ch.after)
+        with self._store() as chs:
+            ch.state = "applied"
+            ch.result = cap(mask(res)) or "入れました"
+            ch.rollback_lines = rollback_lines(ch.before, ch.after)
+            ch.request, ch.request_save, ch.decided_by, ch.updated = "", False, who, time.time()
+            chs[ch.id] = ch
         self.audit({"who": who, "node": ch.node, "action": "apply", "change": ch.id, "lines": ch.lines,
                     "result": "ok", "via": via, "saved": save})
         d = ch.as_dict()
@@ -674,17 +823,22 @@ class VyosClient:
         return d
 
     def rollback(self, change_id: str, approve: bool = False, who: str = "ui") -> dict:
-        ch = self.changes.get(change_id)
-        if not ch or ch.state != "applied":
-            raise VyosError("元に戻せる変更がありません")
-        if not approve:
-            raise VyosError("承認(approve)が無いので戻しません")
-        if not ch.rollback_lines:
-            ch.state = "rolled_back"
-            return ch.as_dict()
+        self._human_only(who, "戻す")
+        with self._store() as chs:
+            ch = chs.get(change_id)
+            if not ch or ch.state != "applied":
+                raise VyosError("元に戻せる変更がありません")
+            if not approve:
+                raise VyosError("承認(approve)が無いので戻しません")
+            if not ch.rollback_lines:
+                ch.state, ch.request, ch.decided_by, ch.updated = "rolled_back", "", who, time.time()
+                return ch.as_dict()
         res, via = self._call(ch.node, "configure", ch.rollback_lines, False)
-        ch.state = "rolled_back"
-        ch.result = cap(mask(res)) or "元に戻しました"
+        with self._store() as chs:
+            ch.state = "rolled_back"
+            ch.result = cap(mask(res)) or "元に戻しました"
+            ch.request, ch.decided_by, ch.updated = "", who, time.time()
+            chs[ch.id] = ch
         self.audit({"who": who, "node": ch.node, "action": "rollback", "change": ch.id,
                     "lines": ch.rollback_lines, "result": "ok", "via": via})
         return ch.as_dict()

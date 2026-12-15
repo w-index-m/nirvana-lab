@@ -64,3 +64,7 @@ iac/nirvana-monitoring/lab/.probe_*
 vyos_audit.jsonl
 iac/vyos-lab/.netlab/
 iac/vyos-lab/clab-*/
+
+vyos_changes.json
+vyos_changes.json.lock
+.vyos_changes.*

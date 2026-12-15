@@ -79,27 +79,27 @@ class TestClassify:
 class TestNodes:
     def test_inventory_old_and_new_shapes(self):
         old = {"containers": [
-            {"name": "clab-vyos-vy1", "kind": "vyosnetworks_vyos", "ipv4_address": "172.30.33.11/24",
+            {"name": "clab-vyos-vy1", "kind": "vyosnetworks_vyos", "ipv4_address": "172.30.36.11/24",
              "state": "running", "lab_name": "vyos", "image": "vyos:latest"},
-            {"name": "clab-vyos-vy2", "kind": "vyosnetworks_vyos", "ipv4_address": "172.30.33.12/24",
+            {"name": "clab-vyos-vy2", "kind": "vyosnetworks_vyos", "ipv4_address": "172.30.36.12/24",
              "state": "exited", "lab_name": "vyos"},
-            {"name": "clab-vyos-r1", "kind": "linux", "ipv4_address": "172.30.33.20/24", "state": "running"}]}
+            {"name": "clab-vyos-r1", "kind": "linux", "ipv4_address": "172.30.36.20/24", "state": "running"}]}
         ns = V.parse_inventory(old)
-        assert [(n.name, n.host, n.lab) for n in ns] == [("vy1", "172.30.33.11", "vyos")]
+        assert [(n.name, n.host, n.lab) for n in ns] == [("vy1", "172.30.36.11", "vyos")]
         new = {"vyos": [{"name": "clab-vyos-vy2", "kind": "vyosnetworks_vyos",
-                         "ipv4_address": "172.30.33.12/24", "state": "running"}]}
-        assert [(n.name, n.host) for n in V.parse_inventory(new)] == [("vy2", "172.30.33.12")]
+                         "ipv4_address": "172.30.36.12/24", "state": "running"}]}
+        assert [(n.name, n.host) for n in V.parse_inventory(new)] == [("vy2", "172.30.36.12")]
 
     def test_env_overrides_inventory(self, tmp_path):
         inv = tmp_path / "inv.json"
         inv.write_text(json.dumps({"vyos": [{"name": "clab-vyos-vy1", "kind": "vyosnetworks_vyos",
-                                             "ipv4_address": "172.30.33.11/24", "state": "running"}]}))
-        s = V.Settings(nodes_spec="vy1=172.30.33.99,vy3=172.30.33.13", inventory=str(inv))
+                                             "ipv4_address": "172.30.36.11/24", "state": "running"}]}))
+        s = V.Settings(nodes_spec="vy1=172.30.36.99,vy3=172.30.36.13", inventory=str(inv))
         got = {n.name: n.host for n in V.load_nodes(s)}
-        assert got == {"vy1": "172.30.33.99", "vy3": "172.30.33.13"}
+        assert got == {"vy1": "172.30.36.99", "vy3": "172.30.36.13"}
 
     def test_host_allowed(self):
-        assert V.host_allowed("172.30.33.11", V.DEFAULT_ALLOW)
+        assert V.host_allowed("172.30.36.11", V.DEFAULT_ALLOW)
         assert V.host_allowed("http://127.0.0.1:18443", V.DEFAULT_ALLOW)
         assert not V.host_allowed("8.8.8.8", V.DEFAULT_ALLOW)
         assert not V.host_allowed("vyos.example.com", V.DEFAULT_ALLOW)
@@ -160,10 +160,10 @@ class TestApiRequestShape:
             seen.append(req)
             return httpx.Response(200, json={"success": True, "data": "ok", "error": None})
 
-        s = _settings(tmp_path, "vy1=172.30.33.11", api_key="k1")
+        s = _settings(tmp_path, "vy1=172.30.36.11", api_key="k1")
         t = V.ApiTransport(s, httpx_transport=httpx.MockTransport(handler))
-        t.configure("172.30.33.11", ["set system host-name 'vy 1'"], save=True)
-        assert str(seen[0].url) == "https://172.30.33.11/configure"
+        t.configure("172.30.36.11", ["set system host-name 'vy 1'"], save=True)
+        assert str(seen[0].url) == "https://172.30.36.11/configure"
         form = dict(x.split("=", 1) for x in seen[0].content.decode().split("&"))
         from urllib.parse import unquote_plus
         assert unquote_plus(form["key"]) == "k1"
@@ -174,7 +174,7 @@ class TestApiRequestShape:
         t = V.ApiTransport(_settings(tmp_path, ""), httpx_transport=httpx.MockTransport(
             lambda r: httpx.Response(401, json={"success": False, "error": "Valid API key is required"})))
         with pytest.raises(V.VyosError, match="鍵が違います"):
-            t.show("172.30.33.11", "show version")
+            t.show("172.30.36.11", "show version")
 
 
 # ── 偽の HTTP API に実際につなぐ ──
@@ -271,7 +271,7 @@ class FakeSsh:
 class TestSsh:
     def test_show_and_ping_use_op_wrapper(self, tmp_path):
         FakeSsh.instances.clear()
-        s = _settings(tmp_path, "vy1=172.30.33.11:2222", transport="ssh", password="lab-pw")
+        s = _settings(tmp_path, "vy1=172.30.36.11:2222", transport="ssh", password="lab-pw")
         c = V.VyosClient(s, {"ssh": V.SshTransport(s, client_factory=lambda: FakeSsh(
             b"PING 10.10.0.2 56(84) bytes\n4 packets transmitted, 4 received\n"))}, root=str(tmp_path))
         out = c.run("vy1", "ping 10.10.0.2")
@@ -279,7 +279,7 @@ class TestSsh:
         f = FakeSsh.instances[-1]
         assert f.cmds == [f"{V.OP_WRAPPER} ping 10.10.0.2 count 4"]
         host, kw = f.connected
-        assert host == "172.30.33.11" and kw["port"] == 2222
+        assert host == "172.30.36.11" and kw["port"] == 2222
         assert kw["username"] == "admin" and kw["password"] == "lab-pw"
         c.run("vy1", "show ip route")
         assert FakeSsh.instances[-1].cmds == [f"{V.OP_WRAPPER} show ip route"]
@@ -288,7 +288,7 @@ class TestSsh:
         FakeSsh.instances.clear()
         s = _settings(tmp_path, "")
         t = V.SshTransport(s, client_factory=lambda: FakeSsh(b""))
-        t.configure("172.30.33.11", ["set system host-name vy1-new"], save=True)
+        t.configure("172.30.36.11", ["set system host-name vy1-new"], save=True)
         f = FakeSsh.instances[-1]
         assert f.cmds == ["vbash -s"]
         body = "".join(f.stdin)
@@ -298,7 +298,7 @@ class TestSsh:
     def test_commit_failure_raises(self, tmp_path):
         t = V.SshTransport(_settings(tmp_path, ""), client_factory=lambda: FakeSsh(b"Commit failed\n"))
         with pytest.raises(V.VyosError, match="断りました"):
-            t.configure("172.30.33.11", ["set x y"])
+            t.configure("172.30.36.11", ["set x y"])
 
 
 # ── /api/vyos/* と /vyos ──
@@ -364,28 +364,199 @@ class TestMcp:
         return srv.handle({"jsonrpc": "2.0", "id": mid, "method": "tools/call",
                            "params": {"name": name, "arguments": args}})["result"]
 
+    def _tools(self, srv):
+        return srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+
     def test_tools_and_flow(self, api_client):
         c, fake = api_client
         srv = Server(client=c, out=io.StringIO())
         init = srv.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
         assert init["result"]["serverInfo"]["name"] == "nirvana-lab-vyos"
-        names = [t["name"] for t in srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]]
-        assert names == ["list_devices", "run_show", "get_config", "propose_config", "apply_config",
-                         "rollback", "get_audit_log"]
-        apply_tool = [t for t in srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
-                      if t["name"] == "apply_config"][0]
-        assert apply_tool["_meta"]["anthropic/requiresUserInteraction"] is True
+        assert "人だけ" in init["result"]["instructions"]
+        names = [t["name"] for t in self._tools(srv)]
+        assert names == ["list_devices", "run_show", "get_config", "propose_config", "request_apply",
+                         "request_rollback", "get_change", "get_audit_log"]
         devs = json.loads(self._call(srv, "list_devices", {})["content"][0]["text"])
         assert devs["devices"][0]["name"] == "vy1"
         r = self._call(srv, "run_show", {"device": "vy1", "command": "reboot"})
         assert r["isError"]
         ch = json.loads(self._call(srv, "propose_config", {
             "device": "vy1", "lines": ["set system host-name vy1-mcp"]})["content"][0]["text"])
-        assert self._call(srv, "apply_config", {"change_id": ch["id"], "approve": False})["isError"]
-        r = self._call(srv, "apply_config", {"change_id": ch["id"], "approve": True})
-        assert not r["isError"] and "vy1-mcp" in fake.commands()
         recs = json.loads(self._call(srv, "get_audit_log", {"limit": 3})["content"][0]["text"])["records"]
         assert recs[-1]["who"] == "mcp"
+        assert ch["proposer"] == "mcp"
+
+
+# ── 修正 1: 承認は人だけ(AI が自分で承認の印を付けられない) ──
+class TestHumanOnlyApproval:
+    def _call(self, srv, name, args, mid=1):
+        return srv.handle({"jsonrpc": "2.0", "id": mid, "method": "tools/call",
+                           "params": {"name": name, "arguments": args}})["result"]
+
+    def test_mcp_has_no_way_to_apply(self, api_client):
+        c, fake = api_client
+        srv = Server(client=c, out=io.StringIO())
+        tools = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        for t in tools:                         # 承認の引数を持つ道具が無い
+            assert "approve" not in t["inputSchema"]["properties"], t["name"]
+        assert not {"apply_config", "rollback"} & {t["name"] for t in tools}
+        ch = json.loads(self._call(srv, "propose_config", {
+            "device": "vy1", "lines": ["set system host-name vy1-mcp"]})["content"][0]["text"])
+        # 以前の抜け道: approve=true を自分で付けて apply_config を呼ぶ → 道具が無い
+        r = srv.handle({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                        "params": {"name": "apply_config", "arguments": {"change_id": ch["id"], "approve": True}}})
+        assert r["error"]["code"] == -32602
+        # 頼む道具に approve を足しても、知らない引数として断られる
+        r = self._call(srv, "request_apply", {"change_id": ch["id"], "approve": True})
+        assert r["isError"] and "approve" in r["content"][0]["text"]
+        assert "vy1-mcp" not in fake.commands()
+
+    def test_request_does_not_touch_device(self, api_client):
+        c, fake = api_client
+        srv = Server(client=c, out=io.StringIO())
+        before = fake.commands()
+        ch = json.loads(self._call(srv, "propose_config", {
+            "device": "vy1", "lines": ["set system host-name vy1-mcp"]})["content"][0]["text"])
+        r = json.loads(self._call(srv, "request_apply", {"change_id": ch["id"], "save": True})["content"][0]["text"])
+        assert r["state"] == "proposed" and r["request"] == "apply" and r["request_save"] is True
+        assert "人" in r["next_step"] and ch["id"] in r["next_step"]
+        assert fake.commands() == before and not fake.saved
+        got = json.loads(self._call(srv, "get_change", {"change_id": ch["id"]})["content"][0]["text"])
+        assert got["state"] == "proposed"
+        # 入れていない案は戻すよう頼めない
+        assert self._call(srv, "request_rollback", {"change_id": ch["id"]})["isError"]
+
+    def test_client_refuses_mcp_and_ai_even_with_approve(self, api_client):
+        c, fake = api_client
+        ch = c.propose("vy1", ["set system host-name vy1-x"], who="mcp")
+        for who in ("mcp", "ai"):
+            with pytest.raises(V.VyosError, match="人だけ"):
+                c.apply(ch["id"], approve=True, who=who)
+        assert "vy1-x" not in fake.commands()
+        c.apply(ch["id"], approve=True, who="ui")
+        with pytest.raises(V.VyosError, match="人だけ"):
+            c.rollback(ch["id"], approve=True, who="mcp")
+
+    def test_store_is_shared_between_processes(self, tmp_path, fake_api):
+        """MCP 側の client で出した案と頼みが、別の client(ニルヴァーナ側)に見える。"""
+        url, fake = fake_api
+        s = _settings(tmp_path, f"vy1={url}", transport="api")
+        mcp_side = V.VyosClient(s, {"api": V.ApiTransport(s)}, root=str(tmp_path))
+        ui_side = V.VyosClient(s, {"api": V.ApiTransport(s)}, root=str(tmp_path))
+        ch = mcp_side.propose("vy1", ["set system host-name vy1-shared"], "AI の案", who="mcp")
+        mcp_side.request(ch["id"], "apply", save=False, who="mcp")
+        pend = ui_side.pending()
+        assert [p["id"] for p in pend] == [ch["id"]] and pend[0]["request"] == "apply"
+        ui_side.apply(ch["id"], approve=True, who="ui")
+        assert "vy1-shared" in fake.commands()
+        got = mcp_side.get_change(ch["id"])
+        assert got["state"] == "applied" and got["decided_by"] == "ui" and got["request"] == ""
+        with pytest.raises(V.VyosError, match="applied"):      # 二重には入れない
+            mcp_side.request(ch["id"], "apply")
+        mcp_side.request(ch["id"], "rollback", who="mcp")
+        assert ui_side.pending()[0]["request"] == "rollback"
+        ui_side.rollback(ch["id"], approve=True, who="ui")
+        assert "vy1-shared" not in fake.commands() and ui_side.pending() == []
+        stored = json.loads((tmp_path / "vyos_changes.json").read_text())
+        assert stored["changes"][0]["state"] == "rolled_back"
+        assert "before" not in stored["changes"][0]                # 設定の全文は置かない
+
+    def test_endpoint_lists_pending(self, web):
+        cl, fake = web
+        c = V.get_client()
+        ch = c.propose("vy1", ["set system host-name vy1-ep"], "MCP から", who="mcp")
+        c.request(ch["id"], "apply", who="mcp")
+        d = cl.get("/api/vyos/changes").json()
+        assert d["ok"] and d["pending"][0]["id"] == ch["id"] and d["pending"][0]["request"] == "apply"
+        r = cl.post("/api/vyos/apply", json={"change_id": ch["id"], "approve": True})
+        assert r.json()["ok"] and "vy1-ep" in fake.commands()
+        assert cl.get("/api/vyos/changes").json()["pending"] == []
+        assert "承認待ち" in cl.get("/vyos").text
+
+    def test_human_cli(self, api_client):
+        from tools.vyos_mcp import human
+        c, fake = api_client
+        ch = c.propose("vy1", ["set system host-name vy1-cli"], who="mcp")
+        out = io.StringIO()
+        assert human(["pending"], client=c, out=out) == 0 and ch["id"] in out.getvalue()
+        # パイプ(AI がシェルから流し込む形)では動かない
+        out = io.StringIO()
+        assert human(["approve", ch["id"]], client=c, inp=io.StringIO(ch["id"] + "\n"), out=out, isatty=False) == 2
+        assert "端末" in out.getvalue() and "vy1-cli" not in fake.commands()
+        # ID の打ち直しが違えば止める
+        out = io.StringIO()
+        assert human(["approve", ch["id"]], client=c, inp=io.StringIO("wrong\n"), out=out, isatty=True) == 1
+        assert "vy1-cli" not in fake.commands()
+        out = io.StringIO()
+        assert human(["approve", ch["id"], "--save"], client=c, inp=io.StringIO(ch["id"] + "\n"),
+                     out=out, isatty=True) == 0
+        assert "vy1-cli" in fake.commands() and fake.saved
+        assert c.get_change(ch["id"])["decided_by"] == "human-cli"
+        out = io.StringIO()
+        assert human(["rollback", ch["id"]], client=c, inp=io.StringIO(ch["id"] + "\n"), out=out, isatty=True) == 0
+        assert "vy1-cli" not in fake.commands()
+
+
+# ── 修正 3: 知らない引数・足りない引数・型の違う引数は断る ──
+class TestMcpArguments:
+    def _call(self, srv, name, args):
+        return srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": name, "arguments": args}})["result"]
+
+    @pytest.mark.parametrize("name,args,word", [
+        ("run_show", {"node": "vy1", "command": "show version"}, "node"),          # device の書き違い
+        ("run_show", {"device": "vy1", "command": "show version", "x": 1}, "x"),
+        ("run_show", {"device": "vy1"}, "command"),                                 # 足りない
+        ("get_config", {}, "device"),
+        ("propose_config", {"device": "vy1", "lines": "set system host-name a"}, "lines"),   # 配列でない
+        ("propose_config", {"device": "vy1", "lines": [1, 2]}, "lines"),
+        ("get_audit_log", {"limit": "30"}, "limit"),
+        ("get_audit_log", {"limit": True}, "limit"),
+        ("list_devices", {"verbose": True}, "verbose"),
+    ])
+    def test_rejects(self, api_client, name, args, word):
+        c, fake = api_client
+        r = self._call(Server(client=c, out=io.StringIO()), name, args)
+        text = r["content"][0]["text"]
+        assert r["isError"] and word in text
+        assert "使える引数" in text or "で渡してください" in text
+        assert "見つかりません" not in text            # 黙って空のノード名で進まない
+
+    def test_unknown_names_the_allowed_ones(self, api_client):
+        c, _ = api_client
+        text = self._call(Server(client=c, out=io.StringIO()), "run_show",
+                          {"node": "vy1", "command": "show version"})["content"][0]["text"]
+        assert "node という引数はありません" in text and "device" in text and "command" in text
+
+    def test_good_arguments_still_work(self, api_client):
+        c, _ = api_client
+        srv = Server(client=c, out=io.StringIO())
+        assert not self._call(srv, "run_show", {"device": "vy1", "command": "show version"})["isError"]
+        assert not self._call(srv, "get_audit_log", {"limit": 2})["isError"]
+        assert not self._call(srv, "list_devices", {})["isError"]
+        r = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_devices"}})
+        assert not r["result"]["isError"]
+
+
+# ── 修正 2: VyOS ラボの管理用アドレスがほかのラボと重ならない ──
+def test_vyos_lab_subnet_does_not_overlap_other_labs():
+    import glob
+    import ipaddress
+    import os
+
+    import yaml
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    nets = {}
+    for f in glob.glob(os.path.join(root, "iac", "**", "*.clab.yml"), recursive=True):
+        mgmt = (yaml.safe_load(open(f, encoding="utf-8")) or {}).get("mgmt") or {}
+        if mgmt.get("ipv4-subnet"):
+            nets[os.path.relpath(f, root)] = ipaddress.ip_network(mgmt["ipv4-subnet"])
+    vy = nets.pop(os.path.join("iac", "vyos-lab", "vyos.clab.yml"))
+    assert vy == ipaddress.ip_network("172.30.36.0/24")
+    assert nets, "ほかのラボの定義が見つかりません"
+    for name, n in nets.items():
+        assert not vy.overlaps(n), name
+
 
     def test_serve_lines(self, api_client):
         c, _ = api_client

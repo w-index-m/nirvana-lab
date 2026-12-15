@@ -15,8 +15,8 @@ flowchart LR
       N["ニルバーナ<br>python app.py"]
       M["AI 用の窓口<br>python -m tools.vyos_mcp"]
       subgraph CL["containerlab (docker)"]
-        V1["vy1<br>172.30.33.11"]
-        V2["vy2<br>172.30.33.12"]
+        V1["vy1<br>172.30.36.11"]
+        V2["vy2<br>172.30.36.12"]
         V1 ---|eth1| V2
       end
     end
@@ -34,6 +34,8 @@ flowchart LR
   入れたあとは、増えた行・消えた行と「元に戻すときに入れる行」が出て、「元に戻す」で取り消せます。
 - **AI に案を作らせる**: 日本語で頼むと、AI が `set` 行の案を作ります(Groq・Mistral・Ollama のどれかが要ります)。
   案は変更案の欄に入るだけで、入れるのは人の承認のあとです。
+- **承認待ち**: AI(MCP)が作った案や「入れてほしい」「戻してほしい」と頼まれた案は、画面の「承認待ち」に出ます。
+  AI には装置に入れる道具がありません。入れる・戻すのは人だけです(下の「5. AI から使う」)。
 - **操作の記録**: 誰が・どのノードに・何をしたかを `vyos_audit.jsonl` に 1 行ずつ残し、画面の下に出します。
 
 ### 守っていること
@@ -43,6 +45,7 @@ flowchart LR
 | 画面から実行できるのは `show`・`ping`・`traceroute` だけ | `configure`・`reboot`・`delete` などを打ち間違えても動かないように |
 | 管理用の `eth0`、HTTP API の鍵、SSH・ログインのパスワードは変えない | ニルバーナからつながらなくなるため |
 | 設定は「変更案 → 承認 → 入れる」の順 | 人が中身を見てから入れるため |
+| AI(MCP)ができるのは案を作って頼むところまで。入れる・戻すのは人だけ | AI が承認の印を自分で付けて入れてしまわないように |
 | つなぐ先はプライベートアドレスだけ(既定) | 間違えて外のサーバーに送らないように(`NIRVANA_VYOS_ALLOW` で変更) |
 | 画面と記録ではパスワード・鍵を `****` に伏せる | 設定の表示に暗号化したパスワードが入るため |
 
@@ -83,8 +86,8 @@ sudo containerlab deploy -t iac/vyos-lab/vyos.clab.yml
 
 ```
 書きました: .../iac/vyos-lab/.netlab/inventory.json
-  clab-vyos-vy1  vyosnetworks_vyos  172.30.33.11/24  running
-  clab-vyos-vy2  vyosnetworks_vyos  172.30.33.12/24  running
+  clab-vyos-vy1  vyosnetworks_vyos  172.30.36.11/24  running
+  clab-vyos-vy2  vyosnetworks_vyos  172.30.36.12/24  running
 ```
 
 VyOS が起動しきるまで 1〜2 分かかります。先に VyOS 側で動いているか確かめるなら:
@@ -125,8 +128,8 @@ NETLAB_AUTH_DISABLE=1 python app.py                       # ログインを省�
 
 ### 5. AI(Claude など)から使う
 
-MCP の窓口を用意しています。AI に見せる道具は次の 7 つです(PR #97 の設計メモ
-`docs/ai-driven-command-lab.md` と同じ名前にそろえています)。
+MCP の窓口を用意しています。AI に見せる道具は次の 8 つです。**AI には装置に設定を入れる道具がありません。**
+AI ができるのは、調べる・変更案を作る・「入れてほしい」と頼むところまでです。
 
 | 道具 | すること |
 |---|---|
@@ -134,9 +137,38 @@ MCP の窓口を用意しています。AI に見せる道具は次の 7 つで�
 | `run_show` | show・ping・traceroute を実行 |
 | `get_config` | 今の設定(`show configuration commands`、パスワードは伏せる) |
 | `propose_config` | 変更案を作る(まだ入れない) |
-| `apply_config` | 承認した変更案を入れる(人の確認が要る印付き) |
-| `rollback` | 入れた変更を元に戻す(人の確認が要る印付き) |
+| `request_apply` | 変更案を「入れてほしい」と頼む(装置には触らない。人の承認待ちになる) |
+| `request_rollback` | 入れた変更案を「戻してほしい」と頼む(同じく人の承認待ち) |
+| `get_change` | 変更案の今の状態(人が入れたか・戻したか) |
 | `get_audit_log` | 操作の記録 |
+
+```mermaid
+flowchart LR
+  AI["AI(MCP)"] -->|propose_config| P["変更案"]
+  AI -->|request_apply| P
+  P --> W["承認待ち"]
+  H["人"] -->|"/vyos で承認<br>または端末で approve"| W
+  W -->|入れる| V["VyOS"]
+```
+
+人が承認するのは次のどちらかです。
+
+- ニルバーナの `/vyos` の「承認待ち」を押し、中身を見て「承認」にチェック →「入れる」。
+- 端末で次を実行し、表示された中身を見て変更案の ID をもう一度打つ:
+  ```bash
+  python3 -m tools.vyos_mcp pending              # 承認待ちの一覧
+  python3 -m tools.vyos_mcp approve <ID> --save  # 入れる(--save で保存も)
+  python3 -m tools.vyos_mcp rollback <ID>        # 戻す
+  ```
+  キーボードのある端末でだけ動きます(パイプで流し込むと「端末で実行してください」と断ります)。
+
+変更案は `vyos_changes.json`(`NIRVANA_VYOS_CHANGES`)に置き、MCP の窓口とニルバーナで同じものを見ます。
+知らない引数(たとえば `device` の書き違いの `node`)・足りない引数・型の違う引数は、黙って無視せず
+「使える引数: …」付きのエラーで返します。
+
+**この仕組みで守れる範囲**: Ollama + ollmcp のように、AI が MCP の道具しか使えないとき。
+Claude Code のように AI がシェルや HTTP を自由に使える場合は、AI が `/api/vyos/apply` を直接呼ぶことも
+できてしまうので、その AI の「コマンドの実行前に確認する」設定(許可の一覧)で止めてください。
 
 Claude Code に登録する例(リポジトリのフォルダで):
 
@@ -148,7 +180,7 @@ claude mcp add nirvana-vyos -- python -m tools.vyos_mcp
 
 | 名前 | 既定 | 中身 |
 |---|---|---|
-| `NIRVANA_VYOS_NODES` | なし | `vy1=172.30.33.11,vy2=172.30.33.12` のように「名前=管理IP」。inventory.json より優先 |
+| `NIRVANA_VYOS_NODES` | なし | `vy1=172.30.36.11,vy2=172.30.36.12` のように「名前=管理IP」。inventory.json より優先 |
 | `NIRVANA_VYOS_INVENTORY` | なし | `containerlab inspect --format json` の結果のファイル。無ければ `iac/vyos-lab/.netlab/inventory.json` などを探す |
 | `NIRVANA_VYOS_USER` / `NIRVANA_VYOS_PASSWORD` | `admin` / `admin` | ラボの初期値。変えたらここも変える |
 | `NIRVANA_VYOS_API_KEY` | パスワードと同じ | HTTP API の鍵(containerlab の VyOS はパスワードと同じ) |
@@ -156,9 +188,13 @@ claude mcp add nirvana-vyos -- python -m tools.vyos_mcp
 | `NIRVANA_VYOS_TRANSPORT` | `auto` | `api`(HTTP API だけ)/ `ssh`(SSH だけ)/ `auto`(API を先に、ping・traceroute は SSH) |
 | `NIRVANA_VYOS_ALLOW` | プライベートアドレス | つないでよいネットワーク(カンマ区切り) |
 | `NIRVANA_VYOS_AUDIT` | `vyos_audit.jsonl` | 操作の記録のファイル |
+| `NIRVANA_VYOS_CHANGES` | `vyos_changes.json` | 変更案を置くファイル(MCP の窓口とニルバーナで共有) |
 | `NIRVANA_VYOS_TIMEOUT` | `30` | 秒 |
 
-管理ネットワーク `172.30.33.0/24` は、PR #97 の AI コマンドラボ(172.30.30〜32)と重ならないようにしてあります。
+管理ネットワーク `172.30.36.0/24` は、AI コマンドラボ(`iac/ai-command-lab/` の 172.30.30〜35。iol-switch は
+172.30.33)と重ならないようにしてあります。以前は 172.30.33 で iol-switch とぶつかっていました。
+すでに古い定義で立てていた場合は `containerlab destroy` してから立て直し、`./iac/vyos-lab/inventory.sh` を
+もう一度実行してください。
 PR #97 の `.netlab/inventory.json` も同じ形なので、そちらのラボに VyOS を足した場合も読めます。
 
 ## 困ったとき
@@ -180,11 +216,15 @@ PR #97 の `.netlab/inventory.json` も同じ形なので、そちらのラボ�
 
 確かめたこと:
 
-- 自動テスト 55 件(`tests/test_vyos_containerlab.py`): show/設定の振り分け、inventory.json の読み方、
+- 自動テスト 72 件(`tests/test_vyos_containerlab.py`): show/設定の振り分け、inventory.json の読み方、
   HTTP API に送るフォームの形(`data` と `key`)、鍵違い、偽の VyOS 相手の 変更案 → 承認 → 入れる → 元に戻す、
   VyOS が断ったときの表示、SSH で送るコマンド(`vyatta-op-cmd-wrapper`・`vbash` のスクリプト)、
   画面の API、AI の案(AI はモック)、MCP の窓口。
 - 実際にニルバーナを起動し、偽の VyOS 相手に画面を操作(Playwright、上の画像)。
+- 承認の抜け道を塞いだあと(2026-12-15): MCP の窓口と端末の承認を本物の別プロセスとして起動し、
+  AI 役が `apply_config` を呼ぶと「道具 apply_config はありません」、`request_apply` は「人の承認待ちです」で
+  装置は変わらず、パイプで流した `approve` は「端末で実行してください」で断られることを確かめました。
+  変更案は別プロセスのニルバーナからも「承認待ち」に見えます(自動テスト)。
 
 まだ確かめていないこと(WSL2 で試してほしいこと):
 

@@ -393,7 +393,7 @@ def run_show(device: str, command: str) -> str:
 | --- | --- | --- |
 | 確認コマンドの許可リスト | show / ping / traceroute などだけ自由に打てる。それ以外は「実行しませんでした」と返す | MCP サーバ(autolab の `classifier.py`) |
 | 打たないコマンド | reload、write erase、delete / format、configure replace、ルーティングプロセスの削除、debug all、シェルの記号など | MCP サーバ(同上。すでに入っている) |
-| 設定変更は人が承認 | `propose_config` で差分を出し、`apply_config` で入れる。`apply_config` と `rollback` に `_meta["anthropic/requiresUserInteraction"]: true` を付けると、Claude Code はどのモードでも毎回確認を出し、「次から聞かない」も出さない | MCP サーバ + Claude Code |
+| 設定変更は人が承認 | `propose_config` で差分を出し、`apply_config` で入れる。`apply_config` と `rollback` に `_meta["anthropic/requiresUserInteraction"]: true` を付けると、Claude Code はどのモードでも毎回確認を出し、「次から聞かない」も出さない。**注意**: この印を読むのは Claude Code だけ。Ollama + ollmcp などでは、`approve` のような引数はモデルが自分で付けられる(VyOS 用の `tools/vyos_mcp.py` で実際に通った)。VyOS 用は 2026-12-15 に「AI は `request_apply` で頼むだけ、入れるのは人が /vyos か端末で」に直した([手順書の 8 章](ollama-local-llm-command-lab.md))。netlab 用を作るときも同じ形にする | MCP サーバ + Claude Code |
 | 触れる機器を限る | トポロジの YAML から機器一覧を作り、その管理 IP(例では 172.30.30.0/24)以外には接続しない。実機の IP を渡されても断る | MCP サーバ |
 | 資格情報を AI に見せない | パスワードは MCP サーバの環境変数かファイルで渡し、ツールの引数にも戻り値にも出さない。running-config の `password` / `secret` / `key` の行は伏せる。Claude Code 側はそのファイルを `Read` できないよう deny する | MCP サーバ + Claude Code |
 | 抜け道を塞ぐ | Claude Code には Bash もあるので、`ssh`・`docker exec`・`containerlab` を deny する。deny ルールは `sh -c` やフルパスで書かれると当たらないため、Bash のサンドボックスで管理ネットワークへの通信も止める | Claude Code |
