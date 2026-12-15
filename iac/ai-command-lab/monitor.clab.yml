@@ -1,0 +1,61 @@
+# 監視とログを試すひな形(どのイメージも無料で docker pull できる)
+#   s1(SR Linux) ──eBGP── f1(FRR)
+#   s1 → gnmic(gNMI)→ Prometheus → Grafana
+#   s1 → snmp_exporter(SNMP)→ Prometheus
+#   s1 → Alloy(syslog UDP 1514)→ Loki → Grafana
+# Grafana は Windows のブラウザから http://localhost:3300 (admin / admin)
+name: monlab
+
+mgmt:
+  network: monlab-mgmt
+  ipv4-subnet: 172.30.40.0/24
+
+topology:
+  kinds:
+    frr:
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd]
+  nodes:
+    s1:
+      kind: nokia_srlinux
+      image: ${SRL_IMAGE:=ghcr.io/nokia/srlinux:25.3.1}
+      mgmt-ipv4: 172.30.40.11
+      startup-config: monitor/s1.cli
+    f1:
+      kind: frr
+      mgmt-ipv4: 172.30.40.31
+      startup-config: monitor/f1.frr.conf
+    # ここから下は監視の部品(AI がつなぐ機器の一覧には入りません)
+    gnmic:
+      kind: linux
+      image: ${GNMIC_IMAGE:=ghcr.io/openconfig/gnmic:0.42.1}
+      mgmt-ipv4: 172.30.40.101
+      binds: ["monitor/gnmic.yaml:/app/gnmic.yaml:ro"]
+      cmd: --config /app/gnmic.yaml subscribe
+    prometheus:
+      kind: linux
+      image: ${PROMETHEUS_IMAGE:=prom/prometheus:v3.5.0}
+      mgmt-ipv4: 172.30.40.102
+      binds: ["monitor/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+      ports: ["9090:9090"]
+    snmp:
+      kind: linux
+      image: ${SNMP_EXPORTER_IMAGE:=prom/snmp-exporter:v0.29.0}
+      mgmt-ipv4: 172.30.40.103
+    loki:
+      kind: linux
+      image: ${LOKI_IMAGE:=grafana/loki:3.5.3}
+      mgmt-ipv4: 172.30.40.104
+    alloy:
+      kind: linux
+      image: ${ALLOY_IMAGE:=grafana/alloy:v1.10.2}
+      mgmt-ipv4: 172.30.40.105
+      binds: ["monitor/config.alloy:/etc/alloy/config.alloy:ro"]
+    grafana:
+      kind: linux
+      image: ${GRAFANA_IMAGE:=grafana/grafana:12.1.1}
+      mgmt-ipv4: 172.30.40.106
+      binds: ["monitor/grafana/datasources:/etc/grafana/provisioning/datasources:ro", "monitor/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro"]
+      ports: ["3300:3000"]
+  links:
+    - endpoints: ["s1:e1-1", "f1:eth1"]

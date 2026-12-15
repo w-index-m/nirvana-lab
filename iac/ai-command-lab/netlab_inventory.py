@@ -31,7 +31,11 @@ ACCESS = {
     "frr": "ssh admin@<IP>(vtysh が開く)",
     "vyosnetworks_vyos": "ssh admin@<IP>(パスワード admin)",
     "nokia_srlinux": "ssh admin@<IP>(パスワード NokiaSrl1!)、gNMI は <IP>:57400",
+    # 監視・攻撃役などの部品。AI がつなぐ機器の一覧には入れない(read_devices で外す)
+    "linux": "docker exec -it clab-<LAB>-<NAME> sh(監視などの部品)",
 }
+# AI がつなぐ機器ではない kind
+HELPER_KINDS = {"linux"}
 # containerlab が同じ機器として受け付ける別名
 KIND_ALIAS = {"srl": "nokia_srlinux"}
 
@@ -253,6 +257,9 @@ def read_devices(inventory: dict, topo: dict) -> tuple[list[dict], list[str]]:
         tnode = topo["nodes"].get(node, {})
         kind = r.get("kind") or tnode.get("kind", "")
         kind = KIND_ALIAS.get(kind, kind)
+        if kind in HELPER_KINDS:
+            skipped.append(f"{node}: 監視などの部品なので、AI がつなぐ機器には入れません")
+            continue
         devices.append({
             "name": node,
             "kind": kind,
