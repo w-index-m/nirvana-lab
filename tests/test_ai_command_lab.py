@@ -23,7 +23,8 @@ spec.loader.exec_module(ni)
 def test_templates_exist():
     names = {p.name for p in TOPOS}
     assert {"ailab.clab.yml", "frr-triangle.clab.yml", "iol-pair.clab.yml",
-            "iol-switch.clab.yml", "vyos-mix.clab.yml", "srl-gnmi.clab.yml"} <= names
+            "iol-switch.clab.yml", "vyos-mix.clab.yml", "srl-gnmi.clab.yml",
+            "monitor.clab.yml"} <= names
 
 
 @pytest.mark.parametrize("path", TOPOS, ids=lambda p: p.name)
@@ -255,3 +256,48 @@ def test_official_schema(path):
     doc = yaml.safe_load(ni.expand_env(path.read_text(encoding="utf-8"), {}))
     errs = [e.message for e in jsonschema.Draft7Validator(schema).iter_errors(doc)]
     assert errs == []
+
+
+def _mon_ip(topo, name):
+    return topo["nodes"][name]["mgmt_ipv4"]
+
+
+def test_monitor_lab_parts_point_at_each_other():
+    """監視ラボ: 各設定の宛先が、トポロジーの管理 IP とずれていないこと。"""
+    import yaml
+    topo = ni.load_topology(LAB / "monitor.clab.yml", env={})
+    mon = LAB / "monitor"
+    prom = yaml.safe_load((mon / "prometheus.yml").read_text(encoding="utf-8"))
+    jobs = {j["job_name"]: j for j in prom["scrape_configs"]}
+    assert jobs["gnmic"]["static_configs"][0]["targets"] == [f"{_mon_ip(topo, 'gnmic')}:9804"]
+    snmp = jobs["snmp"]
+    assert snmp["static_configs"][0]["targets"] == [_mon_ip(topo, "s1")]
+    assert any(r.get("replacement") == f"{_mon_ip(topo, 'snmp')}:9116"
+               for r in snmp["relabel_configs"])
+    gn = yaml.safe_load((mon / "gnmic.yaml").read_text(encoding="utf-8"))
+    assert list(gn["targets"]) == [f"{_mon_ip(topo, 's1')}:57400"]
+    assert gn["outputs"]["prom"]["listen"] == ":9804"
+    alloy = (mon / "config.alloy").read_text(encoding="utf-8")
+    assert '"0.0.0.0:1514"' in alloy and '"udp"' in alloy
+    assert f"http://{_mon_ip(topo, 'loki')}:3100/loki/api/v1/push" in alloy
+    s1 = (mon / "s1.cli").read_text(encoding="utf-8")
+    assert f"remote-server {_mon_ip(topo, 'alloy')} " in s1 and "remote-port 1514" in s1
+    ds = yaml.safe_load((mon / "grafana/datasources/datasources.yml").read_text(encoding="utf-8"))
+    urls = {d["uid"]: d["url"] for d in ds["datasources"]}
+    assert urls["monlab-prom"] == f"http://{_mon_ip(topo, 'prometheus')}:9090"
+    assert urls["monlab-loki"] == f"http://{_mon_ip(topo, 'loki')}:3100"
+    dash = json.loads((mon / "grafana/dashboards/monlab.json").read_text(encoding="utf-8"))
+    used = {p["datasource"]["uid"] for p in dash["panels"]}
+    assert used <= set(urls)
+
+
+def test_monitor_parts_are_not_ai_devices():
+    topo = ni.load_topology(LAB / "monitor.clab.yml", env={})
+    inv = {"monlab": [
+        {"name": "clab-monlab-s1", "kind": "srl", "state": "running",
+         "image": "ghcr.io/nokia/srlinux:25.3.1", "ipv4_address": "172.30.40.11/24"},
+        {"name": "clab-monlab-grafana", "kind": "linux", "state": "running",
+         "image": "grafana/grafana:12.1.1", "ipv4_address": "172.30.40.106/24"}]}
+    devices, skipped = ni.read_devices(inv, topo)
+    assert [d["name"] for d in devices] == ["s1"]
+    assert any("grafana" in s and "部品" in s for s in skipped)

@@ -32,6 +32,7 @@ flowchart LR
 | `ailab.clab.yml` | IOL 2 台 + FRR 1 台、OSPF(設計メモの本番の形) | r1 ─ r2 ─ r3 | IOL |
 | `vyos-mix.clab.yml` | IOL・VyOS・FRR を混ぜる。r1⇔v1 は OSPF、v1⇔f1 は eBGP。v1 は SNMP も有効 | r1 ─OSPF─ v1 ─BGP─ f1 | IOL と VyOS |
 | `srl-gnmi.clab.yml` | SR Linux と FRR の eBGP。SR Linux の状態を gNMI で読む | s1 ─BGP─ f1 | なし(どちらも無料で pull) |
+| `monitor.clab.yml` | `srl-gnmi` と同じ 2 台に、監視の部品(Prometheus・Grafana・Loki ほか)を足す | s1 ─BGP─ f1 + 監視 6 個 | なし(すべて無料で pull) |
 
 どのひな形も、管理網(Ethernet0/0・eth0 がつながる網)の IP を固定しています。ひな形ごとに網を分けているので、2 つ同時に立ててもぶつかりません。
 
@@ -43,6 +44,7 @@ flowchart LR
 | `iol-switch` | 172.30.33.0/24 | r1 .11 / r2 .12 / sw1 .13 |
 | `vyos-mix` | 172.30.34.0/24 | r1 .11 / v1(VyOS).21 / f1(FRR).31 |
 | `srl-gnmi` | 172.30.35.0/24 | s1(SR Linux).11 / f1(FRR).31 |
+| `monitor` | 172.30.40.0/24 | s1 .11 / f1 .31 / gnmic .101 / prometheus .102 / snmp .103 / loki .104 / alloy .105 / grafana .106 |
 
 機器の最初の設定はフォルダ(`ailab/` など)に入っています。IOL は `*.partial.cfg` で、containerlab が入れる基本の設定(管理 IP・`admin` ユーザ・SSH)の**後ろに足されます**。中身はループバック・配線した IF の IP・OSPF(または VLAN)だけです。
 
@@ -185,13 +187,62 @@ make down TOPO=srl-gnmi.clab.yml
 
 `s1.cli` は「足りない分だけ」の CLI で、containerlab の既定の設定の上に重なります。SR Linux 側からは f1 のループバックを受け取るだけにしてあり、自分のループバックを広告する export のポリシーはまだ書いていません(書き方が版で変わるため)。
 
+## 監視とログを足す(monitor.clab.yml)
+
+機器の数字とログを、画面(Grafana)で見られるようにしたひな形です。機器は `srl-gnmi` と同じ s1(SR Linux)と f1(FRR)で、そこに監視の部品を 6 個足しています。
+
+```mermaid
+flowchart LR
+  s1["s1 SR Linux"] ---|BGP| f1["f1 FRR"]
+  s1 -- "gNMI(57400)" --> gnmic["gnmic"]
+  s1 -- "SNMP(161)" --> snmp["snmp_exporter"]
+  s1 -- "syslog(UDP 1514)" --> alloy["Alloy"]
+  gnmic --> prom["Prometheus\n数字をためる"]
+  snmp --> prom
+  alloy --> loki["Loki\nログをためる"]
+  prom --> graf["Grafana\n画面"]
+  loki --> graf
+```
+
+| 部品 | 役目 | 管理 IP |
+| --- | --- | --- |
+| gnmic | s1 から gNMI で IF の流量・BGP の状態を 10 秒ごとに受け取り、Prometheus が読める形にする | .101(:9804) |
+| Prometheus | 数字をためる | .102(Windows のブラウザから http://localhost:9090) |
+| snmp_exporter | SNMP で s1 の IF の流量を読む(gNMI との見比べ用) | .103(:9116) |
+| Loki | ログをためる | .104(:3100) |
+| Alloy | s1 からの syslog を受けて Loki に送る | .105(UDP 1514) |
+| Grafana | 画面。ダッシュボード「containerlab 監視ラボ(s1)」が最初から入っています | .106(http://localhost:3300、`admin` / `admin`) |
+
+### 動かし方(WSL2)
+
+```bash
+make up TOPO=monitor.clab.yml
+make devices TOPO=monitor.clab.yml   # AI がつなぐのは s1・f1 だけ(監視の部品は外します)
+# Windows のブラウザで http://localhost:3300 を開く(admin / admin)
+make down TOPO=monitor.clab.yml
+```
+
+数字が出るまで 1〜2 分かかります(SR Linux の起動と、gnmic の最初の受信を待つため)。ログは s1 で設定を変えたときや、BGP の隣接が張られたときに出ます。
+
+### 確かめたこと・まだのこと
+
+- 作業環境で、Prometheus・snmp_exporter・Loki・Alloy・Grafana を同じ管理 IP で起動しました。SR Linux の形(RFC 5424)の syslog を UDP で Alloy に送ると Loki に入り、`host=s1`・`app` のラベルが付くこと、Grafana にデータソース 2 つとダッシュボードが入ることを確かめました。
+- Prometheus の設定は `promtool check config` で OK、Alloy の設定は `alloy fmt` で OK、snmp_exporter の `if_mib`・`public_v2` は既定の設定にあること、gnmic(0.42.1)が設定を読んで :9804 で待ち受けることを確かめました。
+- **まだのこと**: SR Linux・FRR・gnmic のイメージはこの作業環境で pull できず、containerlab もこの環境では動かないため、s1 から実際に数字とログが届くところは試していません。特に、s1.cli の syslog の書き方(25.3.1 で通るか)と、ダッシュボードの数字の名前(gnmic が付ける名前は推測で、`gnmic_.*_in_octets` のように幅を持たせています)は、WSL2 で動かしたときに確かめる必要があります。
+
+### もとの案から直したこと
+
+- ログを送る部品は Promtail ではなく **Grafana Alloy** にしました。Promtail は 2026 年 3 月でサポートが終わっています(Grafana の文書)。
+- SR Linux の SNMP と gNMI は、containerlab の既定で最初から有効です(containerlab の SR Linux のページ)。機器側で足したのは syslog の送り先だけです。
+- Zabbix と OpenSearch はこのひな形には入れていません。どちらも重く、Zabbix は `iac/zabbix-lab`、OpenSearch はニルヴァーナの送り先(`engine/opensearch_sink.py`)があります。管理網(172.30.40.0/24)の機器に向ければ、同じ s1 を見られます。
+
 ## VyOS・SR Linux でできること(BGP・OSPF・SNMP・gNMI)
 
 | やりたいこと | IOL | VyOS | SR Linux | FRR |
 | --- | --- | --- | --- | --- |
 | OSPF | ○ | ○(`vyos-mix` で IOL と) | ○(このひな形では未使用) | ○ |
 | BGP | ○ | ○(`vyos-mix` で FRR と eBGP) | ○(`srl-gnmi` で FRR と eBGP) | ○ |
-| SNMP | ○(設定すれば) | ○(`vyos-mix` の v1 で `netlab-ro` を有効にしてある) | このひな形では設定していない | — |
+| SNMP | ○(設定すれば) | ○(`vyos-mix` の v1 で `netlab-ro` を有効にしてある) | ○(containerlab の既定で v2c・community `public` が有効。`monitor` で読む) | — |
 | gNMI | 未確認 | **無し**(VyOS の設定の定義に gNMI・gRPC の項目が見当たらない) | ○(既定で有効、57400 番) | — |
 | 設定の API | — | HTTP API(containerlab の既定で有効) | JSON-RPC | — |
 
@@ -220,7 +271,7 @@ VyOS の欄は、VyOS の設定の定義(GitHub の `vyos/vyos-1x` の `interfac
 
 **確かめたこと(このリポジトリの作業環境で):**
 
-- 6 つのトポロジを `make check` 相当(`netlab_inventory.py --check`)で確かめ、すべて OK。IF 名の書き方(IOL は `Ethernet<スロット>/<ポート>`・FRR と VyOS は `eth1` から・SR Linux は `e1-1`)、管理 IP が網の中か・重なりが無いか、L2 版のイメージと `type: l2` が合っているか、最初の設定のファイルがあるか、を見ています。
+- 7 つのトポロジを `make check` 相当(`netlab_inventory.py --check`)で確かめ、すべて OK。IF 名の書き方(IOL は `Ethernet<スロット>/<ポート>`・FRR と VyOS は `eth1` から・SR Linux は `e1-1`)、管理 IP が網の中か・重なりが無いか、L2 版のイメージと `type: l2` が合っているか、最初の設定のファイルがあるか、を見ています。
 - containerlab の公式のスキーマ(`schemas/clab.schema.json`、2026-12-14 時点)でも 6 つとも OK。わざと間違えた書き方は検出されることも確かめました。
 - `containerlab inspect --format json` の形(ラボ名 → 機器の配列、`ipv4_address` は `172.20.20.4/24` のように `/24` 付き)は containerlab のソースで確かめ、その形から機器の一覧を作る試験を `tests/test_ai_command_lab.py` に入れています。
 
@@ -246,5 +297,6 @@ VyOS の欄は、VyOS の設定の定義(GitHub の `vyos/vyos-1x` の `interfac
 - [containerlab: Nokia SR Linux](https://containerlab.dev/manual/kinds/srl/)(無料のイメージ、`admin` / `NokiaSrl1!`、既定で gNMI、CLI の startup-config)、書き方の参考に [lab-examples/clos02](https://github.com/srl-labs/containerlab/tree/main/lab-examples/clos02)
 - [VyOS の設定の定義: vyos/vyos-1x の interface-definitions](https://github.com/vyos/vyos-1x/tree/current/interface-definitions)(SNMP はあり、gNMI は無し、BGP の `ebgp-requires-policy` の既定)。docs.vyos.io はこの作業環境から開けませんでした
 - [containerlab の公式の例: lab-examples/cisco_iol](https://github.com/srl-labs/containerlab/tree/main/lab-examples/cisco_iol)
+- 監視: [Grafana Alloy: loki.source.syslog](https://grafana.com/docs/alloy/latest/reference/components/loki/loki.source.syslog/)、[Promtail のサポート終了](https://grafana.com/docs/loki/latest/send-data/promtail/)、SR Linux の SNMP・gNMI の既定は [containerlab: Nokia SR Linux](https://containerlab.dev/manual/kinds/srl/)、[gnmic の Prometheus 出力](https://gnmic.openconfig.net/user_guide/outputs/prometheus_output/)、[snmp_exporter](https://github.com/prometheus/snmp_exporter)
 - [containerlab: FRR](https://containerlab.dev/manual/kinds/frr/) / [inspect](https://containerlab.dev/cmd/inspect/) / [Windows(WSL)](https://containerlab.dev/windows/)
 - [Microsoft: WSL の詳細設定(.wslconfig)](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)

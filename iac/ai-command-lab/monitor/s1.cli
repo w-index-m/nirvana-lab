@@ -1,0 +1,67 @@
+# s1 (SR Linux) for the monitoring lab: same BGP setup as srl-gnmi, plus
+# remote syslog to the alloy container (UDP 1514, RFC5424).
+# SNMP (community public) and gNMI (57400) are on by default in containerlab.
+# The logging part follows srl-labs/logging-with-loki-lab and the SR Linux
+# docs: "network-instance mgmt" makes rsyslogd send through the mgmt network.
+system {
+    logging {
+        network-instance mgmt
+        remote-server 172.30.40.105 {
+            transport udp
+            remote-port 1514
+            facility local6 {
+                priority {
+                    match-above informational
+                }
+            }
+        }
+    }
+}
+interface ethernet-1/1 {
+    admin-state enable
+    subinterface 0 {
+        admin-state enable
+        ipv4 {
+            admin-state enable
+            address 10.0.17.1/30 {
+            }
+        }
+    }
+}
+interface system0 {
+    admin-state enable
+    subinterface 0 {
+        admin-state enable
+        ipv4 {
+            admin-state enable
+            address 10.255.0.42/32 {
+            }
+        }
+    }
+}
+network-instance default {
+    interface ethernet-1/1.0 {
+    }
+    interface system0.0 {
+    }
+    protocols {
+        bgp {
+            admin-state enable
+            autonomous-system 65101
+            router-id 10.255.0.42
+            ebgp-default-policy {
+                import-reject-all false
+                export-reject-all false
+            }
+            afi-safi ipv4-unicast {
+                admin-state enable
+            }
+            group frr {
+                peer-as 65102
+            }
+            neighbor 10.0.17.2 {
+                peer-group frr
+            }
+        }
+    }
+}
