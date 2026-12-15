@@ -23,7 +23,16 @@ GNMI_HOST ?= 172.30.35.11
 GNMI_PATH ?= /network-instance[name=default]/protocols/bgp/neighbor[peer-address=*]/session-state
 GNMIC     ?= $(shell command -v gnmic 2>/dev/null || echo docker run --rm --network host ghcr.io/openconfig/gnmic:latest)
 
-.PHONY: help up reset down status save graph devices images check gnmi vyos-image
+# make netem で使う(例: make netem KIND=slow NODE=f1 IF=eth1 TOPO=frr-triangle.clab.yml)
+KIND ?= slow
+NODE ?= f1
+IF   ?= eth1
+
+# make uplink-bgp で使う(例: make uplink-bgp PEER=192.168.1.1 PEER_AS=65001)
+PEER    ?=
+PEER_AS ?=
+
+.PHONY: help up reset down status save graph devices images check gnmi vyos-image netem netem-show netem-clear uplink-up uplink-down uplink-show uplink-bgp
 
 help:    ## このヘルプ
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -67,3 +76,25 @@ gnmi:    ## SR Linux の BGP の状態を gNMI で読む(make up TOPO=srl-gnmi.c
 vyos-image: ## VyOS の ISO からイメージを作る(例: make vyos-image ISO=~/vyos-1.5-stream-2025-Q1-generic-amd64.iso)
 	@test -n "$(ISO)" || { echo "ISO=<VyOS の ISO のパス> を付けてください"; exit 1; }
 	./build_vyos_image.sh "$(ISO)" "$(VYOS_IMAGE)"
+
+netem:   ## リンクに遅延・ロスを入れる(例: make netem KIND=slow NODE=f1 IF=eth1。型は netem.sh の先頭)
+	CLAB="$(CLAB)" ./netem.sh $(KIND) $(NODE) $(IF) $(TOPO)
+
+netem-show: ## 今入っている遅延・ロス(全ノード)
+	$(CLAB) tools netem show -t $(TOPO)
+
+netem-clear: ## 遅延・ロスを外す(例: make netem-clear NODE=f1 IF=eth1)
+	CLAB="$(CLAB)" ./netem.sh clear $(NODE) $(IF) $(TOPO)
+
+uplink-up: ## WSL2 側で外の実機への道をつなぐ(uplink.clab.yml を起動したあと)
+	./uplink.sh up
+
+uplink-down: ## uplink-up で足したものを外す
+	./uplink.sh down
+
+uplink-show: ## 外とのつなぎの様子(経路・NAT・BGP)
+	./uplink.sh show
+
+uplink-bgp: ## edge から実機へ BGP を張る(例: make uplink-bgp PEER=192.168.1.1 PEER_AS=65001)
+	@test -n "$(PEER)" -a -n "$(PEER_AS)" || { echo "PEER=<実機の IP> PEER_AS=<実機の AS> を付けてください"; exit 1; }
+	./uplink.sh bgp $(PEER) $(PEER_AS)

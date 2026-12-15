@@ -1,0 +1,46 @@
+# 攻撃と検知を試すひな形(どのイメージも無料で docker pull できる)
+#   atk(攻撃役)──[ ids(Suricata)]── r1(FRR)── srv(サーバー役)
+#   ids は atk と r1 のあいだにはさまる「見えない橋」で、通る通信を全部見る
+#   攻撃の例: docker exec clab-idslab-atk sh /attack.sh / 検知の結果: tail -f ids/logs/fast.log
+name: idslab
+
+mgmt:
+  network: idslab-mgmt
+  ipv4-subnet: 172.30.41.0/24
+
+topology:
+  kinds:
+    frr:
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [zebra]
+  nodes:
+    r1:
+      kind: frr
+      mgmt-ipv4: 172.30.41.31
+      startup-config: ids/r1.frr.conf
+    # ここから下は攻撃・検知・サーバーの部品(AI がつなぐ機器の一覧には入りません)
+    atk:
+      kind: linux
+      image: ${NETSHOOT_IMAGE:=nicolaka/netshoot:v0.14}
+      mgmt-ipv4: 172.30.41.51
+      binds: ["ids/attack.sh:/attack.sh:ro"]
+      exec: ["ip addr add 10.0.60.66/24 dev eth1", "ip route replace 10.0.70.0/24 via 10.0.60.1", "ethtool -K eth1 tx off"]
+    ids:
+      kind: linux
+      image: ${SURICATA_IMAGE:=jasonish/suricata:7.0.11}
+      mgmt-ipv4: 172.30.41.52
+      binds: ["ids:/etc/suricata/lab", "ids/logs:/var/log/suricata"]
+      # イメージの入口は suricata を直接動かすので、入口ごと start.sh に替える
+      entrypoint: /etc/suricata/lab/start.sh
+      cap-add: ["NET_ADMIN", "NET_RAW", "SYS_NICE"]
+    srv:
+      kind: linux
+      image: ${NETSHOOT_IMAGE:=nicolaka/netshoot:v0.14}
+      mgmt-ipv4: 172.30.41.53
+      binds: ["ids/srv.py:/srv.py:ro"]
+      cmd: python3 /srv.py
+      exec: ["ip addr add 10.0.70.10/24 dev eth1", "ip route replace 10.0.60.0/24 via 10.0.70.1", "ethtool -K eth1 tx off"]
+  links:
+    - endpoints: ["atk:eth1", "ids:eth1"]
+    - endpoints: ["ids:eth2", "r1:eth1"]
+    - endpoints: ["r1:eth2", "srv:eth1"]
