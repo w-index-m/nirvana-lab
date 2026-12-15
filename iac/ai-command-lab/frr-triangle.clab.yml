@@ -1,0 +1,30 @@
+# FRR 3 台の三角形(IOL のイメージが無くても動く、いちばん軽いラボ)
+# 使い方: make up TOPO=frr-triangle.clab.yml
+name: frr-triangle
+
+mgmt:
+  network: frr-mgmt
+  ipv4-subnet: 172.30.31.0/24
+
+topology:
+  kinds:
+    frr:
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+  nodes:
+    f1:
+      kind: frr
+      mgmt-ipv4: 172.30.31.11
+      startup-config: frr-triangle/f1.conf
+    f2:
+      kind: frr
+      mgmt-ipv4: 172.30.31.12
+      startup-config: frr-triangle/f2.conf
+    f3:
+      kind: frr
+      mgmt-ipv4: 172.30.31.13
+      startup-config: frr-triangle/f3.conf
+  links:
+    - endpoints: ["f1:eth1", "f2:eth1"]
+    - endpoints: ["f2:eth2", "f3:eth1"]
+    - endpoints: ["f3:eth2", "f1:eth2"]
