@@ -450,6 +450,8 @@ claude mcp add --transport stdio netlab -- python3 -m tools.netlab.mcp_server --
 
 `tools.netlab.mcp_server` はこれから作る仮の名前です。
 
+Claude Code の代わりに、自分の PC の LLM(Ollama + Qwen)から操作する手順は [ollama-local-llm-command-lab.md](ollama-local-llm-command-lab.md) にあります。いまは VyOS だけ(PR #98 の MCP サーバ)で、承認は MCP クライアントの確認に頼ります。
+
 ## 作る順番
 
 3 段階に分け、各段階の終わりに「これが確かめられたら次へ」を置きます。
