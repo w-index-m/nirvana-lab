@@ -12709,6 +12709,16 @@ async def api_vyos_audit(limit: int = 50):
     return {"ok": True, "records": get_client().audit_tail(max(1, min(500, limit)))}
 
 
+@app.get("/api/vyos/changes")
+async def api_vyos_changes(limit: int = 30):
+    """承認待ち(人の判断を待つ変更案)と最近の変更案。MCP から出た案もここに出る。"""
+    from engine.vyos_client import get_client
+    c = get_client()
+    pending = await asyncio.to_thread(c.pending)
+    recent = await asyncio.to_thread(c.list_changes, max(1, min(200, limit)))
+    return {"ok": True, "pending": pending, "recent": recent}
+
+
 @app.post("/api/vyos/ai_propose")
 async def api_vyos_ai_propose(body: dict = Body(...)):
     """依頼文を AI に VyOS の set 行へ直させ、変更案(propose)にするだけ。入れるのは人の承認のあと。"""

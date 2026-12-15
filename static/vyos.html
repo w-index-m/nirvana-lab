@@ -59,6 +59,11 @@ td,th{border-bottom:1px solid var(--line);padding:4px;text-align:left;vertical-a
       <div class="flow"><b>show で見る</b>→<b>変更案を作る</b>→<b>中身を確かめて承認</b>→<b>入れる</b>→<b>必要なら元に戻す</b></div>
       <p class="note">show・ping・traceroute はすぐ実行します。設定は「変更案」を作ってから、承認のチェックを入れたときだけ入れます。管理用の eth0・HTTP API・SSH・ログインのパスワードは変えません。</p>
     </section>
+    <section style="margin-top:12px">
+      <h2>承認待ち</h2>
+      <p class="note">AI(MCP)が作った案や「入れてほしい」「戻してほしい」と頼まれた案です。AI は自分では入れられません。押して中身を確かめ、入れるかどうかをここで決めます。</p>
+      <div id="pending" class="note">読み込み中…</div>
+    </section>
   </div>
   <div>
     <section>
@@ -114,7 +119,7 @@ async function loadNodes(){
   const s = j.settings || {};
   $('setinfo').textContent = `入り方 ${s.transport} / 証明書 ${s.tls_verified ? '確認する' : '未確認(ラボ用)'}`;
   if (!j.nodes.length) {
-    $('nodes').innerHTML = '<span class="warn">VyOS が見つかりません。</span><br>NIRVANA_VYOS_NODES(例: vy1=172.30.33.11)を設定するか、<code>containerlab inspect --format json</code> の結果を .netlab/inventory.json に置いてください。';
+    $('nodes').innerHTML = '<span class="warn">VyOS が見つかりません。</span><br>NIRVANA_VYOS_NODES(例: vy1=172.30.36.11)を設定するか、<code>containerlab inspect --format json</code> の結果を .netlab/inventory.json に置いてください。';
     return;
   }
   if (!j.nodes.some(n => n.name === sel)) sel = j.nodes[0].name;
@@ -156,7 +161,7 @@ function showChange(c, note){
   if (rej) h += `<div class="warn">入れない行</div><table>${rej}</table>`;
   if (c.state === 'proposed' && (c.lines||[]).length) {
     h += `<div class="row"><label><input type="checkbox" id="appr"> 上の行を ${esc(c.node)} に入れてよいことを確かめました</label></div>
-      <div class="row"><label><input type="checkbox" id="save"> 再起動しても残るよう保存する(save)</label></div>
+      <div class="row"><label><input type="checkbox" id="save" ${c.request_save ? "checked" : ""}> 再起動しても残るよう保存する(save)</label></div>
       <div class="row"><button class="primary" id="apply">入れる</button></div>`;
   }
   if (c.state === 'applied') {
@@ -172,13 +177,13 @@ function showChange(c, note){
   if (ap) ap.onclick = async () => {
     const j = await api('/api/vyos/apply', {method:'POST', body: JSON.stringify({change_id: c.id, approve: $('appr').checked, save: $('save').checked})});
     if (!j.ok) { $('prop').insertAdjacentHTML('beforeend', `<div class="err">${esc(j.error)}</div>`); return; }
-    showChange(j.change); $('cfg').onclick();
+    showChange(j.change); $('cfg').onclick(); loadPending();
   };
   const rb = $('rollback');
   if (rb) rb.onclick = async () => {
     const j = await api('/api/vyos/rollback', {method:'POST', body: JSON.stringify({change_id: c.id, approve: $('rbappr').checked})});
     if (!j.ok) { $('prop').insertAdjacentHTML('beforeend', `<div class="err">${esc(j.error)}</div>`); return; }
-    showChange(j.change); $('cfg').onclick();
+    showChange(j.change); $('cfg').onclick(); loadPending();
   };
 }
 $('propose').onclick = async () => {
@@ -200,7 +205,27 @@ $('audit').onclick = async () => {
     j.records.slice().reverse().map(e => `<tr><td>${esc(e.ts)}</td><td>${esc(e.who)}</td><td>${esc(e.node)}</td><td>${esc(e.action)}</td>
       <td>${esc(e.command || (e.lines||[]).join(' / ') || e.change || '')}</td><td>${esc(e.result || '')} ${esc(e.reason||'')}</td></tr>`).join('') + '</table>';
 };
+let pendingItems = [];
+async function loadPending(){
+  const j = await api('/api/vyos/changes?limit=30');
+  if (!j.ok) { $('pending').innerHTML = `<span class="err">${esc(j.error)}</span>`; return; }
+  pendingItems = j.pending || [];
+  if (!pendingItems.length) { $('pending').textContent = '承認待ちはありません'; return; }
+  const ask = c => c.request === 'apply' ? '<span class="badge">入れてほしい</span>'
+                 : c.request === 'rollback' ? '<span class="badge ng">戻してほしい</span>' : '<span class="badge">案</span>';
+  $('pending').innerHTML = pendingItems.map((c, i) => `<div class="node" data-i="${i}">
+    ${ask(c)} <b>${esc(c.node)}</b> <span class="badge">${esc(c.proposer)}</span> ${esc(c.id)}
+    <div class="ip">${esc(c.reason || (c.lines||[])[0] || '')}</div></div>`).join('');
+}
+$('pending').onclick = e => {
+  const d = e.target.closest('.node'); if (!d) return;
+  const c = pendingItems[+d.dataset.i]; if (!c) return;
+  showChange(c, c.request ? `${c.requested_by} から「${c.request === 'apply' ? '入れて' : '戻して'}ほしい」と頼まれています。` : '');
+  $('prop').scrollIntoView({behavior: 'smooth'});
+};
 loadNodes();
+loadPending();
+setInterval(loadPending, 10000);
 </script>
 </body>
 </html>
