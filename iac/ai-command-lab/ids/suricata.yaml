@@ -1,0 +1,70 @@
+%YAML 1.1
+---
+# ラボ用の小さな設定。eth1 と eth2 のあいだを「見えない橋」としてつなぎ、通る通信を検査する
+# (Suricata の文書「Setting up IPS/inline for Linux」の AF_PACKET の例に合わせた)
+vars:
+  address-groups:
+    HOME_NET: "[10.0.70.0/24]"
+    EXTERNAL_NET: "!$HOME_NET"
+  port-groups:
+    HTTP_PORTS: "80"
+    SSH_PORTS: "22"
+
+default-log-dir: /var/log/suricata/
+
+outputs:
+  - fast:
+      enabled: yes
+      filename: fast.log
+      append: yes
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      types:
+        - alert
+        - http
+        - ssh
+        - flow
+
+af-packet:
+  - interface: eth1
+    threads: 1
+    cluster-id: 98
+    cluster-type: cluster_flow
+    defrag: no
+    use-mmap: yes
+    copy-mode: ips
+    copy-iface: eth2
+    checksum-checks: no
+  - interface: eth2
+    threads: 1
+    cluster-id: 97
+    cluster-type: cluster_flow
+    defrag: no
+    use-mmap: yes
+    copy-mode: ips
+    copy-iface: eth1
+    checksum-checks: no
+
+stream:
+  inline: auto
+
+app-layer:
+  protocols:
+    http:
+      enabled: yes
+    ssh:
+      enabled: yes
+
+default-rule-path: /etc/suricata/lab
+rule-files:
+  - local.rules
+
+classification-file: /etc/suricata/classification.config
+reference-config-file: /etc/suricata/reference.config
+threshold-file: /etc/suricata/threshold.config
+
+# 統計のファイルは使わない(起動時の注意を減らすため)
+stats:
+  enabled: no

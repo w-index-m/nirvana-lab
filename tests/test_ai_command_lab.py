@@ -24,7 +24,7 @@ def test_templates_exist():
     names = {p.name for p in TOPOS}
     assert {"ailab.clab.yml", "frr-triangle.clab.yml", "iol-pair.clab.yml",
             "iol-switch.clab.yml", "vyos-mix.clab.yml", "srl-gnmi.clab.yml",
-            "monitor.clab.yml"} <= names
+            "monitor.clab.yml", "ids.clab.yml"} <= names
 
 
 @pytest.mark.parametrize("path", TOPOS, ids=lambda p: p.name)
@@ -301,3 +301,105 @@ def test_monitor_parts_are_not_ai_devices():
     devices, skipped = ni.read_devices(inv, topo)
     assert [d["name"] for d in devices] == ["s1"]
     assert any("grafana" in s and "部品" in s for s in skipped)
+
+
+def test_ids_lab_addresses_line_up():
+    """攻撃と検知のラボ: r1・攻撃役・サーバー役・Suricata のアドレスがそろっていること。"""
+    import re
+    yaml = pytest.importorskip("yaml")
+    ids = LAB / "ids"
+    doc = yaml.safe_load((LAB / "ids.clab.yml").read_text(encoding="utf-8"))
+    nodes = doc["topology"]["nodes"]
+    r1 = (ids / "r1.frr.conf").read_text(encoding="utf-8")
+    gw_atk, gw_srv = re.findall(r"ip address (\S+)/24", r1)
+    atk_ip = nodes["atk"]["exec"][0].split()[3].split("/")[0]
+    srv_ip = nodes["srv"]["exec"][0].split()[3].split("/")[0]
+    assert f"via {gw_atk.split('/')[0]}" in nodes["atk"]["exec"][1]
+    assert f"via {gw_srv.split('/')[0]}" in nodes["srv"]["exec"][1]
+    # 両端の機器はチェックサムの計算をカードに任せない(Suricata の写しで壊れるため)
+    for n in ("atk", "srv"):
+        assert "ethtool -K eth1 tx off" in nodes[n]["exec"]
+    assert f'SRV=${{SRV:-{srv_ip}}}' in (ids / "attack.sh").read_text(encoding="utf-8")
+    suri = yaml.safe_load((ids / "suricata.yaml").read_text(encoding="utf-8"))
+    home = suri["vars"]["address-groups"]["HOME_NET"]
+    assert home == f"[{srv_ip.rsplit('.', 1)[0]}.0/24]"
+    assert atk_ip.rsplit(".", 1)[0] != srv_ip.rsplit(".", 1)[0]
+    # Suricata は eth1 と eth2 のあいだにはさまる
+    af = {a["interface"]: a for a in suri["af-packet"] if "interface" in a}
+    assert af["eth1"]["copy-iface"] == "eth2" and af["eth2"]["copy-iface"] == "eth1"
+    assert {(lk["endpoints"][0], lk["endpoints"][1]) for lk in doc["topology"]["links"]} == {
+        ("atk:eth1", "ids:eth1"), ("ids:eth2", "r1:eth1"), ("r1:eth2", "srv:eth1")}
+    assert nodes["ids"]["entrypoint"] == "/etc/suricata/lab/start.sh"
+    assert os.access(ids / "start.sh", os.X_OK) and os.access(ids / "attack.sh", os.X_OK)
+
+
+def test_ids_rules_only_alert():
+    """ルールは見張るだけ(drop しない)で、番号が重ならないこと。"""
+    import re
+    rules = [ln for ln in (LAB / "ids/local.rules").read_text(encoding="utf-8").splitlines()
+             if ln.strip() and not ln.lstrip().startswith("#")]
+    assert len(rules) == 5
+    assert all(ln.startswith("alert ") for ln in rules)
+    sids = [int(re.search(r"sid:(\d+);", ln).group(1)) for ln in rules]
+    assert len(set(sids)) == len(sids)
+
+
+def test_ids_parts_are_not_ai_devices():
+    topo = ni.load_topology(LAB / "ids.clab.yml", env={})
+    inv = {"idslab": [
+        {"name": f"clab-idslab-{n}", "kind": topo["nodes"][n]["kind"], "state": "running",
+         "image": topo["nodes"][n]["image"], "ipv4_address": topo["nodes"][n]["mgmt_ipv4"] + "/24"}
+        for n in ("r1", "atk", "ids", "srv")]}
+    devices, skipped = ni.read_devices(inv, topo)
+    assert [d["name"] for d in devices] == ["r1"]
+    assert len(skipped) == 3
+
+
+NETEM = LAB / "netem.sh"
+
+
+def _netem(*args):
+    import subprocess
+    return subprocess.run(["sh", str(NETEM), *args], capture_output=True, text=True,
+                          env=dict(os.environ, NETEM_DRY="1", CLAB="containerlab"))
+
+
+@pytest.mark.parametrize("kind,expect", [
+    ("slow", "set -t frr-triangle.clab.yml -n f1 -i eth1 --delay 100ms"),
+    ("jitter", "set -t frr-triangle.clab.yml -n f1 -i eth1 --delay 50ms --jitter 30ms"),
+    ("lossy", "set -t frr-triangle.clab.yml -n f1 -i eth1 --loss 5"),
+    ("narrow", "set -t frr-triangle.clab.yml -n f1 -i eth1 --rate 1000"),
+    ("cut", "set -t frr-triangle.clab.yml -n f1 -i eth1 --loss 100"),
+    ("clear", "reset -t frr-triangle.clab.yml -n f1 -i eth1"),
+])
+def test_netem_presets(kind, expect):
+    r = _netem(kind, "f1", "eth1")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "containerlab tools netem " + expect
+
+
+def test_netem_uses_documented_flags_only():
+    import re
+    # containerlab tools netem set の公式の説明にある項目だけを使うこと
+    allowed = {"--delay", "--jitter", "--loss", "--rate", "--corruption"}
+    used = set(re.findall(r"--[a-z]+", NETEM.read_text(encoding="utf-8").split("case")[1]))
+    assert used <= allowed, used - allowed
+
+
+def test_netem_other_topology_and_bad_kind():
+    r = _netem("slow", "r1", "eth2", "ailab.clab.yml")
+    assert "-t ailab.clab.yml -n r1 -i eth2" in r.stdout
+    bad = _netem("melt", "f1", "eth1")
+    assert bad.returncode != 0 and "知らない型" in bad.stderr
+    assert _netem().returncode == 2
+
+
+def test_netem_make_targets():
+    mk = (LAB / "Makefile").read_text(encoding="utf-8")
+    for target in ("netem:", "netem-show:", "netem-clear:"):
+        assert target in mk
+    assert "./netem.sh $(KIND) $(NODE) $(IF) $(TOPO)" in mk
+    assert os.access(NETEM, os.X_OK)
+    # 例に出したノードと IF が三角形のラボにあること
+    tri = (LAB / "frr-triangle.clab.yml").read_text(encoding="utf-8")
+    assert '["f1:eth1", "f2:eth1"]' in tri
