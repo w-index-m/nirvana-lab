@@ -141,7 +141,7 @@ Zabbix(または LibreNMS)に装置が登録済みなら、ニルヴァーナ側
 
 ## Zabbix から取り込んでいるもの・まだのもの(一覧)
 
-紹介資料 `docs/nirvana-introduction-v2.pptx` の 19 枚目に一覧をまとめた。取り込みを足したら、そのページの上の表に
+紹介資料 `docs/slides/nirvana-introduction-v2.pptx` の 19 枚目に一覧をまとめた。取り込みを足したら、そのページの上の表に
 行を足し、下の「まだのもの」から消していく。
 
 | 取り込んでいる | 使う API | 見え方 |
@@ -315,7 +315,7 @@ SNMPv3/秘密のマクロ/トークン無し)。
 ## 実機 3650 での確認(2026-11-28)
 
 自宅の Catalyst 3650(16.12)を、WSL の docker で立てた Zabbix 7.0.32 に登録し、設定画面(版 14)から起動した
-ニルヴァーナと並べて確かめた。紹介資料 `docs/nirvana-introduction-v2.pptx` の 18 枚目。
+ニルヴァーナと並べて確かめた。紹介資料 `docs/slides/nirvana-introduction-v2.pptx` の 18 枚目。
 
 ![Zabbix だけを読むニルヴァーナ(8093)](images/nirvana-real-3650-zabbix-8093.jpg)
 

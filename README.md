@@ -14,7 +14,7 @@
 </p>
 
 **ニルヴァーナ(Cyber View)**は、既存の監視(Prometheus・Grafana Loki・SNMP / TRAP・NetFlow / sFlow・MRTG・Cacti・Zabbix・LibreNMS)の値を読み、ネットワークのトラフィックと障害を **3D** で見せ、変化を「情」「注」「警」で知らせる監視画面です。実機の監視にも使える単体版(`cyber-view-standalone/`)があります。
-紹介: [docs/nirvana-introduction.md](docs/nirvana-introduction.md) / [PowerPoint](docs/nirvana-introduction.pptx)
+紹介: [docs/nirvana-introduction.md](docs/nirvana-introduction.md) / [PowerPoint](docs/slides/nirvana-introduction-v2.pptx)
 
 <sub>キーワード: ネットワーク可視化 · ネットワーク監視 · トラフィック可視化 · 3D · SNMP · NetFlow · sFlow · Prometheus · Grafana · Loki · MRTG · Cacti · Zabbix · LibreNMS · OSPF · ダークネット · network traffic visualization · network monitoring · 3D network view · NIRVANA-style</sub>
 
@@ -168,7 +168,7 @@ WSL2 の containerlab で動かす本物の VyOS に、ニルバーナの画面 
 
 NICT の NIRVANA改 を参考に作った、ネットワークを 3D で見る画面です。アプリ内では「ニルヴァーナ」と呼んでいます。
 
-**紹介資料**: [docs/nirvana-introduction.md](docs/nirvana-introduction.md)(PowerPoint 版: [docs/nirvana-introduction.pptx](docs/nirvana-introduction.pptx))。取り込めるデータ、ヴァルハラとの連携、「情」「注」「警」の出し方、4つの経路の見え方、流量と粒の動き、スキンをまとめています。
+**紹介資料**: [docs/nirvana-introduction.md](docs/nirvana-introduction.md)(PowerPoint 版: [docs/slides/nirvana-introduction-v2.pptx](docs/slides/nirvana-introduction-v2.pptx))。取り込めるデータ、ヴァルハラとの連携、「情」「注」「警」の出し方、4つの経路の見え方、流量と粒の動き、スキンをまとめています。
 名前・ロゴは独自のもので、実在の製品のマークは使っていません。Prometheus は画面の上では「ヴァルハラ / VALHALLA」と表示します。
 
 使い方は2通りあります。
@@ -241,7 +241,7 @@ SNMP で取った値・情・警報・ログはメモリだけに置き、長く
 A 3D network view inspired by NICT's NIRVANA-Kai, called "Nirvana" in this app. The name and logo are original, and no
 real product marks are used. On screen, Prometheus is labelled "VALHALLA".
 
-Introduction (Japanese): [docs/nirvana-introduction.md](docs/nirvana-introduction.md), PowerPoint: [docs/nirvana-introduction.pptx](docs/nirvana-introduction.pptx).
+Introduction (Japanese): [docs/nirvana-introduction.md](docs/nirvana-introduction.md), PowerPoint: [English](docs/slides/nirvana-introduction-v2.en.pptx) / [Japanese](docs/slides/nirvana-introduction-v2.pptx).
 
 There are two ways to use it:
 
