@@ -691,7 +691,7 @@ const awsGuard = [
   'Outbound traffic is allow-listed: open only destinations for AWS APIs',
   'Costs and deletion (destroy) are always checked by a person',
 ];
-txt(s, 'For Kiro on AWS, see the separate deck "Building AWS with Kiro" (docs/ai-driven-dev-kiro.en.pptx)', { x: 0.5, y: 5.05, w: 6, h: 0.2, fontSize: 9, color: C.accent1 });
+txt(s, 'For Kiro on AWS, see the separate deck "Building AWS with Kiro" (docs/slides/ai-driven-dev-kiro.en.pptx)', { x: 0.5, y: 5.05, w: 6, h: 0.2, fontSize: 9, color: C.accent1 });
 txt(s, awsGuard.map((t, i) => ({ text: t, options: { bullet: true, breakLine: i < awsGuard.length - 1 } })), { x: 5.4, y: 3.3, w: 3.95, h: 1.65, fontSize: 10.5, paraSpaceAfter: 4 });
 s.addNotes('Building on AWS can also be AI-driven with the same flow as this deck. The person states the requirements, Claude writes Terraform or similar, runs fmt, validate and plan in the sandbox, and tries it in a mock environment. CI runs lint and security checks, and the plan output goes on the PR. The person reviews the plan and approves apply, and Claude checks the result with aws describe commands and keeps a record. What we actually did in this lab is turn the ALB into a mock device buildable with aws-cli syntax, check load balancing with real HTTP, and compare it with the definitions aws-cli reads. We have not built anything on real AWS yet. In production, we would keep four rules: keys given to AI are read-only and apply comes after human approval, keys are never pasted into chat, outbound traffic is open only to the AWS APIs, and a person checks costs and deletions. Details are in docs/ai-driven-aws.md.');
 

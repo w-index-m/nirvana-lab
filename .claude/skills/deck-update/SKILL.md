@@ -1,6 +1,6 @@
 ---
 name: deck-update
-description: このリポジトリの PowerPoint 資料(docs/*.pptx)にスライドを足す・直す手順と、描画して崩れを確かめる方法。「パワポに追記して」「スライドを足して」「資料を直して」と言われたとき、ai-driven-dev-behind-the-scenes.pptx・ai-driven-dev-kiro.pptx・nirvana-introduction-v2.pptx を触るときは必ずこのスキルを使う。
+description: このリポジトリの PowerPoint 資料(docs/slides/*.pptx)にスライドを足す・直す手順と、描画して崩れを確かめる方法。「パワポに追記して」「スライドを足して」「資料を直して」と言われたとき、ai-driven-dev-behind-the-scenes.pptx・ai-driven-dev-kiro.pptx・nirvana-introduction-v2.pptx を触るときは必ずこのスキルを使う。
 ---
 
 # 資料の更新
@@ -9,14 +9,14 @@ description: このリポジトリの PowerPoint 資料(docs/*.pptx)にスライ
 
 | 資料 | 作り方 |
 |---|---|
-| `docs/ai-driven-dev-behind-the-scenes.pptx` | `tools/decks/ai_driven_dev_deck.js` から生成(pptxgenjs)。pptx を直接いじらず、スクリプトを直して作り直す |
-| `docs/ai-driven-dev-kiro.pptx` | `tools/decks/ai_driven_dev_kiro_deck.js` から生成 |
-| `docs/nirvana-introduction-v2.pptx` | 生成スクリプトは無い。python-pptx で直接編集する |
+| `docs/slides/ai-driven-dev-behind-the-scenes.pptx` | `tools/decks/ai_driven_dev_deck.js` から生成(pptxgenjs)。pptx を直接いじらず、スクリプトを直して作り直す |
+| `docs/slides/ai-driven-dev-kiro.pptx` | `tools/decks/ai_driven_dev_kiro_deck.js` から生成 |
+| `docs/slides/nirvana-introduction-v2.pptx` | 生成スクリプトは無い。python-pptx で直接編集する |
 
 生成は、pptxgenjs の入った node_modules を NODE_PATH に入れて、リポジトリのルートで:
 
 ```bash
-NODE_PATH=<pptxgenjs のある node_modules> node tools/decks/ai_driven_dev_deck.js docs/ai-driven-dev-behind-the-scenes.pptx
+NODE_PATH=<pptxgenjs のある node_modules> node tools/decks/ai_driven_dev_deck.js docs/slides/ai-driven-dev-behind-the-scenes.pptx
 ```
 
 python-pptx で直接編集するときは、既存のスライドの図形を `copy.deepcopy` で写して形をそろえ、並び順は `prs.slides._sldIdLst` で入れ替える。表も既存の表を複製して中身を書き換えると見た目がそろう。

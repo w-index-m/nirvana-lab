@@ -6,8 +6,8 @@ file writes ai_driven_network_lab_deck_en.js; build it the same way as the
 Japanese deck:
 
     python3 tools/decks/ai_driven_network_lab_en.py
-    node tools/decks/ai_driven_network_lab_deck_en.js docs/ai-driven-network-lab.en.pptx
-    python3 tools/decks/fixfont_meiryo.py docs/ai-driven-network-lab.en.pptx
+    node tools/decks/ai_driven_network_lab_deck_en.js docs/slides/ai-driven-network-lab.en.pptx
+    python3 tools/decks/fixfont_meiryo.py docs/slides/ai-driven-network-lab.en.pptx
 """
 EN = [
 "メイリオ",
