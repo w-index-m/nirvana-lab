@@ -129,8 +129,7 @@ class TestHelpers:
     def test_rollback_lines(self):
         before = "set a 'x'\nset b 'y'"
         after = "set a 'x'\nset c 'z'"
-        assert V.rollback_lines(before, after) == ["delete c 'z'", "set b 'y'"] or \
-            set(V.rollback_lines(before, after)) == {"delete c 'z'", "set b 'y'"}
+        assert V.rollback_lines(before, after) == ["delete c", "set b 'y'"]
 
     def test_ai_lines(self):
         txt = "はい、次の設定です。\n```\n1. set interfaces ethernet eth1 address 10.10.0.1/24\n" \
@@ -568,3 +567,64 @@ def test_vyos_lab_subnet_does_not_overlap_other_labs():
         resps = [json.loads(x) for x in out.getvalue().splitlines()]
         assert resps[0]["result"] == {} and resps[1]["error"]["code"] == -32700
         assert resps[2]["error"]["code"] == -32601 and len(resps) == 3
+
+
+# ── 本物の VyOS(公式コンテナ 1.3.0-epa2)で見つけたこと ──
+class TestFoundOnRealVyos:
+    def test_rollback_deletes_new_node_not_only_leaf(self):
+        """next-hop だけ消すと VyOS が「next-hop か blackhole が要る」で断る。入れる前に無かった節ごと消す。"""
+        before = "set protocols static\nset system host-name 'vyos'"
+        after = ("set protocols static route 198.51.100.0/24 next-hop 10.10.0.1\n"
+                 "set system host-name 'vy3-lab'")
+        rb = V.rollback_lines(before, after)
+        assert rb[0] == "delete protocols static route"
+        assert "delete system host-name vy3-lab" in rb and "set system host-name 'vyos'" in rb
+        assert "set protocols static" in rb
+        # 親が無かったときは親ごと。値に空白があっても引用符で 1 語のまま
+        rb = V.rollback_lines("set system host-name 'a'",
+                              "set system host-name 'a'\nset interfaces ethernet eth1 description 'my link'\n"
+                              "set interfaces ethernet eth1 address '10.0.0.1/24'")
+        assert rb == ["delete interfaces"]
+        rb = V.rollback_lines("set interfaces ethernet eth1 hw-id 'aa'",
+                              "set interfaces ethernet eth1 hw-id 'aa'\n"
+                              "set interfaces ethernet eth1 description 'my link'")
+        assert rb == ["delete interfaces ethernet eth1 description"]
+
+    def test_rollback_of_static_route_goes_through(self, api_client):
+        c, fake = api_client
+        ch = c.propose("vy1", ["set protocols static route 198.51.100.0/24 next-hop 10.10.0.1"])
+        c.apply(ch["id"], approve=True)
+        assert "198.51.100.0/24" in c.run("vy1", "show ip route")["output"]
+        assert c.rollback(ch["id"], approve=True)["state"] == "rolled_back"
+        assert "198.51.100.0/24" not in fake.commands()
+
+    def test_partly_applied_change_can_be_rolled_back(self, api_client):
+        c, fake = api_client
+        ch = c.propose("vy1", ["set system host-name vy1-part", "set protocols static route 192.0.2.0/24"])
+        with pytest.raises(V.VyosError, match="一部の行は入りました"):
+            c.apply(ch["id"], approve=True)
+        assert "vy1-part" in fake.commands()                  # 断られる前の行は入っている
+        got = c.get_change(ch["id"])
+        assert got["state"] == "partial" and got["rollback_lines"]
+        assert [p["id"] for p in c.pending()] == [ch["id"]]   # 人に見えるように承認待ちへ
+        c.rollback(ch["id"], approve=True)
+        assert "vy1-part" not in fake.commands() and "host-name 'vy1'" in fake.commands()
+
+    def test_refused_without_change_is_failed(self, api_client):
+        c, fake = api_client
+        ch = c.propose("vy1", ["set protocols static route 192.0.2.0/24"])
+        with pytest.raises(V.VyosError, match="next-hop"):
+            c.apply(ch["id"], approve=True)
+        assert c.get_change(ch["id"])["state"] == "failed"
+
+    def test_check_without_info_endpoint(self, tmp_path):
+        srv, fake = vyos_fake_api.serve(0, name="old", key="admin", has_info=False)
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            s = _settings(tmp_path, f"old={url}", transport="api")
+            c = V.VyosClient(s, {"api": V.ApiTransport(s)}, root=str(tmp_path))
+            r = c.check("old")
+            assert r["api"]["ok"] and "fake" in r["api"]["version"] and r["api"]["hostname"] == "old"
+        finally:
+            srv.shutdown()
+            srv.server_close()

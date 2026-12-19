@@ -357,15 +357,26 @@ class ApiTransport:
         return body
 
     def info(self, host: str) -> dict:
+        """/info(VyOS 1.5 の新しめの版から)。無い版(1.3・1.4 など。本物の 1.3 で 404 を確認)は
+        /show version と /retrieve の host-name で代わりに調べる。"""
         import httpx
         url = self._base(host).rstrip("/") + "/info"
         try:
             with self._client() as cl:
                 r = cl.get(url)
-            body = r.json()
-        except (httpx.HTTPError, ValueError) as e:
+        except httpx.HTTPError as e:
             raise VyosError(f"HTTP API に届きません({type(e).__name__})") from e
-        return body.get("data", body) if isinstance(body, dict) else {}
+        try:
+            body = r.json() if r.status_code != 404 else None
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            return body.get("data", body)
+        ver = self.show(host, "show version")
+        m = re.search(r"^Version:\s*(.+)$", ver, re.M)
+        hn = self.post(host, "/retrieve", {"op": "showConfig", "path": ["system", "host-name"]})
+        data = hn.get("data") if isinstance(hn.get("data"), dict) else {}
+        return {"version": m.group(1).strip() if m else "", "hostname": data.get("host-name", "")}
 
     def show(self, host: str, command: str) -> str:
         path = shlex.split(command)[1:]
@@ -441,8 +452,12 @@ class SshTransport:
 
     def info(self, host: str) -> dict:
         out = self._run(host, f"{OP_WRAPPER} show version")
-        ver = re.search(r"Version:\s*(\S+)", out)
-        return {"version": ver.group(1) if ver else "", "hostname": ""}
+        ver = re.search(r"^Version:\s*(.+)$", out, re.M)
+        try:
+            hn = self._run(host, "hostname").strip().splitlines()
+        except VyosError:
+            hn = []
+        return {"version": ver.group(1).strip() if ver else "", "hostname": hn[-1].strip() if hn else ""}
 
     def show(self, host: str, command: str) -> str:
         return self._run(host, OP_WRAPPER + " " + " ".join(shlex.quote(t) for t in shlex.split(command)))
@@ -491,7 +506,7 @@ class Change:
     rejected: List[dict]
     created: float
     reason: str = ""
-    state: str = "proposed"          # proposed / applying / applied / rolled_back / failed
+    state: str = "proposed"          # proposed / applying / applied / partial / rolled_back / failed
     before: str = ""
     after: str = ""
     result: str = ""
@@ -524,21 +539,41 @@ def _set_lines(text: str) -> List[str]:
     return [ln.strip() for ln in (text or "").splitlines() if ln.strip().startswith("set ")]
 
 
+def _cfg_tokens(line: str) -> List[str]:
+    """'set a b 'c d'' → ['a', 'b', 'c d'](set/delete は外す)。"""
+    try:
+        toks = shlex.split(line)
+    except ValueError:
+        toks = line.split()
+    return toks[1:] if toks and toks[0] in ("set", "delete") else toks
+
+
 def rollback_lines(before: str, after: str) -> List[str]:
     """入れる前と後の 'show configuration commands' を比べ、元に戻す行を作る。
-    増えた set 行 → delete、消えた set 行 → set。"""
+    増えた set 行 → 入れる前に無かったいちばん浅い節を delete、消えた set 行 → set。
+
+    葉だけを delete すると、VyOS が親の節を中身の無いまま残して断ることがある
+    (例: static route の next-hop だけ消すと「next-hop か blackhole が要る」で commit が失敗。
+    本物の VyOS 1.3 で確認)。だから入れる前に無かった節ごと消す。"""
     b, a = _set_lines(before), _set_lines(after)
     bs, as_ = set(b), set(a)
     added = [ln for ln in a if ln not in bs]
     removed = [ln for ln in b if ln not in as_]
-    # 親を消せば子も消えるので、親が消える行の子は省く
-    dels = []
+    before_paths = [_cfg_tokens(ln) for ln in b]
+    prefixes = set()
+    for t in before_paths:
+        for k in range(1, len(t) + 1):
+            prefixes.add(tuple(t[:k]))
+    dels: List[tuple] = []
     for ln in added:
-        path = ln[4:]
-        if any(path.startswith(d[7:] + " ") for d in dels):
+        t = _cfg_tokens(ln)
+        cut = next((t[:k] for k in range(1, len(t) + 1) if tuple(t[:k]) not in prefixes), t)
+        cut = tuple(cut)
+        if any(cut[:len(d)] == d for d in dels):       # もっと浅い節を消すので要らない
             continue
-        dels.append("delete " + path)
-    return dels + removed
+        dels = [d for d in dels if d[:len(cut)] != cut]  # この節の下にある delete は要らない
+        dels.append(cut)
+    return ["delete " + shlex.join(list(d)) for d in dels] + removed
 
 
 class VyosClient:
@@ -693,7 +728,8 @@ class VyosClient:
         """人の判断を待っているもの(案のまま・戻してほしいと頼まれたもの)。"""
         with self._store() as chs:
             items = [c for c in chs.values()
-                     if c.state == "proposed" or (c.state == "applied" and c.request == "rollback")]
+                     if c.state in ("proposed", "partial")
+                     or (c.state == "applied" and c.request == "rollback")]
         items.sort(key=lambda c: (0 if c.request else 1, -c.created))
         return [c.as_dict() for c in items]
 
@@ -707,7 +743,7 @@ class VyosClient:
                 raise VyosError("その変更案は見つかりません(作り直してください)")
             if action == "apply" and ch.state != "proposed":
                 raise VyosError(f"この変更案は {ch.state} です")
-            if action == "rollback" and ch.state != "applied":
+            if action == "rollback" and ch.state not in ("applied", "partial"):
                 raise VyosError("元に戻せる変更がありません")
             if action == "apply" and not ch.lines:
                 raise VyosError("入れられる行がありません")
@@ -803,11 +839,26 @@ class VyosClient:
             res, via = self._call(ch.node, "configure", ch.lines, save)
             ch.after, _ = self._call(ch.node, "config_commands")
         except VyosError as e:
+            # VyOS は節ごとに commit するので、断られても一部の行は入っていることがある
+            # (本物の 1.3 で、host-name だけ入り static route は断られたのを確認)。
+            # 入れる前の設定が取れていれば今の設定と比べ、変わっていたら partial にして戻せるようにする。
+            state, rb = "failed", []
+            if ch.before:
+                try:
+                    ch.after, _ = self._call(ch.node, "config_commands")
+                    if _set_lines(ch.after) != _set_lines(ch.before):
+                        state, rb = "partial", rollback_lines(ch.before, ch.after)
+                except VyosError:
+                    pass
+            msg = str(e) + ("\n一部の行は入りました。元に戻すと入れる前の設定に戻ります。" if state == "partial" else "")
             with self._store() as chs:
-                ch.state, ch.result, ch.updated, ch.decided_by = "failed", str(e), time.time(), who
+                ch.state, ch.result, ch.updated, ch.decided_by = state, msg, time.time(), who
+                ch.rollback_lines = rb
                 chs[ch.id] = ch
             self.audit({"who": who, "node": ch.node, "action": "apply", "change": ch.id, "result": "error",
-                        "reason": str(e)})
+                        "reason": str(e), "partial": state == "partial"})
+            if state == "partial":
+                raise VyosError(msg) from e
             raise
         with self._store() as chs:
             ch.state = "applied"
@@ -826,7 +877,7 @@ class VyosClient:
         self._human_only(who, "戻す")
         with self._store() as chs:
             ch = chs.get(change_id)
-            if not ch or ch.state != "applied":
+            if not ch or ch.state not in ("applied", "partial"):
                 raise VyosError("元に戻せる変更がありません")
             if not approve:
                 raise VyosError("承認(approve)が無いので戻しません")

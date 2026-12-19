@@ -9,6 +9,12 @@
   POST /config-file op save / load
 鍵が違えば {"success": false, "error": "invalid key"}(本物は 401)。
 
+本物の VyOS 1.3.0-epa2(公式コンテナ)で確かめた振る舞いをまねている:
+  - 値が 1 つの葉(host-name など)は set で置き換わる
+  - static route に next-hop も blackhole も無いと commit が断られるが、それより前の行は入ったまま
+    (VyOS は節ごとに commit する)
+  - 古い版には GET /info が無い(has_info=False で 404 を返す)
+
 ここで返す show の文面は本物に似せた見本で、本物の出力そのものではない。
 使い方: python3 tools/vyos_fake_api.py --port 18443 --name vy1 [--key admin]
   → NIRVANA_VYOS_NODES=vy1=http://127.0.0.1:18443
@@ -29,10 +35,21 @@ def _q(tok: str) -> str:
     return tok if re.fullmatch(r"[A-Za-z0-9_.\-]+", tok) and not re.search(r"\d", tok) else f"'{tok}'"
 
 
+_SINGLE = {("system", "host-name"), ("interfaces", "ethernet", "*", "description")}
+
+
+def _single_prefix(path):
+    for pat in _SINGLE:
+        if len(path) == len(pat) + 1 and all(a == "*" or a == b for a, b in zip(pat, path)):
+            return path[:-1]
+    return None
+
+
 class FakeVyos:
-    def __init__(self, name: str = "vy1", key: str = "admin"):
+    def __init__(self, name: str = "vy1", key: str = "admin", has_info: bool = True):
         self.name = name
         self.key = key
+        self.has_info = has_info
         self.lock = threading.Lock()
         self.saved = False
         self.requests = []          # 試験で中身を見るため
@@ -101,6 +118,9 @@ class FakeVyos:
                 if op.get("op") == "set":
                     if not path:
                         return False, "Invalid set: empty path"
+                    pre = _single_prefix(path)
+                    if pre:
+                        self.paths = [p for p in self.paths if p[:len(pre)] != pre or len(p) != len(path)]
                     if path not in self.paths:
                         self.paths.append(path)
                 elif op.get("op") == "delete":
@@ -112,6 +132,14 @@ class FakeVyos:
                     pass
                 else:
                     return False, f"Invalid op: {op.get('op')}"
+            for p in self.paths:
+                if p[:3] == ("protocols", "static", "route") and len(p) == 4:
+                    if not any(q[:4] == p and len(q) > 4 and q[4] in ("next-hop", "blackhole")
+                               for q in self.paths):
+                        self.paths = [q for q in self.paths if q[:4] != p]   # 断られた節だけ入らない
+                        return False, (f"[ protocols static route {p[3]} ]\nMust add either a next-hop or "
+                                       f"blackhole or dhcp-interface for route {p[3]}\n\n"
+                                       f"[[protocols static route {p[3]}]] failed\nCommit failed")
         return True, ""
 
 
@@ -129,9 +157,17 @@ def make_handler(fake: FakeVyos):
             self.wfile.write(b)
 
         def do_GET(self):
-            if self.path == "/info":
+            if self.path == "/info" and fake.has_info:
                 return self._send(200, {"success": True, "data": {"version": VERSION, "hostname": fake.name,
                                                                   "banner": "Welcome to VyOS"}, "error": None})
+            if self.path == "/info":       # 古い版は nginx の 404(HTML)
+                b = b"<html><body><h1>404 Not Found</h1></body></html>"
+                self.send_response(404)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+                return
             self._send(404, {"success": False, "error": "not found", "data": None})
 
         def do_POST(self):
@@ -160,7 +196,23 @@ def make_handler(fake: FakeVyos):
                 if op == "returnValues":
                     vals = [p[len(path)] for p in fake.paths if p[:len(path)] == path and len(p) > len(path)]
                     return self._send(200, {"success": True, "data": vals, "error": None})
-                return self._send(200, {"success": True, "data": fake.commands(), "error": None})
+                # showConfig: 本物と同じく入れ子の辞書(葉は {名前: 値})
+                rest = [p[len(path):] for p in fake.paths if p[:len(path)] == path and len(p) > len(path)]
+                if not rest:
+                    return self._send(400, {"success": False, "data": None,
+                                            "error": "Configuration under specified path is empty\n"})
+                if path and all(len(r) == 1 for r in rest):
+                    return self._send(200, {"success": True, "data": {path[-1]: rest[0][0]}, "error": None})
+                tree: dict = {}
+                for r in rest:
+                    d = tree
+                    for t in r[:-2]:
+                        d = d.setdefault(t, {})
+                    if len(r) >= 2:
+                        d[r[-2]] = r[-1]
+                    else:
+                        d.setdefault(r[0], {})
+                return self._send(200, {"success": True, "data": tree, "error": None})
             if self.path == "/configure":
                 ok, err = fake.apply_ops(data)
                 if not ok:
@@ -176,9 +228,10 @@ def make_handler(fake: FakeVyos):
     return H
 
 
-def serve(port: int = 0, name: str = "vy1", key: str = "admin", host: str = "127.0.0.1"):
+def serve(port: int = 0, name: str = "vy1", key: str = "admin", host: str = "127.0.0.1",
+          has_info: bool = True):
     """裏で動かす。(server, fake) を返す。止めるのは server.shutdown()。"""
-    fake = FakeVyos(name, key)
+    fake = FakeVyos(name, key, has_info)
     srv = ThreadingHTTPServer((host, port), make_handler(fake))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, fake

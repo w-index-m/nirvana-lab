@@ -164,8 +164,8 @@ function showChange(c, note){
       <div class="row"><label><input type="checkbox" id="save" ${c.request_save ? "checked" : ""}> 再起動しても残るよう保存する(save)</label></div>
       <div class="row"><button class="primary" id="apply">入れる</button></div>`;
   }
-  if (c.state === 'applied') {
-    h += `<div class="okc">入れました。</div>`;
+  if (c.state === 'applied' || c.state === 'partial') {
+    h += c.state === 'partial' ? `<div class="err">VyOS が一部の行を断りました。断られる前の行は入っています。元に戻すと入れる前の設定に戻ります。</div><pre>${esc(c.result||'')}</pre>` : `<div class="okc">入れました。</div>`;
     if (c.diff) h += `<div class="note">増えた行</div><pre>${esc((c.diff.added||[]).join('\n')||'-')}</pre><div class="note">消えた行</div><pre>${esc((c.diff.removed||[]).join('\n')||'-')}</pre>`;
     h += `<div class="note">元に戻すときに入れる行</div><pre>${esc((c.rollback_lines||[]).join('\n')||'-')}</pre>
       <div class="row"><label><input type="checkbox" id="rbappr"> 元に戻してよい</label><button class="danger" id="rollback">元に戻す</button></div>`;
@@ -176,7 +176,7 @@ function showChange(c, note){
   const ap = $('apply');
   if (ap) ap.onclick = async () => {
     const j = await api('/api/vyos/apply', {method:'POST', body: JSON.stringify({change_id: c.id, approve: $('appr').checked, save: $('save').checked})});
-    if (!j.ok) { $('prop').insertAdjacentHTML('beforeend', `<div class="err">${esc(j.error)}</div>`); return; }
+    if (!j.ok) { $('prop').insertAdjacentHTML('beforeend', `<div class="err">${esc(j.error)}</div>`); loadPending(); return; }
     showChange(j.change); $('cfg').onclick(); loadPending();
   };
   const rb = $('rollback');
