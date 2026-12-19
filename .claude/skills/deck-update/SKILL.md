@@ -11,7 +11,10 @@ description: このリポジトリの PowerPoint 資料(docs/slides/*.pptx)に�
 |---|---|
 | `docs/slides/ai-driven-dev-behind-the-scenes.pptx` | `tools/decks/ai_driven_dev_deck.js` から生成(pptxgenjs)。pptx を直接いじらず、スクリプトを直して作り直す |
 | `docs/slides/ai-driven-dev-kiro.pptx` | `tools/decks/ai_driven_dev_kiro_deck.js` から生成 |
-| `docs/slides/nirvana-introduction-v2.pptx` | 生成スクリプトは無い。python-pptx で直接編集する |
+| `docs/slides/nirvana-introduction-v2.pptx` | 生成スクリプトは無い。python-pptx で直接編集し、最後に `python3 tools/decks/restyle_introduction_v2.py <pptx>` で見た目を基準にそろえる(何度流しても同じ) |
+| `docs/slides/ai-driven-network-lab*.pptx`・`c1111x-zabbix-apphosting*.pptx` | `tools/decks/` の同名のスクリプトから生成 |
+
+見た目の基準は syslog-analyzer の使い方パワポ(`docs/slides/usage-guide.ja.pptx`)。色・マスター(白地・上に琥珀の帯・濃い青緑の見出し)・カード・番号の丸・矢印・書き出し(zip の詰め直し)は `tools/decks/deck_style.js` にまとめてある。新しい資料もここの部品を使い、色は `S.STD` の hex で指定する(テーマ色の参照は使わない)。書き出しは `S.finish()`(大きさがマイナスの図形があれば止まる。上向きの矢印は `S.arrow` の反転で)。
 
 生成は、pptxgenjs の入った node_modules を NODE_PATH に入れて、リポジトリのルートで:
 

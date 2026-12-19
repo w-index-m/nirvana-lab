@@ -4,17 +4,18 @@ const React = require("react");
 const ReactDOMServer = require("react-dom/server");
 const sharp = require("sharp");
 const fa = require("react-icons/fa");
-const { applyTheme } = require("/root/.claude/skills/synced/873d3bbd-f5ee-4b8c-9a98-2572553cb7c0_eea210e2-e365-400d-9ef2-489ddbf84912/pptx/scripts/apply_theme.js");
+const S = require("./deck_style");
 
 const THEME = {
   name: "AI Network Lab",
   headFontFace: "メイリオ",
   bodyFontFace: "メイリオ",
   colors: {
-    dk1: "1B2A33", lt1: "FFFFFF", dk2: "0E2F3A", lt2: "EEF4F5",
-    accent1: "12A594", accent2: "E8962A", accent3: "D9534F",
-    accent4: "3A7CA5", accent5: "6C8A96", accent6: "2BD9A0",
-    hlink: "12A594", folHlink: "6C8A96",
+    // 基準(deck_style.js の STD)の色。accent6 はターミナル風の文字の色
+    dk1: "16202A", lt1: "FFFFFF", dk2: "0E3B43", lt2: "EEF4F4",
+    accent1: "1F8A7E", accent2: "F2A541", accent3: "C8433F",
+    accent4: "2F6690", accent5: "5F6B7A", accent6: "7FC9BD",
+    hlink: "1F8A7E", folHlink: "5F6B7A",
   },
 };
 const HEX = THEME.colors;
@@ -38,27 +39,10 @@ async function icon(name, color, size = 256) {
   pres.layout = "LAYOUT_16x9";
   pres.title = "AI-Driven Network Lab";
   pres.theme = { headFontFace: THEME.headFontFace, bodyFontFace: THEME.bodyFontFace };
-  const C = pres.SchemeColor;
+  const C = S.palette("light", { accent6: HEX.accent6 });
 
-  pres.defineSlideMaster({
-    title: "DARK_TITLE",
-    background: { color: C.text2 },
-    objects: [
-      { placeholder: { options: { name: "title", type: "title", x: 0.6, y: 1.35, w: 8.8, h: 1.3, fontSize: 36, bold: true, color: C.background1, valign: "bottom", align: "left" }, text: "" } },
-      { placeholder: { options: { name: "body", type: "body", x: 0.6, y: 2.8, w: 8.8, h: 1.3, fontSize: 16, color: C.accent6, valign: "top", align: "left" }, text: "" } },
-    ],
-  });
-  pres.defineSlideMaster({
-    title: "CONTENT",
-    background: { color: C.background1 },
-    margin: [0.5, 0.5, 0.5, 0.5],
-    objects: [
-      { placeholder: { options: { name: "title", type: "title", x: 0.5, y: 0.28, w: 8.2, h: 0.7, fontSize: 24, bold: true, color: C.text2, valign: "middle", align: "left", margin: 0 }, text: "" } },
-      { text: { text: "AI-Driven Network Lab", options: { x: 0.5, y: 5.2, w: 4, h: 0.3, fontSize: 9, color: C.accent5, margin: 0 } } },
-    ],
-    slideNumber: { x: 9.0, y: 5.2, w: 0.5, h: 0.3, fontSize: 9, color: C.accent5, align: "right" },
-  });
-
+  S.masters(pres, { foot: "AI-Driven Network Lab", font: THEME.headFontFace, contentTitleW: 8.3 });
+    
   const ic = {};
   for (const [k, n, c] of [
     ["user", "FaUserTie", HEX.lt1], ["robot", "FaRobot", HEX.lt1], ["git", "FaGithub", HEX.lt1],
@@ -86,7 +70,8 @@ async function icon(name, color, size = 256) {
     badge(s, k);
     return s;
   };
-  const card = (s, x, y, w, h, fill, name) => s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y, w, h, fill: { color: fill }, line: { color: fill }, rectRadius: 0.1, objectName: name });
+  // 薄い地のカードは基準どおり細い枠線を付ける
+  const card = (s, x, y, w, h, fill, name) => S.box(pres, s, x, y, w, h, fill, fill === C.background2 || fill === C.background1 ? S.STD.line : fill, name);
   const txt = (s, t, o) => s.addText(t, Object.assign({ isTextBox: true, margin: 0, valign: "top", color: C.text1 }, o));
   const th = (t) => ({ text: t, options: { bold: true, color: C.background1, fill: { color: C.text2 }, fontSize: 12 } });
   const td = (t, o = {}) => ({ text: t, options: Object.assign({ fontSize: 11, color: C.text1, fill: { color: C.background1 } }, o) });
@@ -184,8 +169,8 @@ async function icon(name, color, size = 256) {
     const x = 0.5 + col * 2.3, y = 1.25 + row * 1.95;
     const last = i === 7;
     card(s, x, y, 2.0, 1.7, last ? C.accent2 : C.background2, "step " + (i + 1));
-    s.addShape(pres.shapes.OVAL, { x: x + 0.15, y: y + 0.15, w: 0.45, h: 0.45, fill: { color: last ? C.background1 : C.accent1 }, line: { color: last ? C.background1 : C.accent1 }, objectName: "step number" });
-    txt(s, String(i + 1), { x: x + 0.15, y: y + 0.15, w: 0.45, h: 0.45, fontSize: 14, bold: true, color: last ? C.accent2 : C.background1, align: "center", valign: "middle" });
+    s.addShape(pres.shapes.OVAL, { x: x + 0.15, y: y + 0.15, w: 0.45, h: 0.45, fill: { color: last ? C.background1 : S.STD.amber }, line: { color: last ? C.background1 : S.STD.amber }, objectName: "step number" });
+    txt(s, String(i + 1), { x: x + 0.15, y: y + 0.15, w: 0.45, h: 0.45, fontSize: 14, bold: true, color: last ? C.accent2 : C.text1, align: "center", valign: "middle" });
     txt(s, h, { x: x + 0.15, y: y + 0.68, w: 1.75, h: 0.35, fontSize: 14, bold: true, color: last ? C.background1 : C.text2 });
     txt(s, b, { x: x + 0.15, y: y + 1.03, w: 1.75, h: 0.6, fontSize: 10.5, color: last ? C.background1 : C.text1 });
     if (col < 3) s.addShape(pres.shapes.LINE, { x: x + 2.03, y: y + 0.85, w: 0.24, h: 0, line: { color: C.accent5, width: 1.5, endArrowType: "triangle" }, objectName: "flow arrow" });
@@ -504,8 +489,8 @@ async function icon(name, color, size = 256) {
    ["Ingest routes and neighbors from hardware", "Build the design for reading real routing tables and OSPF neighbors over SNMP (real-device-ingest.md)"],
    ["Automate mixed-vendor tests", "Add today's hand-checked Si-R / Catalyst / APRESIA setup to the test scripts"]].forEach(([h, b], i) => {
     const y = 1.25 + i * 0.93;
-    s.addShape(pres.shapes.OVAL, { x: 0.5, y: y + 0.05, w: 0.55, h: 0.55, fill: { color: C.accent1 }, line: { color: C.accent1 }, objectName: "next number" });
-    txt(s, String(i + 1), { x: 0.5, y: y + 0.05, w: 0.55, h: 0.55, fontSize: 16, bold: true, color: C.background1, align: "center", valign: "middle" });
+    s.addShape(pres.shapes.OVAL, { x: 0.5, y: y + 0.05, w: 0.55, h: 0.55, fill: { color: S.STD.amber }, line: { color: S.STD.amber }, objectName: "next number" });
+    txt(s, String(i + 1), { x: 0.5, y: y + 0.05, w: 0.55, h: 0.55, fontSize: 16, bold: true, color: C.text1, align: "center", valign: "middle" });
     txt(s, h, { x: 1.3, y, w: 8.2, h: 0.36, fontSize: 15, bold: true, color: C.text2 });
     txt(s, b, { x: 1.3, y: y + 0.37, w: 8.2, h: 0.42, fontSize: 12 });
   });
@@ -520,7 +505,6 @@ async function icon(name, color, size = 256) {
   });
   s.addNotes("Summary: tell the AI to check topology and routing, and add routes with the route injector to see the reaction. Results and fixes come back as PRs; decisions and hardware checks stay with people.");
 
-  await pres.writeFile({ fileName: OUT });
-  await applyTheme(OUT, THEME);
+  await S.finish(pres, OUT, THEME.name);
   console.log("done");
 })();

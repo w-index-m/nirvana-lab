@@ -1,5 +1,5 @@
 const pptxgen = require('pptxgenjs');
-const { applyTheme } = require('/root/.claude/skills/synced/873d3bbd-f5ee-4b8c-9a98-2572553cb7c0_eea210e2-e365-400d-9ef2-489ddbf84912/pptx/scripts/apply_theme.js');
+const S = require("./deck_style");
 
 const OUT = process.argv[2] || 'deck.pptx';
 const THEME = {
@@ -7,9 +7,10 @@ const THEME = {
   headFontFace: 'Meiryo',
   bodyFontFace: 'Meiryo',
   colors: {
-    dk1: '070D17', lt1: 'FFFFFF', dk2: '13213A', lt2: 'DBE6F3',
-    accent1: '4FD6E8', accent2: 'F2A93B', accent3: 'FF5A6A', accent4: 'A98BFF',
-    accent5: '5FE0A0', accent6: '8BA0B8', hlink: '4FD6E8', folHlink: 'A98BFF',
+    // 白地に直したときの hex(グラフが THEME.colors を直接使う。lt1 = 見出し文字、lt2 = 軸の文字、dk2 = 目盛り線)
+    dk1: 'FFFFFF', lt1: '0E3B43', dk2: 'CFDCDC', lt2: '4D5B66',
+    accent1: '1F8A7E', accent2: 'F2A541', accent3: 'C8433F', accent4: '2F6690',
+    accent5: '2E8B57', accent6: '5F6B7A', hlink: '1F8A7E', folHlink: '2F6690',
   },
 };
 
@@ -18,28 +19,12 @@ pres.layout = 'LAYOUT_16x9'; // 10 x 5.625
 pres.theme = { headFontFace: THEME.headFontFace, bodyFontFace: THEME.bodyFontFace };
 pres.title = 'AI ドリブン開発の裏側';
 pres.author = 'Claude Code';
-const C = pres.SchemeColor;
+const C = S.palette('dark', { accent2: 'D68A1E', accent4: S.STD.blue, accent5: S.STD.leaf, accent6: S.STD.gray });
+S.trackMaster(pres, C, ['TITLE_DARK']); // 表紙など濃い地のスライドの間は濃い地用の色
 const SH = pres.shapes;
 
 // ── layouts ──
-pres.defineSlideMaster({
-  title: 'TITLE_DARK',
-  background: { color: C.text1 },
-  objects: [
-    { placeholder: { options: { name: 'title', type: 'title', x: 0.6, y: 1.55, w: 8.8, h: 1.4, fontSize: 36, bold: true, color: C.background1, valign: 'top', align: 'left', margin: 0 }, text: '' } },
-    { placeholder: { options: { name: 'body', type: 'body', x: 0.6, y: 3.05, w: 8.8, h: 1.5, fontSize: 16, color: C.accent1, valign: 'top', align: 'left', margin: 0 }, text: '' } },
-  ],
-});
-pres.defineSlideMaster({
-  title: 'CONTENT_DARK',
-  background: { color: C.text1 },
-  margin: [0.5, 0.5, 0.5, 0.5],
-  objects: [
-    { placeholder: { options: { name: 'title', type: 'title', x: 0.5, y: 0.3, w: 9.0, h: 0.7, fontSize: 26, bold: true, color: C.background1, valign: 'middle', align: 'left', margin: 0 }, text: '' } },
-    { text: { text: 'AI ドリブン開発の裏側', options: { x: 0.5, y: 5.2, w: 6, h: 0.3, fontSize: 9, color: C.accent6, margin: 0 } } },
-  ],
-  slideNumber: { x: 9.0, y: 5.2, w: 0.5, h: 0.3, fontSize: 9, color: C.accent6, align: 'right' },
-});
+S.masters(pres, { foot: 'AI ドリブン開発の裏側', font: THEME.headFontFace, titleName: 'TITLE_DARK', contentName: 'CONTENT_DARK', titleW: 7.0 });
 
 // ── helpers ──
 function hex(slide, x, y, size, color, label, name, labelColor) {
@@ -49,7 +34,7 @@ function hex(slide, x, y, size, color, label, name, labelColor) {
   }
 }
 function card(slide, x, y, w, h, name) {
-  slide.addShape(SH.ROUNDED_RECTANGLE, { x, y, w, h, rectRadius: 0.08, fill: { color: C.text2 }, line: { color: C.text2, width: 0 }, objectName: name });
+  slide.addShape(SH.ROUNDED_RECTANGLE, { x, y, w, h, rectRadius: 0.08, fill: { color: C.text2 }, line: { color: S.STD.line, width: 0.75 }, objectName: name });
 }
 function txt(slide, text, opt) {
   slide.addText(text, Object.assign({ isTextBox: true, margin: 0, color: C.background2, fontSize: 14, valign: 'top' }, opt));
@@ -933,7 +918,6 @@ hex(s, 7.95, 1.25, 0.5, C.accent3, '', 'motif hex 3');
 s.addNotes('次は三つです。全体テストを並列化して、push のたびに約 20 分かかる CI を短くすること。サンドボックスの性能の壁になっている中継の作り(1 接続ごとにスレッド 2 本)を非同期 I/O に作り替えること。AWS の構築では、plan までを AI と CI で自動にし、apply は人の承認のあとにする流れを作ることです。');
 
 (async () => {
-  await pres.writeFile({ fileName: OUT });
-  await applyTheme(OUT, THEME);
+  await S.finish(pres, OUT, THEME.name);
   console.log('wrote', OUT);
 })();

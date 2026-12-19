@@ -3,17 +3,18 @@ const React = require("react");
 const ReactDOMServer = require("react-dom/server");
 const sharp = require("sharp");
 const fa = require("react-icons/fa");
-const { applyTheme } = require("/root/.claude/skills/synced/873d3bbd-f5ee-4b8c-9a98-2572553cb7c0_eea210e2-e365-400d-9ef2-489ddbf84912/pptx/scripts/apply_theme.js");
+const S = require("./deck_style");
 
 const THEME = {
   name: "Router Hosted Monitoring EN",
   headFontFace: "Calibri",
   bodyFontFace: "Calibri",
   colors: {
-    dk1: "1A1F2B", lt1: "FFFFFF", dk2: "12304A", lt2: "EDF3F6",
-    accent1: "D64545", accent2: "E39B2D", accent3: "1F8A7E",
-    accent4: "2F6690", accent5: "6B7A8F", accent6: "9FD3EA",
-    hlink: "1F8A7E", folHlink: "6B7A8F",
+    // 基準(deck_style.js の STD)の色
+    dk1: "16202A", lt1: "FFFFFF", dk2: "0E3B43", lt2: "EEF4F4",
+    accent1: "C8433F", accent2: "F2A541", accent3: "1F8A7E",
+    accent4: "2F6690", accent5: "5F6B7A", accent6: "C9DCDC",
+    hlink: "1F8A7E", folHlink: "5F6B7A",
   },
 };
 const HEX = THEME.colors;
@@ -33,27 +34,10 @@ async function icon(name, color, size = 256) {
   pres.title = "Running monitoring inside the router";
   pres.author = "Claude Code";
   pres.theme = { headFontFace: THEME.headFontFace, bodyFontFace: THEME.bodyFontFace };
-  const C = pres.SchemeColor;
+  const C = S.palette("light", {});
 
-  pres.defineSlideMaster({
-    title: "DARK_TITLE",
-    background: { color: C.text2 },
-    objects: [
-      { placeholder: { options: { name: "title", type: "title", x: 0.6, y: 1.1, w: 6.6, h: 1.6, fontSize: 34, bold: true, color: C.background1, valign: "bottom", align: "left", margin: 0 }, text: "" } },
-      { placeholder: { options: { name: "body", type: "body", x: 0.6, y: 2.9, w: 6.6, h: 1.0, fontSize: 16, color: C.accent6, valign: "top", align: "left", margin: 0 }, text: "" } },
-    ],
-  });
-  pres.defineSlideMaster({
-    title: "CONTENT",
-    background: { color: C.background1 },
-    margin: [0.5, 0.5, 0.5, 0.5],
-    objects: [
-      { placeholder: { options: { name: "title", type: "title", x: 0.5, y: 0.28, w: 8.3, h: 0.7, fontSize: 22, bold: true, color: C.text2, valign: "middle", align: "left", margin: 0 }, text: "" } },
-      { text: { text: FOOT, options: { x: 0.5, y: 5.25, w: 5, h: 0.25, fontSize: 9, color: C.accent5, margin: 0 } } },
-    ],
-    slideNumber: { x: 9.0, y: 5.25, w: 0.5, h: 0.25, fontSize: 9, color: C.accent5, align: "right" },
-  });
-
+  S.masters(pres, { foot: FOOT, font: THEME.headFontFace });
+    
   const W = HEX.lt1;
   const ic = {};
   for (const [k, n, c] of [
@@ -68,11 +52,10 @@ async function icon(name, color, size = 256) {
     const p = d * 0.24;
     s.addImage({ data: ic[key], x: x + p, y: y + p, w: d - 2 * p, h: d - 2 * p, objectName: "icon" });
   };
-  const num = (s, n, x, y, d, fill, fs) => {
-    s.addShape(pres.shapes.OVAL, { x, y, w: d, h: d, fill: { color: fill }, line: { color: fill }, objectName: "number circle" });
-    s.addText(String(n), { x, y, w: d, h: d, fontSize: fs || Math.round(d * 30), bold: true, color: C.background1, align: "center", valign: "middle", isTextBox: true, margin: 0 });
-  };
-  const card = (s, x, y, w, h, fill, name) => s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y, w, h, fill: { color: fill }, line: { color: fill }, rectRadius: 0.08, objectName: name });
+  // 番号の丸は基準どおり琥珀の地に濃い文字(fill は使わない)
+  const num = (s, n, x, y, d, fill, fs) => S.circleNum(pres, s, n, x, y, d, { fontSize: fs, font: THEME.headFontFace });
+  // 薄い地のカードは基準どおり細い枠線を付ける
+  const card = (s, x, y, w, h, fill, name) => S.box(pres, s, x, y, w, h, fill, fill === C.background2 || fill === C.background1 ? S.STD.line : fill, name);
   const txt = (s, t, o) => s.addText(t, Object.assign({ isTextBox: true, margin: 0, valign: "top", color: C.text1 }, o));
   const content = (sec, title) => {
     const s = pres.addSlide({ masterName: "CONTENT", sectionTitle: sec });
@@ -401,7 +384,6 @@ async function icon(name, color, size = 256) {
   txt(s, "The full procedure, IOS-XE config example and package files (Dockerfile and others) are kept separately", { x: 0.5, y: 4.95, w: 9.0, h: 0.3, fontSize: 10, color: C.background2 });
   s.addNotes("Finally, the order of steps on a real router. First check memory, release and CPU type with show version. Then build and install the package; if the CPU type is unknown, build both, and the wrong one fails at install. Once it is RUNNING, ask from the server with zabbix_get and check that agent.ping returns 1, then register the host in Zabbix. Active checks match on host name, so it must be exactly the same as ZBX_HOSTNAME. The right side lists what to look at when something goes wrong. The procedure, config example and package files are kept separately.");
 
-  await pres.writeFile({ fileName: OUT });
-  await applyTheme(OUT, THEME);
+  await S.finish(pres, OUT, THEME.name);
   console.log("wrote", OUT);
 })();
