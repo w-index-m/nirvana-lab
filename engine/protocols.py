@@ -3,6 +3,7 @@
 RIP v2 / OSPF / BGP / STP / RSTP を実際に動かす
 app.py から import して使用
 """
+import logging
 import asyncio
 import ipaddress
 import time
@@ -15,6 +16,7 @@ from collections import defaultdict
 # バックグラウンドタスクの強参照を保持（GC防止）
 # uvicornではこれがないとcreate_taskで作ったタスクが回収される
 _background_tasks: set = set()
+_log = logging.getLogger(__name__)
 
 # タイマー間隔（テスト時に短縮可能）。環境変数 NETLAB_FAST_TIMERS=1 で高速化
 import os as _os
@@ -1163,18 +1165,74 @@ class OspfEngine:
             }
         return self.nodes[device_id]
 
-    def set_area_type(self, device_id: str, area_id: str, area_type: str):
-        """"area <id> nssa" / "area <id> stub" 相当。
+    def set_area_type(self, device_id: str, area_id: str, area_type: str,
+                      no_summary: bool = False):
+        """"area <id> nssa [no-summary]" / "area <id> stub [no-summary]" 相当。
 
-        実機はNSSAエリア内で再配信された経路をType-7(NSSA-External)
-        LSAとして扱い、show ip route上は E2ではなくN2と表示する。
-        このエミュレーターはエリアをまたぐABR変換までは再現していない
-        （エリア=ノード単位の簡易モデルのため）が、「そのエリアで
-        再配信された経路はN2と表示される」という最も観測しやすい
-        違いは再現する。
+        - NSSAエリア内で再配信された経路は Type-7(NSSA-External) として扱い、
+          show ip route 上は E2 ではなく N2 と表示する。
+        - ABR は NSSA 側から受けた Type-7 を Type-5 に変換してバックボーン側へ
+          流す(向こう側では E2 に戻る)。Type-5 は NSSA エリアへは入れない。
+        - no-summary(Totally NSSA / Totally Stubby)を ABR に設定すると、
+          そのエリアの内部ルータには O IA 経路を配らず、代わりに
+          既定経路(0.0.0.0/0, O IA)だけを配る。
         """
         n = self._node(device_id)
-        n['area_types'][_normalize_area(area_id)] = area_type
+        aid = _normalize_area(area_id)
+        n['area_types'][aid] = area_type
+        ns = n.setdefault('area_no_summary', set())
+        changed = (aid in ns) != bool(no_summary)
+        if no_summary:
+            ns.add(aid)
+        else:
+            ns.discard(aid)
+        if changed:
+            self._recalc_all()
+
+    def _recalc_all(self):
+        """no-summary の付け外しは ABR 側の設定だが、効くのはエリア内の他のルータ。
+        Hello を待たずに全ルータの経路を計算し直す"""
+        for d, nd in list(self.nodes.items()):
+            if nd.get('enabled'):
+                try:
+                    self._recalc_routes(d)
+                except Exception:  # noqa: BLE001
+                    # 1台の計算失敗で他のルータを止めない。原因は追えるよう記録する
+                    _log.exception('OSPF route recalculation failed for %s', d)
+
+    def clear_area_type(self, device_id: str, area_id: str):
+        """"no area <id> nssa|stub" 相当。"""
+        n = self.nodes.get(device_id)
+        if not n:
+            return
+        aid = _normalize_area(area_id)
+        n.get('area_types', {}).pop(aid, None)
+        if aid in n.get('area_no_summary', set()):
+            n['area_no_summary'].discard(aid)
+            self._recalc_all()
+
+    def area_counts(self, device_id: str) -> dict:
+        """このルータが属するエリアの種別ごとの数(show ip protocols / show ip ospf 用)"""
+        n = self.nodes.get(device_id) or {}
+        areas = set(self.area_networks.get(device_id, {})) or {n.get('area_id', '0.0.0.0')}
+        counts = {'normal': 0, 'stub': 0, 'nssa': 0}
+        for a in areas:
+            counts[n.get('area_types', {}).get(a, 'normal')] += 1
+        return counts
+
+    def is_abr(self, device_id: str) -> bool:
+        """複数エリアの network を持つか。CLI で network を足した経路では n['abr'] が
+        立たないことがあるため、エリアの数で見る"""
+        n = self.nodes.get(device_id) or {}
+        return bool(n.get('abr')) or len(self.area_networks.get(device_id, {})) > 1
+
+    def _totally_area(self, area_id: str) -> bool:
+        """そのエリアに no-summary を設定した ABR がいるか(Totally NSSA / Totally Stubby)"""
+        for nd in self.nodes.values():
+            if nd.get('enabled') and area_id in nd.get('area_no_summary', set()) \
+                    and nd.get('area_types', {}).get(area_id) in ('nssa', 'stub'):
+                return True
+        return False
 
     def is_area_nssa(self, device_id: str, area_id: str = None) -> bool:
         n = self.nodes.get(device_id)
@@ -1241,8 +1299,8 @@ class OspfEngine:
         for a in areas:
             try:
                 self._flood_lsdb_area(a)
-            except Exception:
-                pass
+            except Exception:  # noqa: BLE001
+                _log.exception('OSPF LSDB flooding failed for area %s', a)
 
     # IOS の既定 bandwidth(kbps)。名前から決める
     @staticmethod
@@ -1519,6 +1577,16 @@ class OspfEngine:
                 })
                 removed = True
         if removed:
+            self._withdraw_neighbor_links(device_id)
+
+    def _withdraw_neighbor_links(self, device_id: str):
+        """ネイバーが消えた後: 自分の Router LSA を作り直してエリアへ流し、SPF を再計算する。"""
+        n = self.nodes.get(device_id)
+        if not n:
+            return
+        if n.get('enabled'):
+            self.refresh_local_networks(device_id)
+        else:
             self._recalc_routes(device_id)
 
     async def _hello_loop(self, device_id: str):
@@ -1663,6 +1731,16 @@ class OspfEngine:
             # このエリアがNSSAなら、再配信経路はType-7(NSSA-External)。
             # 受信側でE2ではなくN2として表示する判断材料に使う。
             'area_is_nssa': self.is_area_nssa(device_id),
+            # ABR はリンクごとにエリアが違うので、ピアごとの NSSA かどうかも載せる
+            'nssa_by_peer': {p: self.is_area_nssa(device_id, a)
+                             for p in vnet.links.get(device_id, set())
+                             if (a := self._area_for_peer(device_id, p))},
+            # ABR の Type-7 → Type-5 変換: NSSA 側から受けた外部経路を、
+            # NSSA でない側のピアへ E2 として流す(受信側でエリアを見て判定)
+            'translated_external': ({net: {'metric': i.get('metric', 20)}
+                                     for net, i in n.get('_learned_external', {}).items()
+                                     if i.get('nssa') and not i.get('translated')}
+                                    if self.is_abr(device_id) else {}),
             'cost': self.cost_toward(device_id, ''),
             'auth_mode': n.get('auth_mode', ''),
             'auth_key': n.get('auth_key', ''),
@@ -1699,9 +1777,6 @@ class OspfEngine:
         src_hostname = msg.get('src_hostname', src_id)
         router_id = msg.get('router_id', src_id)
         area_id = msg.get('area_id')
-        src_priority = msg.get('priority', 1)
-        src_dr = msg.get('dr')
-        src_bdr = msg.get('bdr')
 
         # 802.1Qタグ不一致 → 実機ではフレームが受信側で捨てられる
         if src_id and not vnet.vlan_tags_compatible(receiver_id, src_id):
@@ -1745,6 +1820,8 @@ class OspfEngine:
 
         # 外部ルート記録
         ext = msg.get('external_routes', {})
+        _nssa_link = (msg.get('nssa_by_peer') or {}).get(
+            receiver_id, bool(msg.get('area_is_nssa')))
         if ext:
             n.setdefault('_learned_external', {})
             for net, info in ext.items():
@@ -1752,7 +1829,24 @@ class OspfEngine:
                     'metric': info.get('metric', 20),
                     'next_hop': src_id,
                     'src_hostname': src_hostname,
-                    'nssa': bool(msg.get('area_is_nssa')),
+                    'nssa': bool(_nssa_link),
+                }
+        # ABR が Type-7 から変換した Type-5。NSSA(や stub)のリンクでは受け取らない
+        tr = msg.get('translated_external') or {}
+        _local_kind = n.get('area_types', {}).get(local_area, 'normal')
+        if tr and not _nssa_link and _local_kind == 'normal':
+            n.setdefault('_learned_external', {})
+            for net, info in tr.items():
+                cur = n['_learned_external'].get(net)
+                # 自分が直接 NSSA 側から受けている経路は上書きしない
+                if cur and cur.get('nssa'):
+                    continue
+                n['_learned_external'][net] = {
+                    'metric': info.get('metric', 20),
+                    'next_hop': src_id,
+                    'src_hostname': src_hostname,
+                    'nssa': False,
+                    'translated': True,
                 }
 
         existing = n['neighbors'].get(src_id)
@@ -1871,7 +1965,6 @@ class OspfEngine:
         n['dr'] = dr_candidate['device_id']
         n['bdr'] = bdr_candidate['device_id'] if bdr_candidate else None
         if prev_dr != n['dr']:
-            role = 'DR' if n['dr'] == device_id else 'non-DR'
             await vnet.send_to(device_id, {
                 'type': 'ospf_log',
                 'message': vendor_log.ospf_dr_elected(
@@ -1912,7 +2005,10 @@ class OspfEngine:
                     'message': (f'%OSPF-5-ADJCHG: Process {nd["process_id"]}, '
                                 f'Nbr {nb.router_id} from FULL to DOWN, Dead timer expired')
                 })
-                self._recalc_routes(device_id)
+                # 自分の Router LSA から消えたネイバーへのリンクを外してから SPF をやり直す。
+                # 以前は SPF だけやり直していたため、古い自分の LSA に残ったリンク経由で
+                # 対向の経路(例: O 10.70.1.0/24)が経路表に残り続けた
+                self._withdraw_neighbor_links(device_id)
         nbr.dead_task = _spawn(dead())
 
     def _generate_router_lsa(self, device_id: str):
@@ -1998,7 +2094,6 @@ class OspfEngine:
         for nid, nbr in n['neighbors'].items():
             if nbr.state != 'Full':
                 continue
-            nbr_node = self.nodes.get(nid, {})
             dr = n.get('dr')
             if dr:
                 # Broadcast ネットワーク → Transit リンク
@@ -2210,6 +2305,28 @@ class OspfEngine:
                             'type': 'O IA',
                             'area': link.get('area_id', '0.0.0.0'),
                         })
+
+        # Totally NSSA / Totally Stubby: エリア内部ルータには O IA を配らず、
+        # ABR からの既定経路だけにする(no-summary は ABR 側の設定)
+        my_areas_all = set(self.area_networks.get(device_id, {})) or {n['area_id']}
+        if not self.is_abr(device_id) and len(my_areas_all) == 1:
+            _a = next(iter(my_areas_all))
+            if n.get('area_types', {}).get(_a) in ('nssa', 'stub') and self._totally_area(_a):
+                routes = [r for r in routes if r.get('type') != 'O IA']
+                _abrs = [nd['router_id'] for _d, nd in self.nodes.items()
+                         if nd.get('enabled') and self.is_abr(_d)
+                         and _a in nd.get('area_no_summary', set())
+                         and nd['router_id'] in dist]
+                if _abrs:
+                    _rid = min(_abrs, key=lambda r: dist[r][0])
+                    _c, _via, _nh = dist[_rid]
+                    routes.append({
+                        'network': '0.0.0.0', 'prefix': '0',
+                        'metric': _c + 1,
+                        'via': _via if _via != 'direct' else _rid,
+                        'next_hop': _nh or _rid,
+                        'type': 'O IA', 'area': _a, 'default': True,
+                    })
 
         # 重複除去（コスト最小を残す）
         best = {}
@@ -2545,11 +2662,53 @@ class OspfEngine:
                 f'{str(r.get("via","")):<17}{n["area_id"]}'
             )
         ia = sum(1 for r in n['routes'] if 'IA' in r.get('type', ''))
-        e2 = sum(1 for r in n['routes'] if 'E2' in r.get('type', ''))
-        intra = len(n['routes']) - ia - e2
+        e2 = sum(1 for r in n['routes'] if r.get('type', '').endswith(('E1', 'E2')))
+        nssa = sum(1 for r in n['routes'] if r.get('type', '').endswith(('N1', 'N2')))
+        intra = len(n['routes']) - ia - e2 - nssa
         lines.append('')
         lines.append(f'Total nets: {len(n["routes"])}')
-        lines.append(f'Intra area: {intra}  Inter area: {ia}  ASE: {e2}  NSSA: 0')
+        lines.append(f'Intra area: {intra}  Inter area: {ia}  ASE: {e2}  NSSA: {nssa}')
+        return '\n'.join(lines)
+
+    def format_show_ospf(self, device_id: str) -> str:
+        """show ip ospf(サフィックス無し)。エリアの種別(normal/stub/NSSA)と
+        no-summary、ABR の Type-7/Type-5 変換をエンジンの状態から出す。"""
+        n = self.nodes.get(device_id)
+        if not n or not n.get('enabled'):
+            return '% OSPF is not configured on this device.'
+        areas = self.area_networks.get(device_id, {}) or {n['area_id']: list(n.get('networks', []))}
+        counts = self.area_counts(device_id)
+        lines = [f' Routing Process "ospf {n.get("process_id", 1)}" with ID {n["router_id"]}',
+                 ' Supports only single TOS(TOS0) routes',
+                 ' Supports opaque LSA',
+                 ' Supports Link-local Signaling (LLS)']
+        if self.is_abr(device_id):
+            lines.append(' It is an area border router')
+        if n.get('redistributed'):
+            lines.append(' It is an autonomous system boundary router')
+        lines.append(f' Number of areas in this router is {len(areas)}. '
+                     f'{counts["normal"]} normal {counts["stub"]} stub {counts["nssa"]} nssa')
+        ext = sum(1 for r in n.get('routes', []) if r.get('type', '').endswith(('E1', 'E2')))
+        lines.append(f' Number of external LSA {ext}')
+        last = n.get('last_spf')
+        ago = int(time.time() - last) if last else 0
+        for aid in sorted(areas, key=lambda a: [int(x) for x in a.split('.')] if a.count('.') == 3 else [0]):
+            label = f'BACKBONE({aid})' if aid in ('0.0.0.0', '0') else aid
+            lines.append(f'    Area {label}')
+            lines.append(f'        Number of interfaces in this area is {len(areas.get(aid) or [])}')
+            kind = n.get('area_types', {}).get(aid, 'normal')
+            nosum = aid in n.get('area_no_summary', set())
+            if kind == 'nssa':
+                lines.append('        It is a NSSA area' + (', no summary LSA in this area' if nosum else ''))
+                if self.is_abr(device_id):
+                    lines.append('        Perform type-7/type-5 LSA translation')
+            elif kind == 'stub':
+                lines.append('        It is a stub area' + (', no summary LSA in this area' if nosum else ''))
+            lines.append('        Area has no authentication' if not n.get('auth_mode')
+                         else '        Area has message digest authentication' if n.get('auth_mode') == 'md5'
+                         else '        Area has simple password authentication')
+            lines.append(f'        SPF algorithm executed {n.get("spf_runs", 0)} times, '
+                         f'last {ago // 3600:02d}:{ago % 3600 // 60:02d}:{ago % 60:02d} ago')
         return '\n'.join(lines)
 
     def format_show_ospf_interface(self, device_id: str, only: str = '') -> str:
@@ -2558,8 +2717,6 @@ class OspfEngine:
         if not n or not n['enabled']:
             return '% OSPF is not configured on this device.'
         passive = self.passive_ifaces.get(device_id, set())
-        dr_str = n['dr'] if n['dr'] else 'none'
-        bdr_str = n['bdr'] if n['bdr'] else 'none'
         is_dr = (n['dr'] == device_id)
         is_bdr = (n['bdr'] == device_id)
         role = 'DR' if is_dr else ('BDR' if is_bdr else 'DROther')
@@ -2652,6 +2809,7 @@ class BgpSession:
     llgr: bool = False               # stale化後、タイマーで消さず明示撤回まで保持
     restart_time: int = 120          # GR: この秒数以内に再確立しなければ本当に撤去
     established_count: int = 0       # Established になった回数(BGP4-MIB bgpPeerFsmEstablishedTransitions)
+    remote_router_id: str = ''       # 相手がOPENで名乗ったBGP識別子(実ワイヤのピアのみ。空ならアドレスで代用)
 
 @dataclass
 class BgpRoute:
@@ -3469,7 +3627,7 @@ class BgpEngine:
                                  f'(restart time {s.restart_time} seconds)')
             blocks.append('\n'.join([
                 f'BGP neighbor is {addr},  remote AS {s.remote_as}, {link} link',
-                f'  BGP version 4, remote router ID {addr}',
+                f'  BGP version 4, remote router ID {s.remote_router_id or addr}',
                 *rr_line,
                 *cap_lines,
                 state_line,
@@ -3560,11 +3718,26 @@ class BgpEngine:
             if s and s.neighbor_ip:
                 return s.neighbor_ip
             return '0.0.0.0'
+
+        def _route_nh(next_hop, learned_from):
+            """経路のNEXT_HOP属性がIPアドレスならそれを表示する(実機と同じ)。
+
+            エミュレーター内の装置どうしの経路は next_hop に装置IDが入って
+            いるため、その場合だけ従来どおりネイバーIPで代用する。外部の
+            実BGPピア(route_injector等)はUPDATEの NEXT_HOP をそのまま持つ。
+            """
+            if next_hop and next_hop != '0.0.0.0':
+                try:
+                    ipaddress.IPv4Address(next_hop)
+                    return next_hop
+                except ValueError:
+                    pass
+            return _nh_ip(learned_from)
         # ベストパス（loc_rib）
         for r in n['loc_rib']:
             key = f'{r["prefix"]}/{r["prefix_len"]}'
             lf = r.get('learned_from', '')
-            nh = _nh_ip(lf) if lf else '0.0.0.0'
+            nh = _route_nh(r.get('next_hop'), lf) if lf else '0.0.0.0'
             # 自分が起点(local origin)なら weight 32768, 学習経路は 0
             weight = 32768 if not lf else 0
             status = '*s' if r.get('stale') else '*>'
@@ -3583,7 +3756,7 @@ class BgpEngine:
             if best and best.get('learned_from') == r.learned_from:
                 continue  # これはベスト自身
             lines.append(
-                f'*  {key:<18} {_nh_ip(r.learned_from):<20} '
+                f'*  {key:<18} {_route_nh(r.next_hop, r.learned_from):<20} '
                 f'{r.med:>6} {r.local_pref:>6} {0:>6} '
                 f'{" ".join(str(a) for a in r.as_path)} {r.origin}'
             )
@@ -4107,10 +4280,8 @@ class StpEngine:
             root_cost + port['cost'] < receiver['root_path_cost']
         )
         if better_root or same_root_better_cost:
-            prev_root = receiver['root_bridge_id']
             receiver['root_bridge_id'] = root_bid
             receiver['root_path_cost'] = root_cost + port['cost']
-            src_hostname = msg.get('src_hostname', src_id)
             if better_root:
                 await vnet.send_to(receiver_id, {
                     'type': 'stp_log',
@@ -4267,7 +4438,6 @@ class StpEngine:
             return
 
         was_root_port = (down_port['role'] == 'ROOT')
-        was_alt_port = (down_port['role'] == 'ALTERNATE')
         del n['ports'][down_port_name]
 
         await vnet.send_to(device_id, {
@@ -4508,7 +4678,7 @@ class StpEngine:
         if not n or not n['enabled']:
             return '% Spanning tree is not configured.'
         mode = n['mode']
-        mode_str = 'rapid-pvst' if mode == 'rstp' else mode
+        mode_str = n.get('display_mode') or ('rapid-pvst' if mode == 'rstp' else mode)
         pf_default = 'enabled' if n.get('portfast_default') else 'disabled'
         bg_default = 'enabled' if n.get('bpduguard_default') else 'disabled'
 
@@ -5055,7 +5225,7 @@ class RibEngine:
             if best is None or p > int(best['prefix']):
                 best = r
         if best is None:
-            return f'% Network not in table'
+            return '% Network not in table'
         net = f"{best['network']}/{best['prefix']}"
         src = best['source']
         known = {
@@ -5065,8 +5235,8 @@ class RibEngine:
         }.get(src, f'"{src}"')
         out = [f'Routing entry for {net}']
         if src == 'connected':
-            out.append(f'  Known via "connected", distance 0, metric 0 '
-                       f'(connected, via interface)')
+            out.append('  Known via "connected", distance 0, metric 0 '
+                       '(connected, via interface)')
             out.append('  Routing Descriptor Blocks:')
             out.append(f"  * directly connected, via {best['iface']}")
             out.append('      Route metric is 0, traffic share count is 1')
@@ -5177,7 +5347,13 @@ class RibEngine:
         # 宛先ごとにグループ化してアクティブ/フローティング判定
         by_dest = defaultdict(list)
         for r in n['static_routes']:
+            # AD 0 はインターフェースの接続経路を内部的に載せているもの。
+            # スタティックではないので出さない
+            if r.ad == 0:
+                continue
             by_dest[f'{r.network}/{r.prefix}'].append(r)
+        if not by_dest:
+            return '(No static routes configured)'
         for dest, rlist in by_dest.items():
             rlist_sorted = sorted(rlist, key=lambda x: x.ad)
             # 最小ADでactiveなものが使用中
@@ -8956,7 +9132,6 @@ class VrrpEngine:
         group_id = msg.get('group_id')
         src_id = msg.get('src_id')
         peer_priority = msg.get('priority', 100)
-        peer_state = msg.get('state', 'Init')
 
         g = self.vrrp.get(receiver_id, {}).get(group_id)
         if not g:
@@ -8969,7 +9144,6 @@ class VrrpEngine:
             g.peer_priority = peer_priority
 
         my_priority = g.priority
-        prev_state = g.state
 
         if g.state == 'Init':
             # 初回受信→選出
@@ -9100,7 +9274,6 @@ class VrrpEngine:
         g = self.vrrp.get(device_id, {}).get(group_id)
         if not g or g.state != 'Master':
             return
-        prev = g.state
         g.state = 'Init'
         if g.hello_task:
             g.hello_task.cancel()
@@ -9392,7 +9565,6 @@ class VrrpEngine:
             return '% VRRP is not configured on this device.'
         lines = []
         for gid, g in sorted(groups.items()):
-            elapsed = int(time.time() - g.advert_time) if g.advert_time else 0
             lines.append(f'GigabitEthernet0/0/0 - Group {gid}')
             lines.append(f'  State is {g.state}')
             lines.append(f'  Virtual IP address is {g.vip}')
@@ -9643,7 +9815,7 @@ class GlbpEngine:
             lines.append(f'  Weighting {g.weighting} (default 100), '
                          f'thresholds: lower 1, upper 100')
             lines.append(f'  Load balancing: {g.load_balancing}')
-            lines.append(f'  Group members:')
+            lines.append('  Group members:')
             for num, f in sorted(g.forwarders.items()):
                 lines.append(f'    Forwarder {num} - {f["owner"]} '
                              f'({f["vmac"]}) state {f["state"]}')
@@ -10558,11 +10730,6 @@ class VpcEngine:
             return '% vPC not configured. Use: feature vpc → vpc domain <id>'
         if not self.feature_enabled.get(device_id):
             return '% vPC feature not enabled. Use: feature vpc'
-
-        peer_id = self.peers.get(device_id)
-        peer_role = 'N/A'
-        if peer_id and peer_id in self.domains:
-            peer_role = self.domains[peer_id].role
 
         # 実機は「Peer status」と「vPC keep-alive status」で別々の文言を使う
         # （同じ内部状態でもフィールドごとに表現が異なる）。以前はどちらも
@@ -12036,7 +12203,6 @@ class NxosMessageEngine:
         """
         %BGP-5-ADJCHANGE: bgp-65001 [default] neighbor 10.0.0.2 (AS 65002) Up
         """
-        local_as = 0
         return self._fmt(hostname, 'BGP', 5, 'ADJCHANGE',
                          f'neighbor {neighbor} (AS {remote_as}) {state}')
 
@@ -12377,8 +12543,8 @@ class MplsEngine:
                          f'Local LDP Ident {local_ip}:0')
             lines.append(f'\tTCP connection: {peer_ip}.646 - {info["iface"]}')
             lines.append(f'\tState: {info["state"]}; Msgs sent/rcvd: 0/0; Downstream')
-            lines.append(f'\tUp time: 00:00:10')
-            lines.append(f'\tLDP discovery sources:')
+            lines.append('\tUp time: 00:00:10')
+            lines.append('\tLDP discovery sources:')
             lines.append(f'\t  {info["iface"]}, Src IP addr: {peer_ip}')
             lines.append('')
         return '\n'.join(lines).rstrip()

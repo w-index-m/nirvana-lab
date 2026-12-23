@@ -2857,7 +2857,7 @@ async function _initSession() {
   if (saved) {
     // サーバー側でまだ有効か確認
     try {
-      const res = await _origFetch('/api/session/refresh?token=' + saved);
+      const res = await _origFetch('/api/session/refresh', { headers: { 'X-Session-Token': saved } });
       if (res.ok) {
         const data = await res.json();
         if (data.ok) {

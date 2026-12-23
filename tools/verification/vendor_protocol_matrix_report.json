@@ -1,0 +1,74 @@
+[
+ {
+  "scenario": "catalyst/stp",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ },
+ {
+  "scenario": "catalyst/rip",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ },
+ {
+  "scenario": "catalyst/ospf",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ },
+ {
+  "scenario": "catalyst/bgp",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ },
+ {
+  "scenario": "srs/stp",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ },
+ {
+  "scenario": "srs/rip",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ },
+ {
+  "scenario": "srs/ospf",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ },
+ {
+  "scenario": "srs/bgp",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ },
+ {
+  "scenario": "sir/stp",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ },
+ {
+  "scenario": "sir/rip",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ },
+ {
+  "scenario": "sir/ospf",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ },
+ {
+  "scenario": "sir/bgp",
+  "check": "例外",
+  "ok": false,
+  "info": "URLError(ConnectionRefusedError(111, 'Connection refused'))"
+ }
+]

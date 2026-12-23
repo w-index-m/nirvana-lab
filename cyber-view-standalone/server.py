@@ -10,7 +10,9 @@ Prometheus / Loki / Zabbix と設定ファイル(装置・つながり)から返
 import argparse
 import asyncio
 import collections
+import logging
 import os
+import re
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -25,6 +27,18 @@ from cvs.collector import Collector  # noqa: E402
 from cvs.link_evidence import traps  # noqa: E402
 
 WEB = Path(__file__).resolve().parent / 'web'
+
+
+class HideTokenInAccessLog(logging.Filter):
+    """画面を ?token=... 付きで開いたとき、アクセスログにトークンを残さない"""
+    _pat = re.compile(r'([?&]token=)[^&\s"]*')
+
+    def filter(self, record):
+        if isinstance(record.args, tuple) and record.args:
+            record.args = tuple(self._pat.sub(r'\1***', a) if isinstance(a, str) else a for a in record.args)
+        elif isinstance(record.msg, str):
+            record.msg = self._pat.sub(r'\1***', record.msg)
+        return True
 
 
 def create_app(cfg, start_collector=True):
@@ -518,6 +532,7 @@ def main():
     ap.add_argument('--port', type=int, default=int(os.environ.get('CYBER_VIEW_PORT', '8090')))
     a = ap.parse_args()
     import uvicorn
+    logging.getLogger('uvicorn.access').addFilter(HideTokenInAccessLog())
     uvicorn.run(create_app(C.load(a.config)), host=a.host, port=a.port, log_level='info')
 
 

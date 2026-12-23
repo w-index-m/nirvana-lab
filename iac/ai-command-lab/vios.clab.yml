@@ -1,0 +1,44 @@
+# vIOS 2 台(vrnetlab の VM)と FRR 1 台(コンテナ)の三角形。OSPF でつなぐ
+# 使い方: make up TOPO=vios.clab.yml(KVM が要ります。make check-kvm で確かめる)
+# 未確認: この環境では KVM と vIOS のイメージが無く、実際には立てていません
+name: vioslab
+
+mgmt:
+  network: vios-mgmt
+  ipv4-subnet: 172.30.43.0/24
+
+topology:
+  kinds:
+    cisco_vios:
+      image: ${VIOS_IMAGE:=vrnetlab/cisco_vios:159-3.M10}
+      env:
+        # VM のメモリ(MB)。vIOS の既定は 512
+        QEMU_MEMORY: "512"
+    frr:
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+  nodes:
+    v1:
+      kind: cisco_vios
+      mgmt-ipv4: 172.30.43.11
+      startup-config: vios/v1.cfg
+    v2:
+      kind: cisco_vios
+      mgmt-ipv4: 172.30.43.12
+      startup-config: vios/v2.cfg
+      # VM を同時に起動すると重くて起動をやり直すことがあるので、v1 の VM が
+      # 動き出してから v2 を作る
+      stages:
+        create:
+          wait-for:
+            - node: v1
+              stage: healthy
+    f1:
+      kind: frr
+      mgmt-ipv4: 172.30.43.13
+      startup-config: vios/f1.conf
+  links:
+    # vIOS は eth1 = 1 つ目のデータ用ポート(eth0 は管理用)
+    - endpoints: ["v1:eth1", "v2:eth1"]
+    - endpoints: ["v2:eth2", "f1:eth1"]
+    - endpoints: ["f1:eth2", "v1:eth2"]

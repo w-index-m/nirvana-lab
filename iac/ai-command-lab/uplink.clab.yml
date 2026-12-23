@@ -1,0 +1,33 @@
+# 外の実機(家や会社の LAN にあるルーターなど)とラボをつなぐひな形
+#   pc ── edge(FRR)── [ WSL2(Linux)の clab-uplink ] ── Windows ── LAN の実機
+#   edge の eth1 は WSL2 の中に「clab-uplink」という口として出てくる。
+#   その先は ./uplink.sh up が WSL2 側で道をつなぐ(NAT で外へ出す)。
+#   使い方: make up TOPO=uplink.clab.yml → make uplink-up → make uplink-bgp PEER=<実機の IP> PEER_AS=<実機の AS>
+name: uplinklab
+
+mgmt:
+  network: uplinklab-mgmt
+  ipv4-subnet: 172.30.42.0/24
+
+topology:
+  kinds:
+    frr:
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd]
+  nodes:
+    edge:
+      kind: frr
+      mgmt-ipv4: 172.30.42.31
+      startup-config: uplink/edge.frr.conf
+      # 管理網(172.30.42.1)向けの既定経路を、WSL2(10.0.99.1)向けに差し替える
+      exec: ["ip route replace default via 10.0.99.1 dev eth1 onlink"]
+    # ラボの中の端末(AI がつなぐ機器の一覧には入りません)
+    pc:
+      kind: linux
+      image: ${NETSHOOT_IMAGE:=nicolaka/netshoot:v0.14}
+      mgmt-ipv4: 172.30.42.51
+      exec: ["ip addr add 10.0.98.10/24 dev eth1", "ip route replace 10.0.0.0/8 via 10.0.98.1", "ip route replace 192.168.0.0/16 via 10.0.98.1", "ip route replace 172.16.0.0/12 via 10.0.98.1"]
+  links:
+    # "host:<名前>" は、線の片側を WSL2(containerlab を動かしている Linux)に出す書き方
+    - endpoints: ["edge:eth1", "host:clab-uplink"]
+    - endpoints: ["edge:eth2", "pc:eth1"]

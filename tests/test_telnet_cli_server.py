@@ -200,7 +200,7 @@ def test_line_vty_enters_and_leaves_the_submode(device):
     _cli('line vty 0 4')
     assert _cli('show running-config') is not None      # クラッシュしない
     _cli('exit')
-    out = _cli('transport input all')      # config 直下では効かない
+    _cli('transport input all')      # config 直下では効かない
     _cli('end')
     # config-line を抜けているので、transport input は素通りするだけ
     assert 'transport input all' not in _cli('show running-config')

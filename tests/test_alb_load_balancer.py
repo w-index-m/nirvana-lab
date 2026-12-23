@@ -500,8 +500,8 @@ def alb_with_http_backends(server):
              f'--targets Id={a_ip},Port={HTTP_PORT} Id={b_ip},Port={HTTP_PORT}', ALB)
     _live_cli(f'aws elbv2 register-targets --target-group-arn api-tg '
              f'--targets Id={c_ip},Port={HTTP_PORT}', ALB)
-    _live_cli(f'aws elbv2 create-listener --load-balancer-arn e2e-alb --protocol HTTP --port 80 '
-             f'--default-actions Type=forward,TargetGroupArn=web-tg', ALB)
+    _live_cli('aws elbv2 create-listener --load-balancer-arn e2e-alb --protocol HTTP --port 80 '
+             '--default-actions Type=forward,TargetGroupArn=web-tg', ALB)
     state_out = _live_cli('aws elbv2 describe-listeners --load-balancer-arn e2e-alb', ALB)
     listener_arn = json.loads(state_out)['Listeners'][0]['ListenerArn']
     _live_cli(f'aws elbv2 create-rule --listener-arn {listener_arn} --priority 10 '

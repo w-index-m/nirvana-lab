@@ -1,0 +1,160 @@
+{
+  "uid": "monlab",
+  "title": "containerlab 監視ラボ(s1)",
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "gNMI: インタフェースの流量(bps)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monlab-prom"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monlab-prom"
+          },
+          "expr": "rate({__name__=~\"gnmic_.*_in_octets\"}[1m]) * 8",
+          "legendFormat": "受信 {{interface_name}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "SNMP: インタフェースの流量(bps)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monlab-prom"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monlab-prom"
+          },
+          "expr": "rate(ifHCInOctets{job=\"snmp\"}[1m]) * 8",
+          "legendFormat": "受信 {{ifName}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "gNMI: BGP の状態",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monlab-prom"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monlab-prom"
+          },
+          "expr": "{__name__=~\"gnmic_.*session_state\"}",
+          "format": "table",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "集め先が動いているか(1=動いている)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "monlab-prom"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "monlab-prom"
+          },
+          "expr": "up",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "logs",
+      "title": "syslog(Alloy → Loki)",
+      "datasource": {
+        "type": "loki",
+        "uid": "monlab-loki"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "monlab-loki"
+          },
+          "expr": "{job=\"syslog\"}"
+        }
+      ]
+    }
+  ]
+}

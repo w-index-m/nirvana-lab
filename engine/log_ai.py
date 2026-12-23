@@ -164,12 +164,12 @@ def provider_config(env=None):
     return {'provider': 'rules', 'model': None, 'cloud': False}
 
 
-def _ask_claude(cfg, user_text):
+def _ask_claude(cfg, user_text, system=None, schema=None):
     import anthropic                              # 公式 SDK(requirements の任意パッケージ)
     client = anthropic.Anthropic()                # ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / ant のプロファイル
-    kwargs = dict(model=cfg['model'], max_tokens=16000, system=SYSTEM,
+    kwargs = dict(model=cfg['model'], max_tokens=16000, system=system or SYSTEM,
                   messages=[{'role': 'user', 'content': user_text}],
-                  output_config={'effort': 'medium', 'format': {'type': 'json_schema', 'schema': SCHEMA}})
+                  output_config={'effort': 'medium', 'format': {'type': 'json_schema', 'schema': schema or SCHEMA}})
     if cfg['model'] in ('claude-opus-5-5', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5', 'claude-sonnet-5-5'):
         # 安全分類で断られた時はサーバー側で別のモデルに回す(既定の振り分け)
         resp = client.beta.messages.create(betas=['server-side-fallback-2026-07-01'], fallbacks='default', **kwargs)
@@ -211,8 +211,8 @@ def _loose_json(text):
     return json.loads(text[a:b + 1] if a >= 0 and b > a else text)
 
 
-def _ask_openai(cfg, user_text):
-    sys_text = SYSTEM + ' 出力は次の JSON スキーマに従う JSON オブジェクトだけ: ' + json.dumps(SCHEMA, ensure_ascii=False)
+def _ask_openai(cfg, user_text, system=None, schema=None):
+    sys_text = (system or SYSTEM) + ' 出力は次の JSON スキーマに従う JSON オブジェクトだけ: ' + json.dumps(schema or SCHEMA, ensure_ascii=False)
     d = _post_json(cfg['base_url'] + '/chat/completions', {
         'model': cfg['model'], 'temperature': 0.2, 'response_format': {'type': 'json_object'},
         'messages': [{'role': 'system', 'content': sys_text}, {'role': 'user', 'content': user_text}]},
@@ -220,10 +220,10 @@ def _ask_openai(cfg, user_text):
     return _loose_json(d['choices'][0]['message']['content']), d.get('model', cfg['model'])
 
 
-def _ask_ollama(cfg, user_text):
-    sys_text = SYSTEM + ' 出力は次の JSON スキーマに従う JSON オブジェクトだけ: ' + json.dumps(SCHEMA, ensure_ascii=False)
+def _ask_ollama(cfg, user_text, system=None, schema=None):
+    sys_text = (system or SYSTEM) + ' 出力は次の JSON スキーマに従う JSON オブジェクトだけ: ' + json.dumps(schema or SCHEMA, ensure_ascii=False)
     d = _post_json(cfg['base_url'] + '/api/chat', {
-        'model': cfg['model'], 'stream': False, 'format': SCHEMA,
+        'model': cfg['model'], 'stream': False, 'format': schema or SCHEMA,
         'messages': [{'role': 'system', 'content': sys_text}, {'role': 'user', 'content': user_text}]}, {}, timeout=180)
     return _loose_json(d['message']['content']), cfg['model']
 
@@ -356,3 +356,78 @@ class LogAnalyst:
 
 
 analyst = LogAnalyst()
+
+
+# ── 日本語化(1行ずつの訳と意味) ───────────────────────
+EXPLAIN_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'overview': {'type': 'string'},
+        'items': {'type': 'array', 'items': {
+            'type': 'object',
+            'properties': {
+                'index': {'type': 'integer'},
+                'ja': {'type': 'string'},
+                'meaning': {'type': 'string'},
+                'level': {'type': 'string', 'enum': ['異常', '注意', '情報']},
+            },
+            'required': ['index', 'ja', 'meaning', 'level'],
+            'additionalProperties': False}},
+    },
+    'required': ['overview', 'items'],
+    'additionalProperties': False,
+}
+
+EXPLAIN_SYSTEM = (
+    'あなたはネットワーク機器とサーバーアプリのログに詳しいエンジニアです。'
+    '番号付きのログ行(装置の syslog、またはアプリのエラー・API 記録)を、日本語の運用担当が読めるようにします。'
+    '各行について、ja: 原文の日本語訳(装置名・インタフェース名・IP・数値・コマンドは原文のまま)、'
+    'meaning: その行が運用上なにを意味するか1〜2文、level: 異常/注意/情報 のどれか、index: 渡された番号。'
+    'overview: 全体で何が起きているかを2〜3文で。ログから言えないことは推測と書き、断定しない。'
+    'IP_1 のような記号は伏せたアドレスなので、そのまま使う。'
+)
+
+
+class AINotConfigured(RuntimeError):
+    pass
+
+
+def build_explain_text(lines, max_lines=200, redact_ips=False):
+    """lines: 文字列のリスト → (番号付き本文, ip_map, 使った行)"""
+    ip_map = {} if redact_ips else None
+    picked = [str(x).rstrip() for x in lines if str(x).strip()][:max_lines]
+    text = '\n'.join(redact(f'[{i}] {line}', ip_map) for i, line in enumerate(picked))
+    return text, ip_map or {}, picked
+
+
+def explain_ja(lines, env=None, ask=None, max_lines=200, redact_ips=None, dry_run=False):
+    """ログ行を AI で日本語にする。AI が設定されていなければ AINotConfigured(送る予定の本文つき)を投げる"""
+    cfg = provider_config(env)
+    if redact_ips is None:
+        redact_ips = cfg['cloud'] and (env or os.environ).get('NIRVANA_AI_REDACT_IPS', '1') != '0'
+    text, ip_map, picked = build_explain_text(lines, max_lines, redact_ips)
+    preview = {'provider': cfg['provider'], 'model': cfg['model'], 'system': EXPLAIN_SYSTEM,
+               'schema': EXPLAIN_SCHEMA, 'user': text, 'lines': len(picked), 'redacted_ips': len(ip_map)}
+    if dry_run:
+        return {'dry_run': True, 'request': preview}
+    if cfg['provider'] == 'rules' and ask is None:
+        err = AINotConfigured('AI が設定されていないため日本語化できません'
+                              '(ANTHROPIC_API_KEY / NIRVANA_AI_KEY・GROQ_API_KEY / OLLAMA_URL のどれかを設定してください)')
+        err.request = preview
+        raise err
+    raw, model = (ask or ASK[cfg['provider']])(cfg, text, system=EXPLAIN_SYSTEM, schema=EXPLAIN_SCHEMA)
+    by_idx = {}
+    for it in (raw.get('items') or []):
+        try:
+            by_idx[int(it.get('index'))] = it
+        except (TypeError, ValueError):
+            continue
+    items = []
+    for i, line in enumerate(picked):
+        it = by_idx.get(i, {})
+        items.append({'line': line, 'ja': restore_ips(str(it.get('ja', '')), ip_map),
+                      'meaning': restore_ips(str(it.get('meaning', '')), ip_map),
+                      'level': it.get('level') if it.get('level') in ('異常', '注意', '情報') else '情報',
+                      'missing': i not in by_idx})
+    return {'provider': cfg['provider'], 'model': model, 'overview': restore_ips(str(raw.get('overview', '')), ip_map)[:2000],
+            'items': items, 'redacted_ips': len(ip_map)}

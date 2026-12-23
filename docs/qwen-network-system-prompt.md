@@ -59,6 +59,8 @@ ollama create qwen2.5-netops -f Modelfile.netops
 `{"model": "qwen2.5-netops", ...}` は、システムプロンプトを毎回渡さなくても
 上記のネットワーク専用チューニングが自動的に効く。
 
+注意: この Modelfile は独自の TEMPLATE を書いているため、ツール呼び出し(MCP など)には使えない。containerlab のラボを MCP で操作するときは、TEMPLATE を書かずに `FROM qwen3:8b` + SYSTEM で作る([ollama-local-llm-command-lab.md](ollama-local-llm-command-lab.md) の 3 章)。
+
 ## 3. このリポジトリのAIツールから使う場合
 
 `tools/syslog_ai_monitor.py` / `tools/oscap_ai_advisor.py` /

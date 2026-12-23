@@ -1,0 +1,30 @@
+# gnmic: s1 (SR Linux) を gNMI で購読し、Prometheus 形式で :9804/metrics に出す
+username: admin
+password: NokiaSrl1!
+skip-verify: true
+encoding: json_ietf
+targets:
+  172.30.40.11:57400:
+    name: s1
+subscriptions:
+  srl_if:
+    paths:
+      - /interface[name=ethernet-1/*]/statistics
+      - /interface[name=ethernet-1/*]/oper-state
+    mode: stream
+    stream-mode: sample
+    sample-interval: 10s
+  srl_bgp:
+    paths:
+      - /network-instance[name=default]/protocols/bgp/neighbor[peer-address=*]/session-state
+    mode: stream
+    stream-mode: sample
+    sample-interval: 10s
+outputs:
+  prom:
+    type: prometheus
+    listen: :9804
+    path: /metrics
+    metric-prefix: gnmic
+    # session-state のような文字の値はラベルにして、値を 1 にする
+    strings-as-labels: true

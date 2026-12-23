@@ -137,11 +137,11 @@ def show_login(device_id, state):
         nfail = len(_failures[device_id])
     lines = ['     A default login delay of 1 seconds is applied.',
              '     No Quiet-Mode access list has been configured.', '',
-             f"     Router enabled to watch for login Attacks.",
+             "     Router enabled to watch for login Attacks.",
              f"     If more than {cfg['attempts']} login failures occur in {cfg['within']} seconds or less,",
              f"     logins will be disabled for {cfg['block_for']} seconds.", '']
     if left:
-        lines.append(f'     Router presently in Quiet-Mode.')
+        lines.append('     Router presently in Quiet-Mode.')
         lines.append(f'     Will remain in Quiet-Mode for {left} seconds.')
         lines.append('     Denying logins from all sources.')
     else:

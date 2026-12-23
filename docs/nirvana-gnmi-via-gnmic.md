@@ -164,7 +164,7 @@ uutils の `tail` が `-20` を受け付けない点を直した。**実機の W
 
   ![実機 3650 のローカル LLM(qwen2.5:7b)による AI ログ解析](images/nirvana-real-3650-syslog-ai-ollama.jpg)
 
-紹介資料 `docs/nirvana-introduction-v2.pptx` に、この6枚のスライド(当時の10〜15枚目。いまは 8・10〜11・13〜15枚目)を足し、取り込み方の表の NetFlow を
+紹介資料 `docs/slides/nirvana-introduction-v2.pptx` に、この6枚のスライド(当時の10〜15枚目。いまは 8・10〜11・13〜15枚目)を足し、取り込み方の表の NetFlow を
 「v5・v9・IPFIX」に直した。
 
 紹介資料 v2 の 9 枚目に「gNMI とは」を足した(2026-11-27): 4 つの操作(Capabilities / Get / Set / Subscribe)と、このラボ・実機で試した結果、SNMP との違い(取り方・通信・値の名前)、実機 3650(16.12)の癖。以降のページは 1 枚ずつ後ろにずれた。

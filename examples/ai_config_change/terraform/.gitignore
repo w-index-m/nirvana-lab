@@ -1,0 +1,7 @@
+# Terraform の作業ファイルと state はリポジトリに入れない
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log

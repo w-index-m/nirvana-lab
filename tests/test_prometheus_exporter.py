@@ -64,7 +64,7 @@ def test_metric_samples_are_grouped_by_name_not_interleaved():
 
 
 def test_parses_with_prometheus_client_into_expected_families():
-    prometheus_client = pytest.importorskip('prometheus_client')
+    pytest.importorskip('prometheus_client')
     from prometheus_client.parser import text_string_to_metric_families
     text = build_metrics_text(_sample_dashboard())
     families = {f.name: f for f in text_string_to_metric_families(text)}

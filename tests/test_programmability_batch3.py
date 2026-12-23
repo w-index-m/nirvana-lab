@@ -417,3 +417,61 @@ def test_running_config_emits_openflow():
     assert ('  controller ipv4 192.168.0.91 port 6653 vrf Mgmt-vrf '
             'security none') in out
     assert '  datapath-id 0xabcdef1234' in out
+
+
+# ── ISR / C1100（C1111X 等）: VirtualPortGroup 経由の app-vnic gateway ──
+def _apphost_isr(dev='t-apphost-isr'):
+    app_module.device_sessions.pop(dev, None)
+    app_hosting_engine.apps.pop(dev, None)
+    app_hosting_engine.iox.pop(dev, None)
+    client.post('/api/device', json={'id': dev, 'type': 'cisco',
+                                     'hostname': 'C1111X'})
+    _run(dev, ['configure terminal', 'iox',
+               'interface VirtualPortGroup0',
+               'ip address 192.168.35.1 255.255.255.0', 'exit',
+               'app-hosting appid zbxagent',
+               'app-vnic gateway0 virtualportgroup 0 guest-interface 0',
+               'guest-ipaddress 192.168.35.2 netmask 255.255.255.0',
+               'app-default-gateway 192.168.35.1 guest-interface 0',
+               'app-resource docker',
+               'run-opts 1 "-e ZBX_SERVER_HOST=10.0.0.10"',
+               'app-resource profile custom',
+               'cpu 1000', 'memory 256', 'vcpu 1',
+               'name-server0 8.8.8.8',
+               'end'])
+    return dev
+
+
+def test_isr_gateway_vnic_detail():
+    dev = _apphost_isr()
+    _cli(dev, f'app-hosting install appid zbxagent package {PKG}')
+    _cli(dev, 'app-hosting activate appid zbxagent')
+    assert 'RUNNING' in _cli(dev, 'app-hosting start appid zbxagent')
+    out = _cli(dev, 'show app-hosting detail appid zbxagent')
+    assert 'IPv4 address        : 192.168.35.2' in out
+    assert 'Network name        : VPG0' in out
+    assert 'Memory               : 256 MB' in out
+    assert 'ZBX_SERVER_HOST=10.0.0.10' in out
+
+
+def test_isr_gateway_vnic_running_config():
+    dev = _apphost_isr('t-apphost-isr-rc')
+    out = _cli(dev, 'show running-config')
+    assert 'app-vnic gateway0 virtualportgroup 0 guest-interface 0' in out
+    assert 'guest-ipaddress 192.168.35.2 netmask 255.255.255.0' in out
+    assert 'app-default-gateway 192.168.35.1 guest-interface 0' in out
+    assert 'run-opts 1 "-e ZBX_SERVER_HOST=10.0.0.10"' in out
+    assert 'interface VirtualPortGroup0' in out
+
+
+def test_isr_submode_prompt_and_exit():
+    dev = 't-apphost-isr-mode'
+    app_module.device_sessions.pop(dev, None)
+    app_hosting_engine.apps.pop(dev, None)
+    client.post('/api/device', json={'id': dev, 'type': 'cisco',
+                                     'hostname': 'C1111X'})
+    _run(dev, ['configure terminal', 'app-hosting appid a1',
+               'app-vnic gateway0 virtualportgroup 0 guest-interface 0'])
+    assert app_module.device_sessions[dev].mode == 'config-app-hosting-gateway'
+    _cli(dev, 'exit')
+    assert app_module.device_sessions[dev].mode == 'config-app-hosting'

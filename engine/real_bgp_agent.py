@@ -223,6 +223,7 @@ class BgpSessionHandler:
         self.peer_key = self.peer_addr[0] if self.peer_addr else 'external'
         self.peer_as = None
         self.as4 = False
+        self.peer_router_id = ''
         self.hold = LOCAL_HOLD_TIME
         self.advertised: Dict[Tuple[str, int], tuple] = {}
         self._tasks = []
@@ -257,6 +258,7 @@ class BgpSessionHandler:
                     op = _parse_open(body)
                     if op:
                         self.peer_as = op['as']
+                        self.peer_router_id = op['router_id']
                     nbrs = self._configured_neighbors()
                     if nbrs:
                         expected = nbrs.get(self.peer_key)
@@ -393,6 +395,8 @@ class BgpSessionHandler:
             sessions[self.peer_key] = sess
         if self.peer_as:
             sess.remote_as = self.peer_as
+        if self.peer_router_id:
+            sess.remote_router_id = self.peer_router_id
         sess.state = state
         if state == 'Established' and not sess.uptime:
             sess.uptime = _time.time()

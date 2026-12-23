@@ -211,3 +211,43 @@ class TestRestconfDashboardApi:
         entry = next(d for d in r.json()['devices'] if d['device_id'] == 'rc-dash-4')
         assert len(entry['history']) >= 3
         assert {'t', 'up', 'down', 'cpu', 'bytes', 'icmp_total'} == set(entry['history'][0].keys())
+
+
+class TestRestconfPutFields:
+    """PUT で description と IPv4 アドレスも変わること(以前は 204 を返して無視していた)"""
+    URL = '/restconf/{d}/data/ietf-interfaces:interfaces/interface=GigabitEthernet0/1'
+
+    def test_put_changes_description_and_ip(self):
+        _dev('rc-p1')
+        _run('rc-p1', RESTCONF_SETUP)
+        r = client.put(self.URL.format(d='rc-p1'), json={'ietf-interfaces:interface': {
+            'name': 'GigabitEthernet0/1', 'description': 'set-by-RESTCONF', 'enabled': True,
+            'ietf-ip:ipv4': {'address': [{'ip': '10.91.0.1', 'netmask': '255.255.255.0'}]}}})
+        assert r.status_code == 204
+        got = client.get(self.URL.format(d='rc-p1')).json()['ietf-interfaces:interface']
+        assert got['description'] == 'set-by-RESTCONF'
+        assert got['ietf-ip:ipv4']['address'][0] == {'ip': '10.91.0.1', 'netmask': '255.255.255.0'}
+        rc = _cli('rc-p1', 'show running-config')
+        assert ' description set-by-RESTCONF' in rc and ' ip address 10.91.0.1 255.255.255.0' in rc
+
+    def test_put_only_changes_given_fields(self):
+        _dev('rc-p2')
+        _run('rc-p2', RESTCONF_SETUP)
+        client.put(self.URL.format(d='rc-p2'), json={'ietf-interfaces:interface': {'description': 'keep-me'}})
+        before = client.get(self.URL.format(d='rc-p2')).json()['ietf-interfaces:interface']
+        client.put(self.URL.format(d='rc-p2'), json={'ietf-interfaces:interface': {'enabled': False}})
+        after = client.get(self.URL.format(d='rc-p2')).json()['ietf-interfaces:interface']
+        assert after['description'] == 'keep-me' and after['enabled'] is False
+        assert after.get('ietf-ip:ipv4') == before.get('ietf-ip:ipv4')
+
+    def test_put_rejects_name_mismatch_and_bad_ip(self):
+        _dev('rc-p3')
+        _run('rc-p3', RESTCONF_SETUP)
+        r = client.put(self.URL.format(d='rc-p3'), json={'ietf-interfaces:interface': {
+            'name': 'GigabitEthernet0/2', 'description': 'x'}})
+        assert r.status_code == 400
+        r = client.put(self.URL.format(d='rc-p3'), json={'ietf-interfaces:interface': {
+            'ietf-ip:ipv4': {'address': [{'ip': '10.1.1.999', 'netmask': '255.255.255.0'}]}}})
+        assert r.status_code == 400
+        got = client.get(self.URL.format(d='rc-p3')).json()['ietf-interfaces:interface']
+        assert got.get('description') != 'x'

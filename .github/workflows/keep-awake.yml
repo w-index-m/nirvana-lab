@@ -1,0 +1,41 @@
+# Render の無料プランは、15分アクセスが無いとスリープし、次に開く時に約1分かかる。
+# 10分おきに /api/health を叩いて起こしておく(読むだけで、何も変えない)。
+#
+# 注意:
+# - Render の無料枠はワークスペースで月750時間を全無料サービスで分け合う。
+#   このサービスを常に起こしておくと月に約720〜744時間使うので、
+#   同じワークスペースに他の無料サービスがあると枠を使い切り、月末まで全部止まることがある。
+# - GitHub の定期実行は混雑時に遅れることがあり、その時はスリープすることもある。
+# - 公開リポジトリでは、60日間コミットが無いと GitHub が定期実行を自動で止める。
+#
+# 止め方: リポジトリの Settings → Secrets and variables → Actions → Variables で
+#   KEEP_AWAKE_DISABLED = true を作る(このファイルを消しても止まる)。
+# 別の URL を起こす時は KEEP_AWAKE_URL に入れる(既定: 公開中の Render の URL)。
+name: keep-awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    if: vars.KEEP_AWAKE_DISABLED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping health endpoint
+        env:
+          TARGET: ${{ vars.KEEP_AWAKE_URL || 'https://network-lab-emulator.onrender.com' }}
+        run: |
+          url="${TARGET%/}/api/health"
+          # スリープからの復帰に約1分かかるので、待ち時間は長めにして数回だけ試す
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 "$url" || echo 000)
+            echo "try $i: HTTP $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 15
+          done
+          echo "::warning::health check did not return 200"

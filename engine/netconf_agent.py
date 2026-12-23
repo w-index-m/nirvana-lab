@@ -486,8 +486,10 @@ def handle_rpc(state, rpc_xml: str, on_change=None, user: str = '') -> str:
         if on_change:
             try:
                 on_change()
-            except Exception:
-                pass
+            except Exception:  # noqa: BLE001
+                # 設定は反映済みなので ok を返すが、後続処理の失敗は記録する
+                logging.getLogger(__name__).exception(
+                    'NETCONF edit-config on_change callback failed')
         return (f'<rpc-reply xmlns="{NS["nc"]}" message-id="{msg_id}">'
                 f'<ok/></rpc-reply>')
 

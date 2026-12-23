@@ -11,7 +11,7 @@
 - 単体版(実機向け): `cyber-view-standalone/` にあります。既存の監視から読み込みます。
 - 監視スタック一式: `iac/nirvana-monitoring/` にあります。`./deploy.sh up` で、ヴァルハラ・Loki・snmp_exporter・ニルヴァーナをまとめて立てます。
 
-PowerPoint 版: [nirvana-introduction.pptx](nirvana-introduction.pptx)
+PowerPoint 版: [nirvana-introduction-v2.pptx](slides/nirvana-introduction-v2.pptx)
 
 ---
 

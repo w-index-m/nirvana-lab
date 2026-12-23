@@ -42,7 +42,7 @@ def _wait_connect(addr, timeout=3.0):
     last_err = None
     while time.time() < deadline:
         try:
-            with socket.create_connection(addr, timeout=1) as s:
+            with socket.create_connection(addr, timeout=1):
                 return True
         except OSError as e:
             last_err = e
