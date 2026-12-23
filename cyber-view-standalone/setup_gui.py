@@ -36,7 +36,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 QUICKSTART = HERE / 'gnmi-quickstart.sh'
 STATE_DIR = Path(os.environ.get('NIRVANA_SETUP_DIR', Path.home() / '.nirvana-gnmi'))
-GUI_VERSION = '27'
+GUI_VERSION = '28'
 NETFLOW_PORT = 2055
 SFLOW_PORT = 6343
 SYSLOG_PORT = int(os.environ.get('NIRVANA_SYSLOG_PORT', '514'))
@@ -285,6 +285,7 @@ KNOWN_SECRETS = [
     ('NIRVANA_AI_PROVIDER', 'AI ログ解析で使うもの(ollama など)'),
     ('OLLAMA_URL', 'Ollama の URL(既定 http://localhost:11434。「AI に次の手を聞く」もこれを使う)'),
     ('OLLAMA_MODEL', 'Ollama のモデル名(例 qwen2.5:7b。空なら入っているものの先頭)'),
+    ('NIRVANA_EDGE_URLS', 'エッジ監視で見るサイト(カンマ区切り。例 会社サイト|https://www.example.com/)'),
     ('CLOUDFLARE_API_TOKEN', 'Cloudflare Radar のトークン(WORLD)'),
 ]
 _KEY_RE = re.compile(r'^[A-Z][A-Z0-9_]*$')
@@ -483,6 +484,41 @@ def _config_devices():
     except Exception:  # noqa: BLE001
         return []
     return [d for d in cfg.get('devices') or [] if d.get('snmp', True) is not False and d.get('type') != 'pc']
+
+
+def edge_check():
+    """nirvana.env の NIRVANA_EDGE_URLS のサイトへ1回ずつつなぐ。(ok, ログ)"""
+    from cvs import edge_watch as E
+    try:
+        ts = [E.check_target(t) for t in E.parse_targets(load_secrets().get('NIRVANA_EDGE_URLS', ''))]
+    except ValueError as e:
+        return False, str(e)
+    if not ts:
+        return False, '「つなぎ先」タブの「エッジ監視(CDN)」にサイトの URL を入れて保存してください'
+    if len(ts) > E.MAX_TARGETS:
+        return False, f'宛先は {E.MAX_TARGETS} 件までです(今 {len(ts)} 件)'
+    lines, ok = [], True
+    for t in ts:
+        r = E.probe(t['url'], timeout=8)
+        ok = ok and bool(r['status'])
+        lines.append(E.summary_line(t['name'], r))
+        if t['origin']:
+            o = E.probe(t['url'], origin=t['origin'], timeout=8)
+            lines.append(f"   オリジン {t['origin']}: " + (f"HTTP {o['status']}、{o['ttfb_ms']:.0f}ms" if o['status'] else o['error']))
+    return ok, '\n'.join(lines + ['', 'ニルヴァーナを起動し直すと、画面の EDGE に出ます'])
+
+
+def edge_add_cloud():
+    """AWS のリージョンまでの遅延を見る宛先を、今の一覧に足す(入っているものは足さない)"""
+    from cvs import edge_watch as E
+    ts = E.parse_targets(load_secrets().get('NIRVANA_EDGE_URLS', ''))
+    new = [c for c in E.CLOUD_TARGETS if c['url'] not in {t['url'] for t in ts}]
+    if not new:
+        return True, 'クラウドの宛先は、もう入っています'
+    if len(ts) + len(new) > E.MAX_TARGETS:
+        return False, f'宛先は {E.MAX_TARGETS} 件までなので足せませんでした(今 {len(ts)} 件)'
+    save_secrets({'NIRVANA_EDGE_URLS': E.target_text(ts + new).replace('\n', ',')})
+    return True, '足しました: ' + '、'.join(c['name'] for c in new) + '\nニルヴァーナを起動し直すと測り始めます。1 週間ぶんの履歴は、画面の EDGE の「履歴」で見られます'
 
 
 def librenms_check(now=None):
@@ -1775,11 +1811,12 @@ Windows にサインインしたら、前回の設定で全部を自動で起動
 <script>
 const $=id=>document.getElementById(id);
 const NL=String.fromCharCode(10);
-const TEXT_KEYS=['ZABBIX_URL','LIBRENMS_URL','NIRVANA_AI_PROVIDER','OLLAMA_URL','OLLAMA_MODEL'];
+const TEXT_KEYS=['ZABBIX_URL','LIBRENMS_URL','NIRVANA_AI_PROVIDER','OLLAMA_URL','OLLAMA_MODEL','NIRVANA_EDGE_URLS'];
 const KEY_GROUPS=[
  {id:'zbx',title:'Zabbix',hint:'今の Zabbix を読む(アドオン)。トークンは Zabbix の「ユーザー設定 → API トークン」で作ります',keys:['ZABBIX_URL','ZABBIX_TOKEN'],check:'zcheck',checkLabel:'Zabbix につながるか試す',lab:'zabbix'},
  {id:'lnms',title:'LibreNMS',hint:'今の LibreNMS を読む(アドオン)。トークンは LibreNMS の「API Settings」で作ります(読み取りだけの利用者で可)',keys:['LIBRENMS_URL','LIBRENMS_TOKEN'],check:'lcheck',checkLabel:'LibreNMS につながるか試す',lab:'librenms'},
  {id:'ai',title:'AI ログ解析',hint:'ログを AI でまとめる。使うものを 1 つ(ollama ならキーは要りません)。結果の欄の「AI(ローカル)に次の手を聞く」は Ollama だけを使います',keys:['NIRVANA_AI_PROVIDER','OLLAMA_URL','OLLAMA_MODEL','ANTHROPIC_API_KEY','GROQ_API_KEY'],ai:true},
+ {id:'edge',title:'エッジ監視(CDN)',hint:'Akamai・Cloudflare などの向こうにある公開サイトへ、この PC から定期的につないで見ます(画面の EDGE)。「名前|URL」をカンマで並べます。CDN を通さない本体(オリジン)の IP が分かれば「名前|URL|IP」と書くと、どちら側の問題かも分かります。クラウドまでの遅延も同じ所で見られ、履歴は 1 週間残ります。保存したら、ニルヴァーナを起動し直してください',keys:['NIRVANA_EDGE_URLS'],check:'echeck',checkLabel:'サイトにつながるか試す',cloud:true},
  {id:'etc',title:'そのほか',hint:'',keys:['NIRVANA_SNMP_COMMUNITY','CLOUDFLARE_API_TOKEN']}];
 // 検証用の監視ソフト(ボタンで docker に立てる)。sfx は画面の部品の id の後ろに付ける
 const LABK={librenms:{name:'LibreNMS',sfx:'',time:'10 分ほど',urlKey:'LIBRENMS_URL',
@@ -1850,7 +1887,7 @@ async function refresh(){
       <input id="sk_${k.key}" type="${TEXT_KEYS.includes(k.key)?'text':'password'}" autocomplete="off" placeholder="変えないなら空のまま"><button class="small" data-rm="${k.key}" title="この値を消す">消す</button>`};
     const grp=g=>{const ks=g.keys.map(x=>byKey[x]).filter(Boolean);if(!ks.length)return'';
       return `<div class="grp" data-g="${g.id}"><h3>${g.title}</h3><p class="hint">${g.hint}</p><div class="sk">${ks.map(field).join('')}</div>
-      <div class="row" style="margin-top:8px"><button data-act="save">保存</button>${g.check?`<button data-act="${g.check}">${g.checkLabel}</button>`:''}${g.ai?'<button data-act="aiprep" title="Ollama が動いているか確かめ、モデルが無ければ取ってきて、試しに 1 回聞きます">AI(ローカル)の準備</button><button data-act="aieval" title="よくある失敗 6 件で、AI が合うボタンを出すか試します">AI の答えを試す</button>':''}</div>${g.lab?labHtml(g.lab):''}</div>`};
+      <div class="row" style="margin-top:8px"><button data-act="save">保存</button>${g.check?`<button data-act="${g.check}">${g.checkLabel}</button>`:''}${g.cloud?'<button data-act="ecloud" title="AWS の東京・大阪・シンガポール・バージニアまでの遅延を見る宛先を、今の一覧に足します">クラウド(AWS)の宛先を足す</button>':''}${g.ai?'<button data-act="aiprep" title="Ollama が動いているか確かめ、モデルが無ければ取ってきて、試しに 1 回聞きます">AI(ローカル)の準備</button><button data-act="aieval" title="よくある失敗 6 件で、AI が合うボタンを出すか試します">AI の答えを試す</button>':''}</div>${g.lab?labHtml(g.lab):''}</div>`};
     let h=KEY_GROUPS.map(grp).join('');const rest=s.secrets.known.filter(k=>!done.has(k.key));
     if(rest.length)h+=grp({id:'etc2',title:'そのほか',hint:'',keys:rest.map(k=>k.key)});
     if(s.secrets.others.length)h+=`<p class="hint">ほかに入っているもの: ${s.secrets.others.map(esc).join(', ')}</p>`;
@@ -1891,7 +1928,7 @@ async function saveKeys(scope){const set={};for(const i of scope.querySelectorAl
   if(!Object.keys(set).length){say('入れた値がありません(変えない欄は空のままで構いません)');return}
   const r=await post('/api/secrets',{set});say(r.log);if(r.ok)for(const i of scope.querySelectorAll('input'))i.value='';refresh()}
 $('ssave').onclick=()=>saveKeys($('sk'));
-const CHECKS={zcheck:['Zabbix につないでいます…','/api/zabbix_check'],lcheck:['LibreNMS につないでいます…','/api/librenms_check']};
+const CHECKS={zcheck:['Zabbix につないでいます…','/api/zabbix_check'],lcheck:['LibreNMS につないでいます…','/api/librenms_check'],echeck:['サイトにつないでいます…','/api/edge_check'],ecloud:['足しています…','/api/edge_cloud']};
 $('sk').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.rm){const k=b.dataset.rm;const lb=(b.closest('.sk')||document).querySelector('label[for=sk_'+k+']');
     if(!confirm('「'+(lb?lb.firstChild.textContent.trim():k)+'」を消しますか?'))return;
@@ -2154,6 +2191,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(start_ai_help(body), ensure_ascii=False))
         if self.path == '/api/librenms_lab':
             return self._send(200, json.dumps(start_librenms_lab(body), ensure_ascii=False))
+        if self.path == '/api/edge_cloud':
+            ok, log = edge_add_cloud()
+            return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
+        if self.path == '/api/edge_check':
+            ok, log = edge_check()
+            return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
         if self.path == '/api/zabbix_check':
             ok, log = zabbix_check()
             return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))

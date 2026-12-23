@@ -1120,9 +1120,12 @@ async def lifespan(app: FastAPI):
     _sensors_init()
     response_task = asyncio.create_task(_response_auto_loop())
     wan_task = asyncio.create_task(_wan_loop())
+    _edge_init()
     yield
     response_task.cancel()
     wan_task.cancel()
+    from engine.edge_watch import watch as _edge_w
+    _edge_w.stop()
     try:
         from engine.darknet import darknet as _dn
         if _dn.sensor:
@@ -11034,6 +11037,11 @@ async def traffic_health(window: int = 300):
                              + [f"{x['host']}: {x['msg'][:90]}" for x in (err + warn)[-4:]])[:5],
                  'flaps': len(flaps)})
 
+    from engine.edge_watch import watch as _edge_w
+    edge = _edge_w.health()
+    if edge:                    # エッジ監視(CDN)。宛先が無ければ観点ごと出さない
+        cats.append(edge)
+
     overall = max((c['state'] for c in cats), key=lambda v: rank[v])
     return {'overall': overall, 'categories': cats, 'window': window, 'now': now,
             'sources': {'metrics': 'prometheus' if os.environ.get('PROMETHEUS_URL', '').strip() else 'internal',
@@ -12293,6 +12301,60 @@ async def _wan_loop():
         except Exception as e:  # noqa: BLE001
             print(f"[wan] {e}")
         await asyncio.sleep(WAN_INTERVAL)
+
+
+# ── エッジ監視(CDN、/cyber-view の EDGE) ──
+def _edge_init():
+    """NETLAB_EDGE_URLS(「名前|URL|オリジン」のカンマ区切り)があれば最初から測る。画面からも入れられる"""
+    from engine.edge_watch import watch, parse_targets
+    from engine.route_watch import watcher as _rw
+    watch.fire = lambda rule, key, name, detail, now: _flow_recorder.external_alert(rule, key, name, None, detail, now=now)
+    watch.note = lambda name, text, now: _rw.note(name, name, 'edge_ok', text, code='EDGE', now=now)
+    from engine.latency_history import LatencyHistory
+    watch.history = LatencyHistory(os.environ.get('NETLAB_LATENCY_DB') or Path(__file__).parent / 'latency_history.db')
+    try:
+        watch.set_targets(parse_targets(os.environ.get('NETLAB_EDGE_URLS', '')))
+    except ValueError as e:
+        print(f'[edge] NETLAB_EDGE_URLS: {e}')
+    if watch.targets:
+        watch.start()
+
+
+@app.get("/api/edge")
+async def edge_state():
+    """エッジ監視: 宛先ごとの応答時間の内訳・CDN と拠点・キャッシュ・証明書"""
+    from engine.edge_watch import watch, target_text, CLOUD_TARGETS
+    return {**watch.snapshot(), 'can_config': True, 'text': watch.text(), 'cloud': target_text(CLOUD_TARGETS)}
+
+
+@app.post("/api/edge/config")
+async def edge_config(request: Request):
+    """{"text": "名前|URL|オリジン, …"} — 測る宛先を決める(空なら止める)。社内のアドレスは既定で断る"""
+    from engine.edge_watch import watch, parse_targets, target_text, CLOUD_TARGETS
+    body = await request.json()
+    try:
+        watch.set_targets(parse_targets(str(body.get('text') or '')[:4000]))
+    except ValueError as e:
+        return JSONResponse({'error': str(e)}, status_code=400)
+    if watch.targets:
+        watch.start()
+    else:
+        watch.stop()
+    return {**watch.snapshot(), 'can_config': True, 'text': watch.text(), 'cloud': target_text(CLOUD_TARGETS)}
+
+
+@app.get("/api/latency/history")
+async def latency_history(hours: float = 168):
+    """遅延の履歴(1時間〜8日)。回線チェック(WAN)はラボでは再現値なので残さない"""
+    from engine.edge_watch import watch
+    from engine.latency_history import view
+    return await asyncio.to_thread(view, watch.history, watch.history_targets(), hours)
+
+
+@app.post("/api/edge/run")
+async def edge_run():
+    from engine.edge_watch import watch
+    return {'ok': bool(watch.targets) and watch.request_run()}
 
 
 # ── ネクサス(複数拠点の横断分析) ──

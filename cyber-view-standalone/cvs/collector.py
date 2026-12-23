@@ -858,6 +858,9 @@ class Collector:
                          'summary': f'{ok_n}/{len(probes)} 正常' + (f' ・ 問題 {len(iss)}件' if iss else ''),
                          'details': [f"{p['name']}: {t}" for p, _lv, t in
                                      sorted(iss, key=lambda x: x[1] != 'crit')][:5]})
+        edge = self.sec.edge.health()
+        if edge:                    # エッジ監視(CDN)。宛先が無ければ観点ごと出さない
+            cats.append(edge)
         overall = max((c['state'] for c in cats), key=lambda v: rank[v])
         metrics = '+'.join(snap['sources_used']) or ('prometheus' if self.prom else 'zabbix' if self.zbx
                                                      else 'librenms' if self.lnms else 'none')

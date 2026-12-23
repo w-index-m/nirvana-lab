@@ -183,6 +183,28 @@ def create_app(cfg, start_collector=True):
         return {'cpes': [], 'bas': [], 'paths': col.sec.wan.snapshot(), 'thresholds': {'rtt_ms': RTT_HIGH, 'loss': LOSS_HIGH},
                 'interval': col.sec.probe_interval, 'simulated': False}
 
+    @app.get('/api/edge')
+    def edge(x_session_token: str = Header(None)):
+        """エッジ監視(sources.edge / NIRVANA_EDGE_URLS のサイトへの本物の HTTP(S))"""
+        check(x_session_token)
+        if not col.sec.edge.targets:
+            raise HTTPException(404, 'sources.edge が未設定')
+        return {**col.sec.edge.snapshot(), 'can_config': False}
+
+    @app.get('/api/latency/history')
+    def latency_history(hours: float = 168, x_session_token: str = Header(None)):
+        """遅延の履歴(エッジ・クラウド・回線チェック。1時間〜8日)"""
+        check(x_session_token)
+        if not col.sec.history:
+            raise HTTPException(404, 'sources.edge / sources.wan_probe が未設定')
+        from cvs.latency_history import view
+        return view(col.sec.history, col.sec.history_targets(), hours)
+
+    @app.post('/api/edge/run')
+    def edge_run(x_session_token: str = Header(None)):
+        check(x_session_token)
+        return {'ok': bool(col.sec.edge.targets) and col.sec.edge.request_run()}
+
     @app.get('/api/traffic/health')
     def health(window: int = 300, x_session_token: str = Header(None)):
         check(x_session_token)

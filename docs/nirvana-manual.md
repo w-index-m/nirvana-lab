@@ -168,6 +168,7 @@ snmp-server community <community> RO
 | **Zabbix** | URL(例 `http://192.168.1.60/api_jsonrpc.php`)とトークン | Zabbix の「ユーザー設定 → API トークン」 |
 | **LibreNMS** | URL(例 `http://192.168.1.50`)とトークン | LibreNMS の「API Settings」(読み取りだけの利用者で可) |
 | **AI ログ解析** | 使うもの(例 `ollama`)と、使うなら API キー | 各サービスの画面 |
+| **エッジ監視(CDN)** | 見たい公開サイト。`名前｜URL` をカンマで並べる(区切りは半角の縦棒)。保存したらニルヴァーナを起動し直す | 作るものはありません。「サイトにつながるか試す」で確かめられます |
 | **そのほか** | 自動起動で使う SNMP community、WORLD 画面のトークン | — |
 
 1. 欄に入れて、そのまとまりの「**保存**」を押します。入れた値は画面に出ず、「**設定済み**」とだけ表示されます。
@@ -303,6 +304,7 @@ gnmic・Prometheus・snmp_exporter・Loki・Grafana は、まとめて動きま�
 | AI | ログを AI でまとめた説明(AI ログ解析を設定したとき) |
 | BOARD / EXPLORE | 時系列のグラフ |
 | OSPF・WAN・DARKNET・WORLD など | 経路・回線・不審な通信・外部とのつながり |
+| EDGE | CDN(Akamai・Cloudflare など)の向こうの公開サイトの応答時間・拠点・キャッシュ・証明書。[詳しい説明](edge-watch.md) |
 
 ---
 

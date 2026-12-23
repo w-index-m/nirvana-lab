@@ -234,7 +234,8 @@
   #atkpanel .tl span { color: #ff9a3d; }
   @media (max-width: 640px) { #atkpanel { max-height: 34vh; } }
   /* WAN モード(回線チェック): CPE ⇄ フレッツ網の出口、経路ごとの遅延・ロス */
-  body.wan #linkbar, body.wan #linkpanel, body.wan #ospfbar, body.wan #darkbar, body.wan #darkpanel, body.wan #atkpanel { display: none !important; }
+  body.wan #linkbar, body.wan #linkpanel, body.wan #ospfbar, body.wan #darkbar, body.wan #darkpanel, body.wan #atkpanel,
+  body.edge #linkbar, body.edge #linkpanel, body.edge #ospfbar, body.edge #darkbar, body.edge #darkpanel, body.edge #atkpanel { display: none !important; }
   #wanpanel { top: 120px; right: 88px; width: min(380px, 44vw); max-height: calc(100vh - 150px); overflow: auto; display: none; font-size: 12px; }
   body.wan #wanpanel { display: block; }
   #wanpanel .box { background: var(--panel); border: 1px solid var(--line); padding: 8px; margin-bottom: 8px; }
@@ -242,6 +243,31 @@
   #wanpanel .row { color: var(--ink); font-family: monospace; font-size: 11px; margin: 2px 0; }
   #wanpanel .ok { color: #5dffa8; } #wanpanel .warn { color: #ffab2e; } #wanpanel .bad { color: #ff3b4e; }
   #wanpanel canvas { width: 100%; height: 34px; display: block; margin-top: 3px; position: static; }
+  /* EDGE モード(エッジ監視): この場所 → CDN のエッジ → オリジン */
+  #edgepanel { top: 120px; right: 88px; width: min(380px, 44vw); max-height: calc(100vh - 150px); overflow: auto; display: none; font-size: 12px; }
+  body.edge #edgepanel { display: block; }
+  #edgepanel .box { background: var(--panel); border: 1px solid var(--line); padding: 8px; margin-bottom: 8px; }
+  #edgepanel h4 { margin: 0 0 4px; color: #fff; font-size: 12px; letter-spacing: .08em; display: flex; justify-content: space-between; }
+  #edgepanel .row { color: var(--ink); font-family: monospace; font-size: 11px; margin: 2px 0; }
+  #edgepanel .ok { color: #5dffa8; } #edgepanel .warn { color: #ffab2e; } #edgepanel .bad { color: #ff3b4e; }
+  #edgepanel canvas { width: 100%; height: 34px; display: block; margin-top: 3px; position: static; }
+  #edgepanel .bar { display: flex; height: 7px; margin: 4px 0 3px; background: rgba(255,255,255,.07); } #edgepanel .bar i { display: block; height: 100%; min-width: 1px; }
+  #edgepanel .key i { display: inline-block; width: 8px; height: 8px; margin: 0 3px 0 7px; } #edgepanel .key i:first-child { margin-left: 0; }
+  #edgepanel .dim { color: var(--dim); }
+  #edgepanel textarea { width: 100%; height: 58px; box-sizing: border-box; background: rgba(0,0,0,.35); color: var(--ink); border: 1px solid var(--line); font: 11px monospace; }
+  #edgepanel button { background: rgba(51,214,255,.12); color: #fff; border: 1px solid var(--line); padding: 4px 9px; margin: 5px 6px 0 0; cursor: pointer; font-size: 11px; }
+  /* 遅延の履歴(1時間〜1週間) */
+  #lathist { position: fixed; inset: 64px 24px 24px; z-index: 60; display: none; overflow: auto; background: rgba(4,10,24,.97); border: 1px solid var(--line); padding: 14px 18px; font-size: 12px; color: var(--ink); }
+  #lathist.open { display: block; }
+  #lathist .hd { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; position: sticky; top: -14px; background: rgba(4,10,24,.97); padding: 8px 0; z-index: 2; }
+  #lathist .hd h3 { margin: 0 14px 0 0; font-size: 15px; color: #fff; } #lathist .hd .sp { flex: 1; }
+  #lathist button { background: rgba(51,214,255,.12); color: #fff; border: 1px solid var(--line); padding: 5px 11px; cursor: pointer; font-size: 12px; } #lathist button.on { background: #33d6ff; color: #04101f; }
+  #lathist .lg { color: var(--dim); margin: 2px 0 8px; } #lathist .lg i { display: inline-block; width: 14px; height: 9px; margin: 0 4px 0 12px; vertical-align: -1px; } #lathist .lg i:first-child { margin-left: 0; }
+  #lathist .rw { border-top: 1px solid rgba(255,255,255,.08); padding: 9px 0 6px; } #lathist .rw .t { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; } #lathist .rw b { color: #fff; font-size: 13px; }
+  #lathist .rw .bad { color: #ff7a88; } #lathist canvas { position: static; display: block; width: 100%; height: 104px; cursor: crosshair; }
+  #lattip { position: fixed; z-index: 61; display: none; pointer-events: none; background: #0a1730; border: 1px solid var(--line); padding: 6px 9px; font-size: 12px; color: #fff; white-space: pre; line-height: 1.5; }
+  @media (max-width: 640px) { #lathist { inset: 8px; } }
+  @media (max-width: 640px) { #edgepanel { top: auto; bottom: 60px; right: 60px; width: calc(100vw - 76px); max-height: 34vh; } }
   /* 試験の様子(Claude が裏で回している試験)。試験が動いている間と、終わってから 60 秒だけ出す */
   #testpanel { left: 16px; bottom: clamp(96px, 11vw, 116px); width: min(340px, 64vw); display: none; font-size: 11px;
     background: rgba(14,8,34,.86); border: 1px solid #a98bff; padding: 7px 9px; box-shadow: 0 0 16px rgba(169,139,255,.25); }
@@ -323,7 +349,7 @@
 <div id="ackfx"><b>ALERT ACKNOWLEDGED</b><span>警報 確認済 // CLEARED</span></div>
 <div id="zoom" class="hud"><button id="zIn" title="ズームイン">＋</button><button id="zOut" title="ズームアウト">－</button><button id="zReset" title="視点をリセット(ダブルクリックでも可)">⌂</button><button id="zSpin" class="on" title="自動回転のオン/オフ">⟳</button><button id="zBg" title="背景を切り替え(標準/金魚鉢/富士山/太陽系)">◎</button><button id="zMusic" title="BGM を切り替え(なし/ジャズ/レゲエ/アンビエント)">♪</button><button id="zFx" class="on" title="サイバー演出(六角グリッド・データの雨・火の粉・走査線・グリッチ・レーダー・発光・色ずれ・照準・タイプ表示・起動演出)のオン/オフ">FX</button><button id="zSe" title="効果音(警報・情報・ロックオン)のオン/オフ">SE</button><button id="zVoice" title="読み上げ(リンクダウン・復旧・応答なしを声で知らせる)のオン/オフ">声</button><button id="zTerm" title="配色: サイバー(押すと 緑/琥珀/赤 の端末に切り替え)">◐</button></div><div id="bgmToast" class="hud"></div>
 <div id="bgToast" class="hud"></div>
-<div id="modes" class="hud"><button id="mNet" class="on">NETWORK</button><button id="mLink">ROUTER LINKS</button><button id="mOspf" title="OSPF: 隣接状態・エリア・最短経路ツリー">OSPF</button><button id="mAtk" title="ATT&amp;CK: 組織ごとの攻撃の進行度と、戦術×手法の時系列">ATT&amp;CK</button><button id="mWan" title="WAN: 回線チェック(フレッツ網の PPPoE / IPoE、遅延・ロスの推移)">WAN</button><button id="mDark" title="DARKNET: 使われていない帯に届いた通信(スキャン・DDoS の跳ね返り・設定ミス・リフレクションの準備)">DARKNET</button><button id="mWorld" title="WORLD: 地球儀(クラウド宛ての流量・Cloudflare Radar・IIJ Internet Health Report・MAWI の実トラフィック)">WORLD</button><button id="mBoard" title="ダッシュボード(パネル・変数・時間範囲・自動更新・注釈)">BOARD</button><button id="mExplore" title="問い合わせ(PromQL / LogQL / 内部の時系列とログ)">EXPLORE</button><button id="mAlerts" title="アラートルール・連絡先・履歴">ALERTS</button><button id="mAi" title="AI ログ解析: syslog を AI(LLM / クラウド AI)に読ませて、原因と対処を提案。実行は人が押す">AI</button><button id="mList" title="右脇に文字の一覧を出す">LIST</button><button id="mDemo" title="デモ: 自動シナリオ+合成音楽">DEMO ♪</button></div>
+<div id="modes" class="hud"><button id="mNet" class="on">NETWORK</button><button id="mLink">ROUTER LINKS</button><button id="mOspf" title="OSPF: 隣接状態・エリア・最短経路ツリー">OSPF</button><button id="mAtk" title="ATT&amp;CK: 組織ごとの攻撃の進行度と、戦術×手法の時系列">ATT&amp;CK</button><button id="mWan" title="WAN: 回線チェック(フレッツ網の PPPoE / IPoE、遅延・ロスの推移)">WAN</button><button id="mEdge" title="EDGE: エッジ監視(CDN の拠点・キャッシュ・応答時間の内訳・証明書)">EDGE</button><button id="mDark" title="DARKNET: 使われていない帯に届いた通信(スキャン・DDoS の跳ね返り・設定ミス・リフレクションの準備)">DARKNET</button><button id="mWorld" title="WORLD: 地球儀(クラウド宛ての流量・Cloudflare Radar・IIJ Internet Health Report・MAWI の実トラフィック)">WORLD</button><button id="mBoard" title="ダッシュボード(パネル・変数・時間範囲・自動更新・注釈)">BOARD</button><button id="mExplore" title="問い合わせ(PromQL / LogQL / 内部の時系列とログ)">EXPLORE</button><button id="mAlerts" title="アラートルール・連絡先・履歴">ALERTS</button><button id="mAi" title="AI ログ解析: syslog を AI(LLM / クラウド AI)に読ませて、原因と対処を提案。実行は人が押す">AI</button><button id="mList" title="右脇に文字の一覧を出す">LIST</button><button id="mDemo" title="デモ: 自動シナリオ+合成音楽">DEMO ♪</button></div>
 <div id="demoCap" class="hud"><b>DEMO</b> <span id="demoStep"></span> <button id="demoMute" title="音を消す/戻す">♪</button></div>
 <div id="linkbar" class="hud">更新 <select id="lInt" aria-label="更新間隔">
   <option value="10">10秒</option><option value="60" selected>1分</option><option value="300">5分</option></select>
@@ -350,6 +376,9 @@
 <div id="resp" class="hud"></div>
 <div id="atkpanel" class="hud"></div>
 <div id="wanpanel" class="hud"></div>
+<div id="edgepanel" class="hud"></div>
+<div id="lathist" role="dialog" aria-label="遅延の履歴"></div>
+<div id="lattip"></div>
 <div id="testpanel" class="hud"></div>
 <div id="crumbs" class="hud"></div>
 <div id="alerts" class="hud"></div>
@@ -430,7 +459,7 @@
   const RULE_CODE = { valhalla: 'VH', nirvana_rule: 'RULE', conn_scan: 'PSCAN', scan: 'SCAN', unreach_burst: 'UNRCH', flood: 'FLOOD', large_icmp: 'MTU', link_down: 'LINK', snmp_lost: 'SNMP', fw_shun: 'SHUN', syslog_error: 'ERR',
     if_flap: 'IF FLAP', ospf_flap: 'OSPF FLAP', bgp_flap: 'BGP FLAP', eigrp_flap: 'EIGRP FLAP', fhrp_flap: 'FHRP FLAP',
     stp_tc_flap: 'STP TC', stp_root_flap: 'STP ROOT', mac_flap: 'MAC FLAP', errdisable_flap: 'ERRDIS', route_flap: 'RT FLAP',
-    cpu_high: 'CPU HIGH', wan_slow: 'WAN SLOW', wan_loss: 'WAN LOSS', probe_fail: 'PROBE', bgp_down: 'BGP', login_brute: 'BRUTE' };
+    cpu_high: 'CPU HIGH', wan_slow: 'WAN SLOW', wan_loss: 'WAN LOSS', edge_down: 'EDGE DOWN', edge_origin: 'ORIGIN', edge_slow: 'EDGE SLOW', edge_cert: 'CERT', edge_cache: 'CACHE', probe_fail: 'PROBE', bgp_down: 'BGP', login_brute: 'BRUTE' };
   const SEV_COL = { high: '#ff3b4e', medium: '#ffab2e', warning: '#ffab2e', low: '#ffe14d' };
 
   // ── 表示状態: prefix = 選んだオクテット列 (長さ0〜3) / host = ホストビュー ──
@@ -743,7 +772,7 @@
   let health = null;
   const H_COL = { ok: '#3dff9a', warn: '#ffab2e', crit: '#ff3b4e' };
   const H_JA = { ok: '正常', warn: '注意', crit: '異常' };
-  const H_ICON = { network: 'NET', traffic: 'TRF', security: 'SEC', syslog: 'LOG', active: 'PRB' };
+  const H_ICON = { network: 'NET', traffic: 'TRF', security: 'SEC', syslog: 'LOG', active: 'PRB', edge: 'EDG' };
   async function pollHealth() {
     try { health = await api('/api/traffic/health?window=300'); } catch (e) { /* 次の周期で再試行 */ }
   }
@@ -941,7 +970,7 @@
     AI: { label: 'AI', sub: 'AI のログ解析', col: '#9b4dff' },
   };
   const SOURCE_OF = { conn_scan: 'IDS', scan: 'IDS', unreach_burst: 'IDS', flood: 'IDS', large_icmp: 'IDS',
-    fw_shun: 'FW', syslog_error: 'SYSLOG', link_down: 'NET', route_flap: 'NET', probe_fail: 'NET', bgp_down: 'NET', valhalla: 'VALHALLA', nirvana_rule: 'RULE',
+    fw_shun: 'FW', syslog_error: 'SYSLOG', link_down: 'NET', route_flap: 'NET', probe_fail: 'NET', edge_down: 'NET', edge_origin: 'NET', edge_slow: 'NET', edge_cert: 'NET', edge_cache: 'NET', bgp_down: 'NET', valhalla: 'VALHALLA', nirvana_rule: 'RULE',
     darknet_scan: 'DARKNET', darknet_backscatter: 'DARKNET', darknet_misconfig: 'DARKNET', darknet_reflection: 'DARKNET',
     login_brute: 'IDS', login_after_fail: 'IDS', exfil: 'IDS', nexus_finding: 'NEXUS', ext_sensor: 'SENSOR', l2_loop: 'LOOP',
     ihr_outage: 'WORLD', ihr_delay: 'WORLD', radar_anomaly: 'WORLD', ai_finding: 'AI' };
@@ -1415,7 +1444,7 @@
   // 押し出した横長の六角プレート(画面に正対、奥行き付き)。big=true は脈動+太字
   // ── プレートの置き場所(1フレームごと): 先に置いたプレート・上のメニュー・状態ボード等と重ねない ──
   let plateBoxes = [], plateBlock = [];
-  const PLATE_HUD = ['modes', 'status', 'cidr', 'crumbs', 'zoom', 'resp', 'legend', 'filter', 'alerts', 'worldpanel', 'testpanel', 'ack'];
+  const PLATE_HUD = ['modes', 'status', 'cidr', 'crumbs', 'zoom', 'resp', 'legend', 'filter', 'alerts', 'worldpanel', 'edgepanel', 'testpanel', 'ack'];
   function platesBeginFrame() {
     plateBoxes = [];
     plateBlock = [];
@@ -2845,7 +2874,7 @@
   const wanState = (p, th) => p.rtt_ms == null ? 'bad' : (p.loss >= th.loss || p.rtt_ms >= th.rtt_ms) ? 'warn' : 'ok';
   function wanPanel(d) {
     const esc = (x) => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    let h = `<div class="box"><h4><span>回線チェック</span><span style="color:var(--dim)">${d.simulated ? '遅延はラボの再現値' : '本物の ping'}</span></h4>` +
+    let h = `<div class="box"><h4><span>回線チェック</span><span style="color:var(--dim)">${d.simulated ? '遅延はラボの再現値' : '本物の ping'}</span></h4>${d.simulated ? '' : '<button data-hist style="background:rgba(51,214,255,.12);color:#fff;border:1px solid var(--line);padding:4px 9px;cursor:pointer">履歴(1週間)</button>'}` +
       (d.bas || []).map(b => `<div class="row">${esc(b.host)} ・ PPPoE ${b.sessions}本 ・ 混雑 <b class="${b.congestion >= 60 ? 'bad' : b.congestion ? 'warn' : 'ok'}">${b.congestion}</b></div>`).join('') + '</div>';
     h += d.paths.map((p, i) => `<div class="box"><h4><span style="color:${WAN_COL[p.kind] || '#fff'}">${esc(p.label)}</span><b class="${wanState(p, d.thresholds)}">${p.rtt_ms == null ? '不通' : p.rtt_ms.toFixed(1) + 'ms'}</b></h4>
       <div class="row">ロス ${(p.loss * 100).toFixed(0)}% ・ 1分平均 ${p.rtt_avg_1m == null ? '-' : p.rtt_avg_1m + 'ms'}${p.ip ? ' ・ ' + esc(p.ip) : ''}</div><canvas data-wan="${i}"></canvas></div>`).join('');
@@ -2903,6 +2932,192 @@
   }
   setInterval(pollWan, 3000);
   window.__cvWan = () => wanData;
+
+  // ── EDGE(エッジ監視): この場所 → CDN のエッジ → オリジン。本物の HTTP(S) で測った結果だけを出す ──
+  let edgeData = null, edgeEditing = false;
+  const EDGE_COL = { Cloudflare: '#ff9a3d', Akamai: '#33a6ff', CloudFront: '#b69bff', Fastly: '#ff6b8a', Google: '#5dffa8', 'Azure Front Door': '#33d6ff' };
+  const EDGE_ST = { ok: '#5dffa8', warn: '#ffab2e', bad: '#ff3b4e', wait: '#7f8ba0' };
+  const EDGE_PART = [['dns_ms', '名前解決', '#7fd4ff'], ['connect_ms', '接続', '#5dffa8'], ['tls_ms', 'TLS', '#b69bff'], ['wait_ms', '応答待ち', '#ffab2e'], ['recv_ms', '受信', '#ff8ac2']];
+  const EDGE_CACHE = { hit: ['HIT', 'ok'], miss: ['MISS', 'warn'], none: ['対象外', 'dim'] };
+  async function pollEdge() {
+    if (mode !== 'edge') return;
+    try { edgeData = await api('/api/edge'); edgePanel(edgeData); } catch (e) { /* 次の周期で再試行 */ }
+  }
+  async function edgePost(path, body) {
+    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Session-Token': token } : {}) }, body: JSON.stringify(body || {}) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || '設定できませんでした');
+    return j;
+  }
+  function edgePanel(d) {
+    if (edgeEditing) return;                       // 入力中の欄を書き換えない
+    const esc = (x) => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const box = document.getElementById('edgepanel'), top = box.scrollTop;
+    let h = `<div class="box"><h4><span>エッジ監視</span><span class="dim">本物の HTTP ・ ${d.interval}秒ごと</span></h4>` +
+      `<div class="row key">${EDGE_PART.map(p => `<i style="background:${p[2]}"></i>${p[1]}`).join('')}</div>` +
+      `<button data-e="run">今すぐ測る</button><button data-hist>履歴(1週間)</button>${d.can_config ? '<button data-e="edit">見るサイトを変える</button>' : ''}</div>`;
+    if (!d.targets.length) h += '<div class="box">見るサイトがまだありません。「見るサイトを変える」で URL を入れてください</div>';
+    const rank = { bad: 0, warn: 1 }, list = d.targets.slice().sort((a, b) => (rank[a.state] ?? 2) - (rank[b.state] ?? 2));   // 問題のあるものを上に
+    h += list.map((x, i) => {
+      const r = x.last, st = { ok: 'ok', warn: 'warn', bad: 'bad', wait: 'dim' }[x.state];
+      if (!r) return `<div class="box"><h4><span>${esc(x.name)}</span><b class="dim">測定中</b></h4></div>`;
+      const c = EDGE_CACHE[r.cache], tot = r.total_ms || r.ttfb_ms;
+      return `<div class="box"><h4><span style="color:${EDGE_COL[r.cdn] || '#fff'}">${esc(x.name)}</span><b class="${st}">${r.status ? 'HTTP ' + r.status : '応答なし'}${r.ttfb_ms == null ? '' : ' ・ ' + Math.round(r.ttfb_ms) + 'ms'}</b></h4>
+        <div class="row dim">${esc(x.url)}</div>
+        <div class="row">${esc(r.cdn || 'CDN は不明')}${r.pop ? ' ・ 拠点 ' + esc(r.pop) + (r.city ? '(' + esc(r.city) + ')' : '') : ''}${r.ip ? ' ・ ' + esc(r.ip) : ''}${r.via_proxy ? ' ・ プロキシ経由' : ''}</div>
+        ${tot ? `<div class="bar">${EDGE_PART.map(p => r[p[0]] ? `<i title="${p[1]} ${r[p[0]]}ms" style="width:${r[p[0]] / tot * 100}%;background:${p[2]}"></i>` : '').join('')}</div>` : ''}
+        <div class="row">キャッシュ <b class="${c ? c[1] : 'dim'}" title="${esc(r.cache_raw)}">${c ? c[0] : '不明'}</b>${x.hit_rate == null ? '' : ` ・ 当たる割合 ${Math.round(x.hit_rate * 100)}%`}${r.age == null ? '' : ` ・ 保存から ${r.age}秒`}${r.cert_days == null ? '' : ` ・ 証明書 残り ${Math.floor(r.cert_days)}日`}</div>
+        ${x.origin ? `<div class="row">オリジン <b class="${x.origin.ok ? 'ok' : 'bad'}">${x.origin.ok ? 'HTTP ' + x.origin.status + ' ・ ' + Math.round(x.origin.ttfb_ms) + 'ms' : esc(x.origin.error)}</b></div>` : ''}
+        ${x.issues.map(s => `<div class="row ${st}">${esc(s)}</div>`).join('')}<canvas data-edge="${i}"></canvas></div>`;
+    }).join('');
+    box.innerHTML = h; box.scrollTop = top;
+    box.querySelectorAll('canvas[data-edge]').forEach(cv2 => {
+      const x = list[+cv2.dataset.edge], c2 = cv2.getContext('2d'), w = cv2.width = cv2.clientWidth * 2, hh = cv2.height = 68;
+      const v = x.series.map(s => s[1]), mx = Math.max(50, ...v.filter(k => k != null)) * 1.15, X = k => v.length < 2 ? w / 2 : k / (v.length - 1) * (w - 8) + 4;
+      c2.strokeStyle = EDGE_COL[(x.last || {}).cdn] || '#fff'; c2.lineWidth = 2; c2.beginPath(); let on = false;
+      v.forEach((k, j) => { if (k == null) { on = false; return; } const y = hh - k / mx * (hh - 6); on ? c2.lineTo(X(j), y) : c2.moveTo(X(j), y); on = true; }); c2.stroke();
+      x.series.forEach((s, j) => { if (s[1] == null) { c2.fillStyle = '#ff3b4e'; c2.fillRect(X(j) - 2, 0, 4, hh); } else if (s[3] === 'miss') { c2.fillStyle = '#ffab2e'; c2.fillRect(X(j) - 1, 0, 3, 8); } });
+    });
+  }
+  document.getElementById('edgepanel').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('button[data-e]'); if (!b) return;
+    const box = document.getElementById('edgepanel');
+    if (b.dataset.e === 'run') { b.disabled = true; b.textContent = '測っています…'; try { await edgePost('/api/edge/run'); } catch (e) { /* 次の周期 */ } setTimeout(pollEdge, 2500); return; }
+    if (b.dataset.e === 'edit') {
+      edgeEditing = true;
+      box.innerHTML = '<div class="box"><h4><span>見るサイト</span></h4><div class="row">1 行に 1 つ。「名前|URL」か URL だけ。CDN を通さない本体(オリジン)の IP が分かれば「名前|URL|IP」</div><textarea spellcheck="false" placeholder="会社サイト|https://www.example.com/"></textarea><div class="row bad" id="edgeErr"></div><button data-e="cloud">クラウド(AWS)の宛先を足す</button><br><button data-e="save">保存して測る</button><button data-e="cancel">やめる</button></div>';
+      box.querySelector('textarea').value = (edgeData || {}).text || '';
+      return;
+    }
+    if (b.dataset.e === 'cloud') {
+      const ta = box.querySelector('textarea'), have = ta.value, add = ((edgeData || {}).cloud || '').split('\n').filter(l => l && !have.includes(l.split('|')[1]));
+      ta.value = [have.trim(), ...add].filter(Boolean).join('\n'); return;
+    }
+    if (b.dataset.e === 'cancel') { edgeEditing = false; pollEdge(); return; }
+    if (b.dataset.e === 'save') {
+      try { const d = await edgePost('/api/edge/config', { text: box.querySelector('textarea').value }); edgeEditing = false; edgeData = d; edgePanel(d); setTimeout(pollEdge, 2500); }
+      catch (e) { document.getElementById('edgeErr').textContent = e.message; }
+    }
+  });
+  function drawEdge(t) {
+    const d = edgeData; if (!d) return;
+    const n = d.targets.length, gap = Math.min(7, 26 / Math.max(1, n)), home = [-4, 0, 9];
+    const pillar = (x, z, col, hh, label, sub, dash) => {
+      const a = proj(x, 0, z), b = proj(x, hh, z); if (!a || !b) return;
+      ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = Math.max(6, a.s * 0.5); ctx.shadowColor = col; ctx.shadowBlur = 12; if (dash) ctx.setLineDash([5, 5]);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore();
+      ctx.fillStyle = '#fff'; ctx.font = '700 12px monospace'; ctx.textAlign = 'center'; if (label) ctx.fillText(label, a.x, a.y + 18);
+      if (sub) { ctx.fillStyle = col; ctx.font = '11px sans-serif'; ctx.fillText(sub, a.x, a.y + 32); }
+    };
+    const pipe = (A, B, col, bad, ms, wd) => {
+      const a = proj(...A), b = proj(...B); if (!a || !b) return;
+      ctx.save(); ctx.strokeStyle = col; ctx.globalAlpha = 0.8; ctx.lineWidth = wd; ctx.shadowColor = col; ctx.shadowBlur = 10; if (bad) ctx.setLineDash([8, 6]);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore();
+      if (bad || ms == null) return;
+      for (let k = 0; k < 4; k++) {               // 粒の速さは応答の速さ
+        const u = (t * 0.0006 * Math.max(0.15, Math.min(1, 120 / Math.max(20, ms))) + k / 4) % 1;
+        const q = proj(A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u, A[2] + (B[2] - A[2]) * u);
+        if (q) { ctx.fillStyle = '#fff'; ctx.fillRect(q.x - 2, q.y - 2, 4, 4); }
+      }
+    };
+    d.targets.forEach((x, i) => {
+      const r = x.last || {}, cx = (i - (n - 1) / 2) * gap - 4, cz = -3 - (i % 2) * 2.5, col = x.state === 'bad' ? EDGE_ST.bad : EDGE_COL[r.cdn] || '#cfd8ea';
+      pipe([home[0], 1.2, home[2]], [cx, 1.4, cz], col, x.state === 'bad', r.ttfb_ms, 4);
+      if (x.origin) {
+        // キャッシュに当たった回はオリジンまで行かないので、粒はエッジで折り返す
+        const oc = x.origin.ok ? '#8fb7ff' : EDGE_ST.bad;
+        pipe([cx, 1.4, cz], [cx, 1.2, cz - 6], oc, !x.origin.ok, r.cache === 'hit' ? null : x.origin.ttfb_ms, 2);
+        pillar(cx, cz - 6, oc, 1.6, '', '');
+        const q = proj(cx, 2.1, cz - 6); if (q) { ctx.fillStyle = oc; ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(x.origin.ok ? 'オリジン' : 'オリジン 応答なし', q.x, q.y); }
+      }
+      pillar(cx, cz, col, 2.6, `${r.cdn || (x.last ? 'EDGE' : '…')}${r.pop ? ' ' + r.pop : ''}`, r.city || '');
+    });
+    d.targets.forEach((x, i) => {
+      const r = x.last || {}, cx = (i - (n - 1) / 2) * gap - 4, cz = -3 - (i % 2) * 2.5, c = EDGE_CACHE[r.cache];
+      plate3d(cx, 4.2 + (i % 2) * 1.6, cz, x.state === 'ok' ? EDGE_COL[r.cdn] || '#cfd8ea' : EDGE_ST[x.state], x.name.length > 18 ? x.name.slice(0, 17) + '…' : x.name,
+        !x.last ? '測定中' : r.ttfb_ms == null ? '応答なし' : r.ok ? `${Math.round(r.ttfb_ms)}ms` : `HTTP ${r.status}`, x.state === 'bad', t, c ? 'キャッシュ ' + c[0] : '');
+    });
+    pillar(home[0], home[2], '#5dffa8', 1.8, 'この場所', '');
+    if (!n) plate3d(-4, 3, 0, '#7fd4ff', 'EDGE', 'サイト未設定', false, t, '右の「見るサイトを変える」から');
+  }
+  setInterval(pollEdge, 4000);
+
+  // ── 遅延の履歴: 宛先ごとに1段。縦軸はその宛先の遅延だけ(ほかの量は重ねない) ──
+  let histH = 168, histConn = false, histData = null;
+  const HIST_R = [[1, '1時間'], [6, '6時間'], [24, '1日'], [168, '1週間']], HIST_LINE = '#3987e5', HIST_NG = '#ff3b4e';
+  async function openHist() {
+    const box = document.getElementById('lathist'); box.classList.add('open');
+    try { histData = await api('/api/latency/history?hours=' + histH); } catch (e) { histData = { rows: [], error: '履歴を読めませんでした' }; }
+    if (box.classList.contains('open')) renderHist();
+  }
+  const histT = (t, long) => { const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0'); return (long ? `${d.getMonth() + 1}/${d.getDate()} ` : '') + `${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const histConnAvg = (r) => { let s = 0, n = 0; for (const p of r.points) if (p[3] != null) { s += p[3] * (p[4] - p[5]); n += p[4] - p[5]; } return n ? Math.round(s / n) + 'ms' : '-'; };
+  function renderHist() {
+    const esc = (x) => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const d = histData, box = document.getElementById('lathist'), st = d.step >= 3600 ? d.step / 3600 + '時間' : d.step / 60 + '分';
+    let h = `<div class="hd"><h3>遅延の履歴</h3>${HIST_R.map(r => `<button data-h="${r[0]}" class="${r[0] === histH ? 'on' : ''}">${r[1]}</button>`).join('')}
+      <span style="width:12px"></span><button data-c="0" class="${histConn ? '' : 'on'}">最初の応答まで</button><button data-c="1" class="${histConn ? 'on' : ''}" title="TCP の接続にかかった時間。回線の遠さに近い">接続だけ</button><span class="sp"></span><button data-x>閉じる</button></div>`;
+    if (d.error) h += `<div class="rw bad" style="color:#ff7a88">${esc(d.error)}</div>`;
+    if (d.rows.length) h += `<div class="lg"><i style="background:${HIST_LINE};height:3px;vertical-align:3px"></i>平均(${st}ごと)${histConn ? '' : `<i style="background:rgba(57,135,229,.28)"></i>最大まで(大きく外れた分は上で切っています)`}<i style="background:${HIST_NG}"></i>失敗があった時間<span style="margin-left:14px">縦軸(ms)は段ごとに違います。線が切れている所は、測っていない時間です</span></div>`;
+    else h += '<div class="rw">まだ履歴がありません。見るサイトを入れると、測るたびに残ります</div>';
+    h += d.rows.map((r, i) => `<div class="rw"><div class="t"><b>${esc(r.name)}</b>${r.kind === 'wan' ? '<span>回線チェック(ping)</span>' : ''}` + (r.n
+      ? (histConn ? `<span>接続の平均 ${histConnAvg(r)}</span>` : `<span>平均 ${r.avg_ms == null ? '-' : Math.round(r.avg_ms) + 'ms'}</span><span>最大 ${r.max_ms == null ? '-' : Math.round(r.max_ms) + 'ms(' + histT(r.max_t, true) + ' ごろ)'}</span>`) + `<span class="${r.fail ? 'bad' : ''}">応答できた割合 ${(Math.floor(r.ok_rate * 10000) / 100)}%${r.fail ? `(失敗 ${r.fail} / ${r.n} 回)` : ''}</span>`
+      : '<span>この期間の記録なし</span>') + `</div>${r.n ? `<canvas data-r="${i}" role="img" aria-label="${esc(r.name)} の遅延の推移"></canvas>` : ''}</div>`).join('');
+    box.innerHTML = h;
+    box.querySelectorAll('canvas').forEach(c => histDraw(c, null));
+  }
+  function histDraw(cv2, hx) {
+    const d = histData, r = d.rows[+cv2.dataset.r], k = window.devicePixelRatio || 1, w = cv2.clientWidth, hh = 104, g = cv2.getContext('2d');
+    cv2.width = w * k; cv2.height = hh * k; g.scale(k, k);
+    const L = 46, B = hh - 18, T = 8, val = (p) => histConn ? p[3] : p[1], hasConn = r.points.some(p => p[3] != null);
+    g.font = '11px sans-serif'; g.fillStyle = '#8fa3c4';
+    if (histConn && !hasConn) { g.fillText(r.kind === 'wan' ? 'ping なので、接続の時間はありません' : '接続の時間の記録がありません', L, 50); return; }
+    // 一瞬だけ大きい値に縦軸を合わせると平均の変化が読めないので、平均の 2 倍までにする(はみ出す分は上で切り、数字は上の「最大」に出る)
+    const amax = Math.max(1, ...r.points.map(p => val(p) || 0)), top = histConn ? amax : Math.min(amax * 2, Math.max(1, ...r.points.map(p => p[2] || 0))), e = 10 ** Math.floor(Math.log10(top)), mx = [1, 1.5, 2, 3, 5, 7.5, 10].map(m => m * e).find(m => m >= top);
+    const X = (t) => L + (t - d.from) / (d.to - d.from) * (w - L - 6), Y = (v) => B - v / mx * (B - T);
+    g.lineWidth = 1; g.textAlign = 'right';
+    for (const v of [0, mx / 2, mx]) { g.strokeStyle = 'rgba(255,255,255,.09)'; g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(w - 6, Y(v)); g.stroke(); g.fillText(+v.toFixed(1), L - 6, Y(v) + 4); }
+    g.textAlign = 'center';
+    const span = d.to - d.from, gap = [600, 3600, 10800, 14400, 43200, 86400].find(s => span / s <= Math.max(3, (w - L) / 90)) || 86400, off = new Date().getTimezoneOffset() * 60;
+    for (let t = Math.ceil((d.from - off) / gap) * gap + off; t < d.to; t += gap) { const x = X(t); if (x < L + 14 || x > w - 26) continue; g.fillText(gap >= 86400 ? histT(t, true).split(' ')[0] : histT(t, span > 90000), x, hh - 4); }
+    for (const p of r.points) if (p[5]) { g.fillStyle = HIST_NG; const x = X(p[0]); g.globalAlpha = 0.35 + 0.65 * p[5] / p[4]; g.fillRect(x - 1, T, Math.max(3, X(p[0] + d.step) - x + 1), B - T); g.globalAlpha = 1; }
+    // 測っていない時間をまたいで線を結ばない
+    const runs = []; let cur = null;
+    for (const p of r.points) { if (val(p) == null) { cur = null; continue; } if (!cur || p[0] - cur[cur.length - 1][0] > Math.max(d.step * 2.5, 200)) runs.push(cur = []); cur.push(p); }
+    const mid = (p) => X(Math.min(d.to, p[0] + d.step / 2));
+    for (const s of runs) {
+      if (!histConn && s.length > 1) { g.fillStyle = 'rgba(57,135,229,.28)'; g.beginPath(); s.forEach((p, j) => j ? g.lineTo(mid(p), Y(Math.min(mx, p[2]))) : g.moveTo(mid(p), Y(Math.min(mx, p[2])))); s.slice().reverse().forEach(p => g.lineTo(mid(p), Y(p[1]))); g.closePath(); g.fill(); }
+      g.strokeStyle = g.fillStyle = HIST_LINE; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath(); s.forEach((p, j) => j ? g.lineTo(mid(p), Y(val(p))) : g.moveTo(mid(p), Y(val(p)))); g.stroke();
+      if (s.length === 1) { g.beginPath(); g.arc(mid(s[0]), Y(val(s[0])), 4, 0, 7); g.fill(); }
+    }
+    if (hx == null || !r.points.length) return null;
+    const p = r.points.reduce((a, b) => Math.abs(mid(b) - hx) < Math.abs(mid(a) - hx) ? b : a);
+    if (Math.abs(mid(p) - hx) > 40) return null;
+    g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(mid(p), T); g.lineTo(mid(p), B); g.stroke();
+    if (val(p) != null) { g.fillStyle = '#04101f'; g.beginPath(); g.arc(mid(p), Y(val(p)), 6, 0, 7); g.fill(); g.fillStyle = HIST_LINE; g.beginPath(); g.arc(mid(p), Y(val(p)), 4, 0, 7); g.fill(); }
+    return `${histT(p[0], true)}〜${histT(p[0] + d.step)}\n` + (val(p) == null ? '応答なし' : `平均 ${val(p)}ms` + (histConn ? '' : ` ・ 最大 ${p[2]}ms`)) + `\n${p[4]} 回測定${p[5] ? ` ・ 失敗 ${p[5]} 回` : ''}`;
+  }
+  {
+    const box = document.getElementById('lathist'), tip = document.getElementById('lattip'), close = () => { box.classList.remove('open'); tip.style.display = 'none'; };
+    document.addEventListener('click', (ev) => { if (ev.target.closest('[data-hist]')) openHist(); });
+    box.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button'); if (!b) return;
+      if ('x' in b.dataset) return close();
+      if (b.dataset.h) { histH = +b.dataset.h; openHist(); }
+      if (b.dataset.c) { histConn = b.dataset.c === '1'; renderHist(); }
+    });
+    box.addEventListener('pointermove', (ev) => {
+      const c = ev.target.closest('canvas'); box.querySelectorAll('canvas').forEach(o => { if (o !== c && o.dataset.hot) { histDraw(o, null); delete o.dataset.hot; } });
+      if (!c) { tip.style.display = 'none'; return; }
+      const s = histDraw(c, ev.clientX - c.getBoundingClientRect().left); c.dataset.hot = '1';
+      tip.style.display = s ? 'block' : 'none'; if (!s) return;
+      tip.textContent = s; tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, ev.clientX + 14) + 'px'; tip.style.top = Math.max(8, ev.clientY - tip.offsetHeight - 10) + 'px';
+    });
+    box.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+    addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && box.classList.contains('open')) close(); });
+    addEventListener('resize', () => { if (box.classList.contains('open') && histData) renderHist(); });
+  }
+  window.__cvEdge = () => edgeData;
 
   // ── RESPONSE: 警報から遮断・隔離(本物の CLI コマンドを装置に入れ、解除もできる) ──
   let respState = null, respPlan = null, respSeen = 0, respClosed = 0, respMsg = '';
@@ -2982,7 +3197,7 @@
     boardView = m;
     document.body.classList.toggle('board', !!m);
     for (const [id, v] of [['mBoard', 'board'], ['mExplore', 'explore'], ['mAlerts', 'alerts']]) document.getElementById(id).classList.toggle('on', m === v);
-    for (const [id, v] of [['mNet', 'net'], ['mLink', 'link'], ['mOspf', 'ospf'], ['mDark', 'dark'], ['mAtk', 'atk'], ['mWan', 'wan']]) document.getElementById(id).classList.toggle('on', !m && mode === v);
+    for (const [id, v] of [['mNet', 'net'], ['mLink', 'link'], ['mOspf', 'ospf'], ['mDark', 'dark'], ['mAtk', 'atk'], ['mWan', 'wan'], ['mEdge', 'edge']]) document.getElementById(id).classList.toggle('on', !m && mode === v);
     if (m) { if (window.NirvanaBoard) window.NirvanaBoard.show(m); }
     else if (window.NirvanaBoard) window.NirvanaBoard.hide();
   }
@@ -3002,6 +3217,8 @@
     document.getElementById('mAtk').classList.toggle('on', m === 'atk');
     document.getElementById('mWan').classList.toggle('on', m === 'wan');
     document.body.classList.toggle('wan', m === 'wan');
+    document.getElementById('mEdge').classList.toggle('on', m === 'edge');
+    document.body.classList.toggle('edge', m === 'edge');
     document.body.classList.toggle('atk', m === 'atk');
     document.body.classList.toggle('links', m !== 'net');
     document.body.classList.toggle('ospf', m === 'ospf');
@@ -3010,11 +3227,12 @@
     if (m === 'link') { layoutKey = ''; cam.tdist = 36; cam.pitch = 0.8; document.getElementById('cidr').textContent = 'ROUTER LINKS'; pollLinks(); }
     else if (m === 'ospf') { layoutKey = ''; cam.tdist = 36; cam.pitch = 0.8; ospfPrev = null; document.getElementById('cidr').textContent = 'OSPF'; pollOspf(); }
     else if (m === 'wan') { cam.tdist = 38; cam.pitch = 0.62; cam.px = 0; cam.pz = 0; document.getElementById('cidr').textContent = 'WAN'; pollWan(); }
+    else if (m === 'edge') { cam.tdist = 38; cam.pitch = 0.5; cam.yaw = 0; cam.px = 0; cam.pz = 0; document.getElementById('cidr').textContent = 'EDGE'; pollEdge(); }
     else if (m === 'atk') { cam.tdist = 40; cam.pitch = 0.42; cam.px = 0; cam.pz = 0; atkSeq = 0; atkTimeline = []; document.getElementById('cidr').textContent = 'ATT&CK'; pollAtk(); }
     else if (m === 'world') { cam.tdist = 40; cam.pitch = 0.32; cam.yaw = 0; cam.px = 0; cam.pz = 0; document.getElementById('cidr').textContent = 'WORLD'; pollWorld(); }
     else if (m === 'dark') { cam.tdist = 44; cam.pitch = 0.62; cam.px = 0; cam.pz = 0; dkSeq = 0; dkArcs = []; document.getElementById('cidr').textContent = 'DARKNET'; pollDark(); }
     else update();
-    try { history.replaceState(null, '', m === 'link' ? '?view=links' : m === 'ospf' ? '?view=ospf' : m === 'dark' ? '?view=darknet' : m === 'world' ? '?view=world' : m === 'atk' ? '?view=attack' : m === 'wan' ? '?view=wan' : location.pathname); } catch (e) { /* 無くても動く */ }
+    try { history.replaceState(null, '', m === 'link' ? '?view=links' : m === 'ospf' ? '?view=ospf' : m === 'dark' ? '?view=darknet' : m === 'world' ? '?view=world' : m === 'atk' ? '?view=attack' : m === 'wan' ? '?view=wan' : m === 'edge' ? '?view=edge' : location.pathname); } catch (e) { /* 無くても動く */ }
   }
   document.getElementById('mNet').onclick = () => setMode('net');
   document.getElementById('mLink').onclick = () => setMode('link');
@@ -3023,6 +3241,7 @@
   document.getElementById('mWorld').onclick = () => setMode('world');
   document.getElementById('mAtk').onclick = () => setMode('atk');
   document.getElementById('mWan').onclick = () => setMode('wan');
+  document.getElementById('mEdge').onclick = () => setMode('edge');
   document.getElementById('mBoard').onclick = () => setMode('board');
   document.getElementById('mExplore').onclick = () => setMode('explore');
   document.getElementById('mAlerts').onclick = () => setMode('alerts');
@@ -3926,6 +4145,7 @@
     else if (mode === 'world') { drawWorld(t); }
     else if (mode === 'atk') { drawAttack(t); }
     else if (mode === 'wan') { drawWan(t); }
+    else if (mode === 'edge') { drawEdge(t); }
     else { if (hostView) { alertLevel = 0; drawHost(t); } else { drawNetwork(t, nowSec); drawNetFlows(t); } drawParticles(t); }
     if (mode === 'net' || mode === 'link' || mode === 'ospf') drawRedirects(t);
     drawPopups(t);
@@ -4186,7 +4406,7 @@
     return k ? { x: k.poly.reduce((a, c) => a + c.x, 0) / 4, y: k.poly.reduce((a, c) => a + c.y, 0) / 4 } : null;
   };
 
-  pollHosts().then(pollFlows).then(() => { if (new URLSearchParams(location.search).get('view') === 'links') setMode('link'); if (new URLSearchParams(location.search).get('view') === 'ospf') setMode('ospf'); if (new URLSearchParams(location.search).get('view') === 'darknet') setMode('dark'); if (new URLSearchParams(location.search).get('view') === 'world') setMode('world'); if (new URLSearchParams(location.search).get('view') === 'attack') setMode('atk'); if (new URLSearchParams(location.search).get('view') === 'wan') setMode('wan'); if (BOARD_MODES.includes(new URLSearchParams(location.search).get('view'))) setMode(new URLSearchParams(location.search).get('view')); });
+  pollHosts().then(pollFlows).then(() => { if (new URLSearchParams(location.search).get('view') === 'links') setMode('link'); if (new URLSearchParams(location.search).get('view') === 'ospf') setMode('ospf'); if (new URLSearchParams(location.search).get('view') === 'darknet') setMode('dark'); if (new URLSearchParams(location.search).get('view') === 'world') setMode('world'); if (new URLSearchParams(location.search).get('view') === 'attack') setMode('atk'); if (new URLSearchParams(location.search).get('view') === 'wan') setMode('wan'); if (new URLSearchParams(location.search).get('view') === 'edge') setMode('edge'); if (BOARD_MODES.includes(new URLSearchParams(location.search).get('view'))) setMode(new URLSearchParams(location.search).get('view')); });
   setInterval(pollFlows, 2000);
   setInterval(pollHosts, 5000);
   pollHealth(); setInterval(pollHealth, 10000);
@@ -4215,7 +4435,7 @@
   const ROUTE_STYLE = { add: ['#33d6ff', 'INFO ROUTE ADD'], del: ['#9aa4b8', 'INFO ROUTE DEL'], change: ['#7fb2ff', 'INFO ROUTE CHG'],
     cpu_up: ['#ffab2e', 'INFO CPU UP'], cpu_ok: ['#3dff9a', 'INFO CPU OK'],
     link_up: ['#3dff9a', 'INFO LINK UP'], snmp_ok: ['#3dff9a', 'INFO SNMP OK'], zbx_ok: ['#3dff9a', 'INFO RESOLVED'], lnms_ok: ['#3dff9a', 'INFO RESOLVED'],
-    probe_ok: ['#3dff9a', 'INFO PROBE OK'], bgp_up: ['#3dff9a', 'INFO BGP UP'] };
+    probe_ok: ['#3dff9a', 'INFO PROBE OK'], edge_ok: ['#3dff9a', 'INFO EDGE OK'], bgp_up: ['#3dff9a', 'INFO BGP UP'] };
   async function pollRoutes() {
     try {
       const d = await api(`/api/traffic/routes?since=${Math.max(0, routeSeq)}&limit=200`);
@@ -4615,6 +4835,10 @@
 
   fetch('/api/wan', { headers: token ? { 'X-Session-Token': token } : {} })
     .then(r => { if (r.status === 404) document.getElementById('mWan').style.display = 'none'; })
+    .catch(() => { /* 一時的な不達では隠さない */ });
+  // エッジ監視の宛先が無いスタンドアロン版では EDGE ボタンも出さない
+  fetch('/api/edge', { headers: token ? { 'X-Session-Token': token } : {} })
+    .then(r => { if (r.status === 404) document.getElementById('mEdge').style.display = 'none'; })
     .catch(() => { /* 一時的な不達では隠さない */ });
   fetch('/api/attack', { headers: token ? { 'X-Session-Token': token } : {} })
     .then(r => { if (r.status === 404) document.getElementById('mAtk').style.display = 'none'; })
