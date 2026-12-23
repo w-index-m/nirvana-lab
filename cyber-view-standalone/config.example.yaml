@@ -145,6 +145,13 @@ sources:
   #   - {name: プロバイダ出口, target: 203.0.113.1}
   #   - {name: 本社 VPN, target: 10.0.0.1:443}
   # wan_probe_interval: 10
+  # エッジ監視(CDN): 公開サイトへ本物の HTTP(S) でつなぎ、応答時間の内訳・CDN の拠点・キャッシュ・証明書を見る(画面の EDGE)
+  # origin を書くと、CDN を通さずオリジンにも直接つないで、どちら側の問題かを分ける
+  # edge:
+  #   interval: 60
+  #   slow_ms: 1000
+  #   targets:
+  #     - {name: 会社サイト, url: "https://www.example.com/", origin: 203.0.113.10}
   # 複数拠点の横断分析(ネクサス)。url を書くと中央へ送る。url 無しで token だけなら、この画面が中央になる
   # nexus: {url: http://central.example.local:8090, site: 名古屋, token: ${NEXUS_TOKEN}}
 

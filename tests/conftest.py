@@ -2,6 +2,8 @@ import os
 os.environ['NETLAB_FAST_TIMERS'] = '1'
 os.environ.setdefault('NETLAB_CTRL_TRAFFIC', '0')   # BPDU/Hello 等の背景トラフィックは止める(ping の分だけを数えるテストのため)
 os.environ.setdefault('NETLAB_WORLD_FETCH', '0')   # WORLD の外部データ(AWS / Radar / IHR)をテスト中は取りに行かない
+import tempfile as _tf  # noqa: E402
+os.environ.setdefault('NETLAB_LATENCY_DB', os.path.join(_tf.mkdtemp(prefix='netlab-lat-'), 'latency.db'))   # 遅延の履歴をリポジトリに作らない
 import sys
 import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))

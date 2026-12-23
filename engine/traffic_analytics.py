@@ -92,6 +92,17 @@ RULES = {
                  'desc': '出口までの遅延が続けてしきい値以上(NETLAB_WAN_RTT_MS、既定 30ms)。夜間の PPPoE 混雑など'},
     'wan_loss': {'name': '回線のパケットロス', 'severity': 'warning', 'window': 15, 'threshold': 0.05, 'cooldown': 300,
                  'desc': '出口までのパケットロスが続けてしきい値以上(NETLAB_WAN_LOSS、既定 5%)'},
+    'edge_down': {'name': 'エッジの応答なし', 'severity': 'medium', 'window': 0, 'threshold': 2, 'cooldown': 0,
+                  'desc': 'CDN(エッジ)経由のサイトが2回続けて失敗。オリジンと比べて、どちら側の疑いかも書く'},
+    'edge_origin': {'name': 'オリジンの応答なし', 'severity': 'warning', 'window': 0, 'threshold': 2, 'cooldown': 300,
+                    'desc': 'エッジは答えているが、直接つないだオリジンが2回続けて失敗'},
+    'edge_slow': {'name': 'エッジの応答の遅れ', 'severity': 'warning', 'window': 0, 'threshold': 1000, 'cooldown': 300,
+                  'desc': '最初の応答までの時間が3回続けて、普段(1週間の中央値)の3倍かつ 100ms 以上遅い、'
+                          'またはしきい値以上(NETLAB_EDGE_SLOW_MS、既定 1000ms)'},
+    'edge_cert': {'name': 'エッジの証明書の期限', 'severity': 'warning', 'window': 0, 'threshold': 14, 'cooldown': 3600,
+                  'desc': '証明書の残りがしきい値より少ない(NETLAB_EDGE_CERT_DAYS、既定 14 日)'},
+    'edge_cache': {'name': 'エッジのキャッシュ外れ', 'severity': 'warning', 'window': 0, 'threshold': 5, 'cooldown': 300,
+                   'desc': '当たっていたキャッシュが5回続けて外れた'},
     'ext_sensor': {'name': 'セキュリティ製品のアラート', 'severity': 'medium', 'window': 0, 'threshold': 0, 'cooldown': 30,
                    'desc': 'UTM・次世代FW・IDS(FortiGate / ASA / Snort・Suricata / Palo Alto)が syslog で出したアラート'},
     'l2_loop': {'name': 'L2ループ検知', 'severity': 'high', 'window': 0, 'threshold': 0, 'cooldown': 0,
@@ -116,7 +127,7 @@ for _r in _FLAP_RULES + [_ROUTE_FLAP]:
 FLAP_RULE_IDS = {_r['id'] for _r in _FLAP_RULES + [_ROUTE_FLAP]}
 # 検知元(センサー)。/cyber-view の六角形の花びらはこの単位でまとめる
 RULE_SOURCE = {**{_k: 'SYSLOG' for _k in FLAP_RULE_IDS}, 'route_flap': 'NET', 'conn_scan': 'IDS', 'scan': 'IDS', 'unreach_burst': 'IDS', 'flood': 'IDS', 'large_icmp': 'IDS',
-               'fw_shun': 'FW', 'syslog_error': 'SYSLOG', 'link_down': 'NET', 'snmp_lost': 'NET', 'valhalla': 'VALHALLA', 'nirvana_rule': 'RULE', 'cpu_high': 'NET', 'wan_slow': 'NET', 'wan_loss': 'NET', 'login_brute': 'IDS', 'nexus_finding': 'NEXUS', 'ext_sensor': 'SENSOR', 'login_after_fail': 'IDS', 'exfil': 'IDS',
+               'fw_shun': 'FW', 'syslog_error': 'SYSLOG', 'link_down': 'NET', 'snmp_lost': 'NET', 'valhalla': 'VALHALLA', 'nirvana_rule': 'RULE', 'cpu_high': 'NET', 'wan_slow': 'NET', 'wan_loss': 'NET', 'edge_down': 'NET', 'edge_origin': 'NET', 'edge_slow': 'NET', 'edge_cert': 'NET', 'edge_cache': 'NET', 'login_brute': 'IDS', 'nexus_finding': 'NEXUS', 'ext_sensor': 'SENSOR', 'login_after_fail': 'IDS', 'exfil': 'IDS',
                'l2_loop': 'LOOP', 'ihr_outage': 'WORLD', 'ihr_delay': 'WORLD', 'radar_anomaly': 'WORLD', 'ai_finding': 'AI', 'darknet_scan': 'DARKNET', 'darknet_backscatter': 'DARKNET', 'darknet_misconfig': 'DARKNET', 'darknet_reflection': 'DARKNET'}
 SECURITY_SOURCES = {'IDS', 'FW', 'DARKNET', 'SENSOR', 'NEXUS'}
 _TS_PREFIX = re.compile(r'^\*?[A-Z][a-z]{2} +\d+ [\d:.]+: ')

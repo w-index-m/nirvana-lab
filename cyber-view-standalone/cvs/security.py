@@ -8,6 +8,7 @@
 - スキャン・総当たり: ACL の拒否ログ・ログイン失敗・フローを数える(scan_rules.py、sources.scan_detect)
 - フロー: sources.flow の NetFlow v5 / sFlow v5 を受ける(flow_collector.py)。端末どうしの通信の粒にも使う
 - 外部センサー: Loki から読んだログに、他社セキュリティ製品のアラートがあれば警報にする(sensor_syslog.py)
+- エッジ監視: sources.edge(または環境変数 NIRVANA_EDGE_URLS)のサイトへ本物の HTTP(S) でつなぐ(edge_watch.py)
 - 回線チェック: sources.wan_probe の宛先へ本物の ping を打ち、遅延とロスの推移を出す(wan_watch.py)
 """
 
@@ -25,8 +26,10 @@ from . import sensor_syslog
 from .attack_map import AttackTracker
 from .scan_rules import ScanDetector
 from .darknet import Darknet
+from .edge_watch import EdgeWatch, parse_targets
 from .flow_collector import FlowCollector
 from .flow_store import FlowStore
+from .latency_history import LatencyHistory, series_id
 from .nexus import NexusHub, NexusReporter
 from .wan_watch import WanSeries
 
@@ -136,6 +139,21 @@ class SiteSecurity:
         self.wan = WanSeries(fire=lambda rule, key, detail, now: a.fire(rule, key, key, None, detail, now=now))
         self.probes = src.get('wan_probe') or []
         self.probe_interval = float((src.get('wan_probe_interval') or 10))
+        # エッジ監視(CDN の向こうのサイト)。設定ファイルが優先、無ければ操作パネルで入れた NIRVANA_EDGE_URLS
+        ed = src.get('edge') or {}
+        self.edge = EdgeWatch(fire=lambda rule, key, name, detail, now: a.fire(rule, key, name, None, detail, now=now),
+                              note=lambda name, text, now: collector.snmp.watch.note(name, name, 'edge_ok', text, code='EDGE', now=now),
+                              interval=ed.get('interval') or 60, slow_ms=ed.get('slow_ms'))
+        try:
+            self.edge.set_targets(ed.get('targets') or parse_targets(os.environ.get('NIRVANA_EDGE_URLS', '')))
+        except ValueError as e:
+            collector.errors['edge'] = str(e)
+        # 遅延の履歴(1週間。設定ファイルと同じ場所の latency_history.db)。測る宛先があるときだけ作る
+        self.history = None
+        if self.edge.targets or self.probes:
+            self.history = LatencyHistory(os.environ.get('NETLAB_LATENCY_DB')
+                                          or os.path.join(cfg.get('_dir', '.'), 'latency_history.db'))
+            self.edge.history = self.history
         # ネクサス
         self.hub = NexusHub()
         self.hub_token = nx.get('token', '')
@@ -187,10 +205,17 @@ class SiteSecurity:
     def probe_tick(self):
         for p in self.probes:
             rtt, loss = ping(p['target'])
+            self.history.add(series_id('wan', p['target']), rtt)
             self.wan.add(f"probe|{p.get('name') or p['target']}", rtt, loss, kind=p.get('kind', 'probe'),
                          cpe='THIS-SITE', peer=p['target'], label=p.get('name') or p['target'], ip=p['target'])
 
+    def history_targets(self):
+        return self.edge.history_targets() + [
+            {'id': series_id('wan', p['target']), 'name': p.get('name') or p['target'], 'kind': 'wan'} for p in self.probes]
+
     def start(self):
+        if self.edge.targets:
+            self.edge.start()
         if self.store:
             self.store.start()
         if self.flows:
@@ -212,6 +237,9 @@ class SiteSecurity:
 
     def stop(self):
         self._stop.set()
+        self.edge.stop()
+        if self.history:
+            self.history.flush()
         if self.flows:
             self.flows.stop()
         if self.store:
