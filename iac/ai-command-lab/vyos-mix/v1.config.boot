@@ -9,7 +9,7 @@
 */ -}}
 
 {{- $cert := (.TLSCert | strings.ReplaceAll "-----BEGIN CERTIFICATE-----" "" | strings.ReplaceAll "-----END CERTIFICATE-----" "" | strings.ReplaceAll "\n" "") -}}
-{{- $key  := (.TLSKey | strings.ReplaceAll "-----BEGIN PRIVATE KEY-----" "" | strings.ReplaceAll "-----END PRIVATE KEY-----" "" | strings.ReplaceAll "\n" "") -}}
+{{- $key  := (.TLSKey | strings.ReplaceAll "-----BEGIN PRIVATE KEY-----" "" | strings.ReplaceAll "-----END PRIVATE KEY-----" "" | strings.ReplaceAll "\n" "") -}}{{- /* nosecret: 見出しの文字列だけ */ -}}
 {{- $ca   := (.TLSAnchor | strings.ReplaceAll "-----BEGIN CERTIFICATE-----" "" | strings.ReplaceAll "-----END CERTIFICATE-----" "" | strings.ReplaceAll "\n" "") -}}
 
 interfaces {

@@ -243,6 +243,8 @@ real product marks are used. On screen, Prometheus is labelled "VALHALLA".
 
 Introduction (Japanese): [docs/nirvana-introduction.md](docs/nirvana-introduction.md), PowerPoint: [English](docs/slides/nirvana-introduction-v2.en.pptx) / [Japanese](docs/slides/nirvana-introduction-v2.pptx).
 
+Feature overview in English (one page with screenshots): [docs/nirvana-overview-en/index.html](docs/nirvana-overview-en/index.html).
+
 There are two ways to use it:
 
 - **Lab edition**: run `python app.py` and open `http://localhost:8000/cyber-view`. The devices inside the emulator appear as they are.
@@ -310,6 +312,12 @@ What is saved: only the config file (`config.yaml`) and what you build in BOARD 
 events, alerts and logs stay in memory; long-term history is left to Prometheus / Loki / Zabbix / LibreNMS.
 
 ### 動画 / Videos
+
+**解説動画 / Explainer**(約 2 分 35 秒、動いている画面に字幕・ナレーション(VOICEVOX:No.7)・BGM / about 2.5 min, the live screen with Japanese captions, narration and music: link down, OSPF reroute, flap, L2 loop, MAC flap, storm-control): [docs/nirvana-explainer-video.md](docs/nirvana-explainer-video.md)
+
+English version: [docs/videos/nirvana-explainer-en.mp4](docs/videos/nirvana-explainer-en.mp4) (2 min 40 s, English captions and narration)
+
+[![ニルヴァーナの解説動画 / Nirvana explainer](docs/images/nirvana-explainer-poster.jpg)](docs/videos/nirvana-explainer.mp4)
 
 [![ニルヴァーナ DEMO / Nirvana DEMO](docs/videos/nirvana-hero.gif)](docs/videos/cyber-view-demo-music.mp4)
 

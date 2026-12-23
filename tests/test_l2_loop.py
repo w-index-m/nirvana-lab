@@ -294,3 +294,32 @@ def test_routed_ports_are_not_an_l2_loop():
     assert len(find_rings(vn, types, lambda d: False)) == 1                       # L2 なら輪
     assert find_rings(vn, types, lambda d: False, routed=lambda d, p: d == 'c1') == []   # c1 側がルーテッドなら輪は切れる
     assert find_rings(vn, types, lambda d: False, routed=lambda d, p: True) == []
+
+
+def test_deleted_device_does_not_leave_err_disable_behind(client, ev):
+    """装置を消して同じ ID で作り直したとき、前の err-disable が残って storm-control が効かなくなっていた"""
+    def build(ids):
+        for i, d in enumerate(ids):
+            client.post('/api/device', json={'id': d, 'type': 'catalyst', 'hostname': f'RE{i + 1}'})
+        for i in range(2):
+            client.post('/api/link', json={'a': ids[i], 'b': ids[i + 1], 'iface_a': G[1], 'iface_b': G[0]})
+        _cli(client, ids[2], 'configure terminal', f'interface {G[1]}', 'storm-control broadcast level 5',
+             'storm-control action shutdown', 'end')
+        _close(client, ids)
+
+    ids = [f'l2re-{uuid.uuid4().hex[:5]}-{i}' for i in range(3)]
+    build(ids)
+    t = time.time()
+    _tick(ev, t)
+    _tick(ev, t + 1.5)
+    assert loops.port_state(ids[2], G[1])                 # 1 回目は err-disable で止まる
+    for d in ids:
+        client.delete(f'/api/device/{d}')
+    assert not loops.port_state(ids[2], G[1])             # 消した装置の記録は残さない
+    build(ids)                                            # 同じ ID で作り直してもう一度輪にする
+    first = _mine(_tick(ev, t + 10), ids)
+    assert any(a['do'] == 'alert' for a in first)          # 作り直した輪は新しいループとして警報
+    acts = first + _mine(_tick(ev, t + 11.5), ids)
+    assert any(a['do'] == 'errdisable' and a['dev'] == ids[2] for a in acts)
+    cl = [a for a in _mine(_tick(ev, t + 12.5), ids) if a['do'] == 'cleared']
+    assert cl and 'storm-control' in cl[0]['loop']['resolved_by']
