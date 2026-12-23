@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nirvana feature overview</title>
+<meta name="claude:search" content="An English feature overview of Nirvana, a 3D network monitoring view that turns link outages, OSPF reroutes, flaps, Layer 2 loops and scans into things you can see. It explains the views, how events are detected, the native and add-on (Zabbix, LibreNMS) modes, the button-driven control panel and the AI log analysis. Dark, screenshot-led product overview page.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#06111a;--band:#0a1824;--card:#0e1f2d;--ink:#e8f5fb;--mute:#9fbfcf;--line:#1d3446;--cyan:#5ce1ff;--red:#ff5470;--amber:#ffc24d;--green:#4be3a0}
+:root[data-theme=light]{color-scheme:dark}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,system-ui,sans-serif;line-height:1.08;margin:0}
+h1{font-size:clamp(34px,5.2vw,52px);font-weight:700}
+h2{font-size:clamp(26px,3.4vw,38px);font-weight:700;margin-bottom:14px}
+h3{font-size:19px;font-weight:700;margin-bottom:6px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:var(--cyan)}
+img{max-width:100%;display:block;border-radius:10px}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.alt{background:var(--band)}
+.lead{font-size:18px;color:var(--mute);max-width:62ch}
+nav.scroll{display:flex;gap:18px;overflow-x:auto;padding:12px max(5vw,16px);border-bottom:1px solid var(--line);font-size:15px;white-space:nowrap}
+nav.scroll a{flex:none;text-decoration:none;color:var(--mute)}
+nav.scroll a:hover,nav.scroll a:focus-visible{color:var(--cyan)}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,3vw,44px);align-items:center}
+.hero .shot{box-shadow:0 0 0 1px var(--line),0 18px 60px rgba(0,0,0,.55)}
+.qs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:22px}
+.q{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:var(--card)}
+.q b{display:block;color:var(--cyan);font-family:"Space Grotesk",sans-serif;font-size:18px;margin-bottom:2px}
+.cap{font-size:14px;color:var(--mute);margin-top:8px}
+.flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:18px}
+.step{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px}
+.step h3{color:var(--cyan)}
+.step ul{margin:8px 0 0;padding-left:18px;color:var(--mute)}
+.marks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:22px}
+.mark{display:flex;gap:14px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.hex{flex:none;width:54px;height:48px;display:grid;place-items:center;font:700 22px/1 "Noto Sans JP","Hiragino Sans","Yu Gothic",sans-serif;color:#061019;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
+.mark p{color:var(--mute);margin:0;font-size:15px}
+.views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(18px,2.6vw,34px);margin-top:20px}
+.view h3{margin-top:12px}
+.view p{color:var(--mute);font-size:15px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:600}
+td:first-child{font-weight:600;color:var(--ink);white-space:nowrap}
+.scrollx{overflow-x:auto}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:18px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px}
+.box ul{margin:8px 0 0;padding-left:18px}
+.box li{margin-bottom:6px}
+.speed{margin-top:14px}
+.speed .row{display:grid;grid-template-columns:11em minmax(0,1fr) 7em;gap:10px;align-items:center;margin-bottom:8px;font-size:15px}
+.bar{height:12px;border-radius:6px;background:var(--cyan)}
+.bar.z{background:var(--amber)}.bar.l{background:#b48cff}
+.speed .t{color:var(--mute);text-align:right}
+.panel{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:clamp(18px,3vw,40px);align-items:center}
+.tag{display:inline-block;font-size:13px;color:var(--bg);background:var(--cyan);border-radius:4px;padding:1px 8px;margin-right:6px;font-weight:600}
+footer{color:var(--mute);font-size:14px}
+@media(max-width:820px){.hero,.panel,.views,.two,.flow,.marks,.qs{grid-template-columns:minmax(0,1fr)}.speed .row{grid-template-columns:8em minmax(0,1fr) 6em}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:400}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#how">How it works</a><a href="#views">Views</a><a href="#detect">What it detects</a><a href="#editions">Editions and modes</a><a href="#panel">Control panel</a><a href="#ai">AI</a><a href="#tested">Tested with</a><a href="#limits">Limits</a>
+</nav>
+
+<section class="band">
+  <div class="wrap hero">
+    <div>
+      <h1>Nirvana shows what your network is doing right now, in 3D</h1>
+      <p class="lead" style="margin-top:16px">A monitoring view that reads the data you already collect and turns link outages, OSPF reroutes, flaps, Layer 2 loops and scans into things you can see, with the evidence for each one.</p>
+      <div class="qs">
+        <div class="q"><b>Is the network healthy?</b>A four-area status board (network, traffic, security, syslog) and marks on the exact link or device.</div>
+        <div class="q"><b>Where is traffic flowing, and how much?</b>Link width and particle speed follow the real bit rate, per direction.</div>
+      </div>
+    </div>
+    <figure style="margin:0">
+      <img class="shot" src="img/loop.jpg" alt="Nirvana's Router Links view during a Layer 2 loop: three switches joined in a pulsing red ring, links at 1.82 Gbps and 91% utilization, MAC flap and high CPU notices floating above the switches." width="1280" height="548">
+      <figcaption class="cap">A real Layer 2 loop between three switches without spanning tree: 1.82 Gbps per link, MAC flap and CPU notices, and the "L2 LOOP" plate counting the seconds.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band alt" id="how">
+  <div class="wrap">
+    <h2>Collect, confirm, show</h2>
+    <p>Nirvana does not replace your monitoring stack. It reads it, confirms what changed, and draws it where it happened.</p>
+    <div class="flow">
+      <div class="step"><h3>1. Collect or read</h3>
+        <ul><li>Collect directly: SNMP v2c and v3, gNMI (through gnmic), syslog, SNMP traps, NetFlow v5/v9, IPFIX and sFlow</li>
+        <li>Or read what you already run: Prometheus, Loki, Zabbix and LibreNMS</li></ul></div>
+      <div class="step"><h3>2. Confirm</h3>
+        <ul><li>A link is down if any of four sources says so: <b>STATE</b>, <b>SYSLOG</b>, <b>TRAP</b> or <b>POLL</b>, and the screen shows which ones did</li>
+        <li>Rules for flaps, scans, brute-force logins, loops and CPU, each with its own threshold</li></ul></div>
+      <div class="step"><h3>3. Show and tell</h3>
+        <ul><li>Every change gets one of three marks on the 3D map, on the link or device it belongs to</li>
+        <li>Recoveries are announced too, not just failures</li>
+        <li>Optional spoken alerts in the browser ("Link down between CR1 and CR2")</li></ul></div>
+    </div>
+    <div class="marks">
+      <div class="mark"><div class="hex" style="background:var(--green)">情</div><div><h3>Info</h3><p>Something changed or came back: a link is up again, a route was added, CPU recovered.</p></div></div>
+      <div class="mark"><div class="hex" style="background:var(--amber)">注</div><div><h3>Notice</h3><p>Worth a look: an interface flapping, CPU staying high, a MAC address moving between ports.</p></div></div>
+      <div class="mark"><div class="hex" style="background:var(--red)">警</div><div><h3>Alert</h3><p>Act now: link down, device not answering SNMP, BGP peer down, Layer 2 loop, scan detected.</p></div></div>
+    </div>
+    <p class="cap" style="margin-top:12px">The marks are the Japanese characters used on screen. Most other labels are already in English (LINK DOWN, NORMAL, HIGH LOAD).</p>
+  </div>
+</section>
+
+<section class="band" id="views">
+  <div class="wrap">
+    <h2>One screen, several views of the same network</h2>
+    <div class="views">
+      <div class="view"><img src="img/link-down.jpg" alt="Router Links view with four routers; the link between R3 and R4 is marked LINK DOWN with STATE and SYSLOG evidence chips." width="1280" height="548" loading="lazy">
+        <h3>Router Links</h3><p>Every link with its live rate and utilization. When one fails it turns red with a LINK DOWN plate and the evidence chips that confirmed it.</p></div>
+      <div class="view"><img src="img/ospf.jpg" alt="OSPF view showing adjacency badges, area 0 and a gold shortest-path tree to destination 10.200.101.0/24 with interface costs." width="1280" height="548" loading="lazy">
+        <h3>OSPF</h3><p>Adjacency state with the dead timer counting down, areas, interface costs and the shortest-path tree to any destination. You watch traffic reroute after a failure.</p></div>
+      <div class="view"><img src="img/cyber-view-v3-ok_24.jpg" alt="Network view: a /24 subnet drawn as a 16 by 16 grid of addresses inside a wireframe sphere, with devices standing as pillars." width="1400" height="788" loading="lazy">
+        <h3>Network</h3><p>The IP address space as a grid you drill into, from /0 down to a single host. Devices stand as pillars and traffic flows as particles.</p></div>
+      <div class="view"><img src="img/cyber-view-darknet.jpg" alt="Darknet view: arcs from source addresses landing on an unused address block, with counts for scans, DDoS backscatter and reflection probes." width="1400" height="788" loading="lazy">
+        <h3>Darknet</h3><p>Traffic that reaches an unused address block, sorted into scans, DDoS backscatter, misconfiguration and reflection-attack preparation, with daily statistics.</p></div>
+      <div class="view"><img src="img/cyber-view-world-city-america.jpg" alt="World view: a globe centered on North America with city-to-city paths and latency labels such as Seattle and New York." width="1400" height="788" loading="lazy">
+        <h3>World</h3><p>A globe with traffic to AWS and Google Cloud regions, city-to-city paths and latency from RIPE Atlas, attack-source cities, and Cloudflare Radar data when you add a token.</p></div>
+      <div class="view">
+        <h3 style="margin-top:0">More views</h3>
+        <div class="scrollx"><table class="stack"><thead><tr><th>View</th><th>What it is for</th></tr></thead><tbody>
+          <tr><td>L2 Loop</td><td>Rings between switches without spanning tree, detected within a second; shows how the loop was stopped</td></tr>
+          <tr><td>ATT&amp;CK</td><td>Alerts mapped to MITRE ATT&amp;CK tactics and techniques, per site</td></tr>
+          <tr><td>WAN</td><td>Broadband line checks: PPPoE, IPoE and IPsec state, latency and loss over time</td></tr>
+          <tr><td>Response</td><td>From an alert, review a planned CLI fix (block a source, cut a loop), apply it, and undo it later</td></tr>
+          <tr><td>Board, Explore, Alerts</td><td>Grafana-style dashboards, PromQL and LogQL queries, alert rules with webhooks; imports Grafana dashboard JSON</td></tr>
+          <tr><td>AI</td><td>Log analysis that summarizes findings and suggests what to check next</td></tr>
+        </tbody></table></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="detect">
+  <div class="wrap">
+    <h2>What it detects, and from where</h2>
+    <div class="scrollx"><table class="stack"><thead><tr><th>Event</th><th>How Nirvana knows</th><th>Mark</th></tr></thead><tbody>
+      <tr><td>Link down and back up</td><td>Interface state, syslog %LINK/%LINEPROTO, linkDown/linkUp traps, polled ifOperStatus</td><td>Alert, then Info</td></tr>
+      <tr><td>Device not answering</td><td>Prometheus <code>up</code> for the SNMP job, Zabbix host availability, LibreNMS device status</td><td>Alert</td></tr>
+      <tr><td>Flapping interface or route</td><td>Vendor-specific syslog patterns (Cisco, Catalyst, Fujitsu Si-R) and repeated route changes</td><td>Notice</td></tr>
+      <tr><td>OSPF and BGP changes</td><td>OSPF-MIB and BGP4-MIB, route table diffs (IP-FORWARD-MIB)</td><td>Info or Alert</td></tr>
+      <tr><td>Layer 2 loop</td><td>Rings among switches plus MAC flap logs; cleared by storm-control, BPDU guard or loop detection</td><td>Alert, then Info</td></tr>
+      <tr><td>Scans and brute-force logins</td><td>ACL deny logs (%SEC-6-IPACCESSLOGP), login failures, flow records</td><td>Alert</td></tr>
+      <tr><td>Service checks</td><td>Prometheus blackbox_exporter: ping, DNS latency, HTTP status, TLS certificate expiry</td><td>Alert, then Info</td></tr>
+      <tr><td>CPU and memory</td><td>CISCO-PROCESS-MIB, Zabbix and LibreNMS processor data</td><td>Info or Notice</td></tr>
+      <tr><td>Problems already raised elsewhere</td><td>Zabbix problems and LibreNMS alerts, grouped by device and neighbor with a likely root cause</td><td>Alert, then Info when resolved</td></tr>
+    </tbody></table></div>
+    <h3 style="margin-top:26px">How fast it notices a link going down</h3>
+    <p class="cap" style="margin-top:0">Measured in our lab. The delay comes from each source's own polling interval, not from Nirvana.</p>
+    <div class="speed">
+      <div class="row"><span>Syslog or trap</span><span class="bar" style="width:4%"></span><span class="t">seconds</span></div>
+      <div class="row"><span>Zabbix polling</span><span class="bar z" style="width:30%"></span><span class="t">about 1.5 min</span></div>
+      <div class="row"><span>LibreNMS polling</span><span class="bar l" style="width:100%"></span><span class="t">about 5 min</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="editions">
+  <div class="wrap">
+    <h2>Two editions, two ways to feed them</h2>
+    <div class="two">
+      <div class="box"><h3>Lab edition</h3>
+        <p>Runs inside the multi-vendor network emulator in the same repository (17 device types, including Cisco IOS and NX-OS, Catalyst, ASA, Arista, Juniper, FortiGate, F5 BIG-IP, AWS ALB, Yamaha and Fujitsu). Several protocols run on real sockets, so OSPF, BGP, SNMP, SSH and gNMI behave like the real thing.</p>
+        <p style="margin:0">Good for training, testing a change before production, and demos.</p></div>
+      <div class="box"><h3>Standalone edition</h3>
+        <p>For real networks. It does not depend on the emulator and never logs in to your devices to change them.</p>
+        <ul>
+          <li><span class="tag">Native</span>collects gNMI and SNMP into Prometheus (shown on screen as "VALHALLA") and receives syslog, traps and flows directly. Notices outages in seconds.</li>
+          <li><span class="tag">Add-on</span>reads an existing Zabbix, LibreNMS or both through their APIs with a read-only token. No device changes needed. Leave the device list empty and it imports devices and links from them.</li>
+        </ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="panel">
+  <div class="wrap panel">
+    <div>
+      <h2>Set up with buttons, not commands</h2>
+      <p>The standalone edition ships with a local control panel for Windows (through WSL) and Linux.</p>
+      <ul>
+        <li><b>Start:</b> pick native or add-on mode, enter device IPs, press Start</li>
+        <li><b>Connections:</b> save Zabbix, LibreNMS and AI settings and test each one; tokens are never shown again</li>
+        <li><b>Test servers in one click:</b> stand up a lab Zabbix 7.0 or LibreNMS in Docker, already wired to Nirvana with a read-only token</li>
+        <li><b>Check-up:</b> checks WSL, Docker, each service, the data sources, Ollama and free disk space, with a fix-it button next to every problem</li>
+        <li><b>Update:</b> pulls the latest version and restarts itself</li>
+        <li><b>Autostart:</b> starts everything when you sign in to Windows</li>
+      </ul>
+    </div>
+    <figure style="margin:0">
+      <img src="img/nirvana-panel-checkup.jpg" alt="Control panel after a check-up, listing three problems with buttons to start gnmic and Prometheus, open the Start tab, and ask the local AI." width="1400">
+      <figcaption class="cap">Check-up results with fix-it buttons. The panel and the user manual are in Japanese today.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band" id="ai">
+  <div class="wrap">
+    <h2>AI that explains, and never acts on its own</h2>
+    <div class="two">
+      <div class="box"><h3>Log analysis</h3>
+        <ul>
+          <li>Works with Claude, any OpenAI-compatible API, or a local model through Ollama; without any of them it falls back to built-in rules</li>
+          <li>Passwords, keys and IP addresses are masked before anything is sent, and restored in the answer</li>
+          <li>Returns a summary, findings and the CLI commands to check next</li>
+          <li>Dangerous commands such as <code>reload</code> or <code>write erase</code> are blocked; in the lab edition a person must confirm every command, and the standalone edition never runs them</li>
+        </ul></div>
+      <div class="box"><h3>Help with setup, kept on your PC</h3>
+        <ul>
+          <li>When a step fails, "Ask the local AI" sends the error, the panel's state and the relevant manual sections to Ollama on the same machine only</li>
+          <li>It answers with a likely cause, next steps and a shortcut to an existing button; nothing runs automatically</li>
+          <li>"Prepare the local AI" downloads a model with a progress bar; "Test the AI's answers" grades it on six common failures</li>
+        </ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="tested">
+  <div class="wrap">
+    <h2>Tested against the real software</h2>
+    <div class="scrollx"><table class="stack"><thead><tr><th>Component</th><th>Versions we ran</th></tr></thead><tbody>
+      <tr><td>Switch</td><td>Cisco Catalyst WS-C3650, IOS-XE 16.12 (gNMI, SNMP, syslog, Zabbix)</td></tr>
+      <tr><td>Monitoring</td><td>Zabbix 7.0.32, LibreNMS 26.11.0, Prometheus 2.54, snmp_exporter 0.28, blackbox_exporter 0.25, Loki 3.1, Grafana 11.3</td></tr>
+      <tr><td>Clients</td><td>gnmic, net-snmp (v2c and v3 with SHA-2 and AES), nmap, paramiko</td></tr>
+      <tr><td>Runs on</td><td>Python 3; Windows through WSL, or Linux; Docker for the optional test servers</td></tr>
+    </tbody></table></div>
+  </div>
+</section>
+
+<section class="band" id="limits">
+  <div class="wrap">
+    <h2>Good to know before you try it</h2>
+    <div class="two">
+      <div class="box"><h3>Limits</h3>
+        <ul>
+          <li>Nirvana shows and explains; it is not a replacement for your NMS's alert routing or long-term storage, which stay in Prometheus, Loki, Zabbix or LibreNMS</li>
+          <li>Polled sources are only as fast as their polling interval</li>
+          <li>The World view needs outside data (for example a Cloudflare API token) to show more than samples</li>
+          <li>Spoken alerts and sounds come from the browser and only play while the page is open</li>
+        </ul></div>
+      <div class="box"><h3>Language and name</h3>
+        <ul>
+          <li>The 3D screen is mostly English; the control panel, user manual and the narrated explainer video are Japanese today</li>
+          <li>Nirvana is inspired by NIRVANA-Kai, a research visualization system from Japan's NICT. The name and logo here are original, and the project is not affiliated with NICT or any vendor named on this page</li>
+        </ul></div>
+    </div>
+    <footer style="margin-top:28px">Screenshots are from the lab edition running the scenarios described above.</footer>
+  </div>
+</section>
+
+</body>
+</html>

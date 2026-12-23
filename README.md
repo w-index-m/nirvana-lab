@@ -187,6 +187,8 @@ real product marks are used. On screen, Prometheus is labelled "VALHALLA".
 
 Introduction (Japanese): [docs/nirvana-introduction.md](docs/nirvana-introduction.md), PowerPoint: [docs/nirvana-introduction.pptx](docs/nirvana-introduction.pptx).
 
+Feature overview in English (one page with screenshots): [docs/nirvana-overview-en/index.html](docs/nirvana-overview-en/index.html).
+
 There are two ways to use it:
 
 - **Lab edition**: run `python app.py` and open `http://localhost:8000/cyber-view`. The devices inside the emulator appear as they are.
