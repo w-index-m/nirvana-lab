@@ -1,9 +1,11 @@
 """
-実装機能の紹介動画を作る(台本 script_ja.json → 声・時刻表・BGM → 画面の録画 → mp4)
+実装機能の紹介動画を作る(台本 script_ja.json / script_en.json → 声・時刻表・BGM → 画面の録画 → mp4)
 
     python tools/video/features/build.py <作業フォルダ> <出力.mp4> [--engine http://127.0.0.1:50021] [--speaker 30] [--audio-only]
+                                             [--lang en --kokoro-dir <モデルのフォルダ>]
 
 - 台本の s は字幕、r は VOICEVOX に渡す読み(読み間違えやすい語はカタカナ)
+- 英語版の声は Kokoro(make_narration.py の説明を参照)
 - 読み上げの長さから場面の時刻を決めるので、台本を直して流すだけで画面も合う
 - 画面は page.html(図・実機の画像・解説動画の切り抜き)を record.js(Playwright)で録画する
   録画の頭の紫の画面を目印に、画と音の始まりをそろえる
@@ -22,16 +24,19 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE.parent))
 import make_bgm  # noqa: E402
-from make_narration import SR, synth  # noqa: E402
+from make_narration import SR, Kokoro, synth  # noqa: E402
 
 LEAD, GAP, TAIL = 0.8, 0.35, 0.9        # 場面の頭・文の間・場面の終わり(秒)
 
 
 def say(work, a, text):
     """同じ文は前に作った声を使う(台本を少し直すたびに全部作り直さない)"""
-    p = work / ('v-' + hashlib.sha1(f'{a.speaker}|{text}'.encode()).hexdigest()[:16] + '.npy')
+    who = a.voice if a.lang == 'en' else a.speaker
+    p = work / ('v-' + hashlib.sha1(f'{who}|{text}'.encode()).hexdigest()[:16] + '.npy')
     if not p.exists():
-        np.save(p, synth(a.engine, a.speaker, text, 1.0))
+        if a.lang == 'en':
+            a.kokoro = getattr(a, 'kokoro', None) or Kokoro(a.kokoro_dir, a.voice)
+        np.save(p, a.kokoro(text, 1.0) if a.lang == 'en' else synth(a.engine, a.speaker, text, 1.0))
     return np.load(p)
 
 
@@ -42,10 +47,13 @@ def main():
     ap.add_argument('--engine', default='http://127.0.0.1:50021')
     ap.add_argument('--speaker', type=int, default=30)
     ap.add_argument('--audio-only', action='store_true')
+    ap.add_argument('--lang', choices=['ja', 'en'], default='ja')
+    ap.add_argument('--kokoro-dir', default='.')
+    ap.add_argument('--voice', default='af_heart')
     a = ap.parse_args()
     w = pathlib.Path(a.work)
     w.mkdir(parents=True, exist_ok=True)
-    d = json.loads((HERE / 'script_ja.json').read_text(encoding='utf-8'))
+    d = json.loads((HERE / f'script_{a.lang}.json').read_text(encoding='utf-8'))
 
     t, clips = 0.0, []
     for s in d['scenes']:
@@ -85,7 +93,7 @@ def main():
     ff = ['ffmpeg', '-loglevel', 'error', '-y']
     for s in d['scenes']:                # 解説動画の切り抜き(Chromium で再生できる webm、字幕の部分は落とす)
         for i, at in enumerate(s.get('cuts', [])):
-            subprocess.run(ff + ['-ss', str(at), '-t', '14', '-i', str(ROOT / 'docs/videos/nirvana-explainer.mp4'), '-an',
+            subprocess.run(ff + ['-ss', str(at), '-t', '14', '-i', str(ROOT / d.get('clip', 'docs/videos/nirvana-explainer.mp4')), '-an',
                                  '-vf', 'crop=1280:548:0:0', '-c:v', 'libvpx', '-b:v', '4M', '-deadline', 'realtime',
                                  str(w / f"{s['id']}{i}.webm")], check=True)
     r = subprocess.run(['node', str(HERE / 'record.js'), str(w), str(ROOT)], check=True, capture_output=True, text=True)
