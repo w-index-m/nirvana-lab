@@ -255,7 +255,7 @@ events, alerts and logs stay in memory; long-term history is left to Prometheus 
 
 ### 動画 / Videos
 
-**解説動画 / Explainer**(約 2 分 35 秒、動いている画面に字幕 / about 2.5 min, the live screen with Japanese captions: link down, OSPF reroute, flap, L2 loop, MAC flap, storm-control): [docs/nirvana-explainer-video.md](docs/nirvana-explainer-video.md)
+**解説動画 / Explainer**(約 2 分 35 秒、動いている画面に字幕・ナレーション(VOICEVOX:No.7)・BGM / about 2.5 min, the live screen with Japanese captions, narration and music: link down, OSPF reroute, flap, L2 loop, MAC flap, storm-control): [docs/nirvana-explainer-video.md](docs/nirvana-explainer-video.md)
 
 [![ニルヴァーナの解説動画 / Nirvana explainer](docs/images/nirvana-explainer-poster.jpg)](docs/videos/nirvana-explainer.mp4)
 

@@ -2,7 +2,9 @@
 
 [![ニルヴァーナの解説動画](images/nirvana-explainer-poster.jpg)](videos/nirvana-explainer.mp4)
 
-動画(約 2 分 35 秒・字幕つき・音なし): [videos/nirvana-explainer.mp4](videos/nirvana-explainer.mp4)
+動画(約 2 分 35 秒・字幕つき・ナレーションと BGM つき): [videos/nirvana-explainer.mp4](videos/nirvana-explainer.mp4)
+
+ナレーション: VOICEVOX:No.7(アナウンス)
 
 エミュレータで本当に動かしている `/cyber-view` を録画し、その上に字幕を重ねました。映っている障害・ループ・遮断は、
 録画中に本物の CLI(`shutdown`・`storm-control` など)を装置に入れて起こしたものです。作り物のアニメーションではありません。
@@ -29,7 +31,11 @@
 
 1. エミュレータを起動(`saved_config.json` は消しておく。前回の装置が画面に混ざるため): `NETLAB_AUTH_DISABLE=1 python -m uvicorn app:app --port 8000`
 2. `node tools/video/nirvana_explainer.js <出力フォルダ>` → `*.webm` と `marks.txt`(字幕を出した時刻)
-3. `ffmpeg -i <webm> -vf fps=20 -c:v libx264 -preset slower -crf 30 -pix_fmt yuv420p -movflags +faststart nirvana-explainer.mp4`(約 15 MB)
+3. BGM を作る: `python tools/video/make_bgm.py bgm.wav 155.5`(numpy だけで合成するオリジナルの曲。100 BPM・A マイナーで、リンク断とループの場面は緊張感のある和音・速い刻み・歪んだベース、復旧と解消は明るいチャイム)
+4. ナレーションを作って BGM と重ねる: VOICEVOX ENGINE を起動し(`docker run -d --network host voicevox/voicevox_engine:cpu-latest`、Docker Hub が混んでいれば `mirror.gcr.io/voicevox/voicevox_engine:cpu-latest`)、
+   `python tools/video/make_narration.py bgm.wav mix.wav`。台本は `SCRIPT`(読み始める秒・文・その場面で使える秒)。場面に収まらなければ少し速く読ませる。読み上げの間は BGM を約 -9 dB に下げる
+5. 動画と音声をまとめ、クレジットを右下に入れる:
+   `ffmpeg -i <webm> -i mix.wav -vf "fps=20,drawtext=fontfile=/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf:text='VOICEVOX\:No.7':fontsize=15:fontcolor=white@0.75:x=w-tw-14:y=h-th-10:box=1:boxcolor=black@0.35:boxborderw=4" -c:v libx264 -preset slower -crf 30 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest -movflags +faststart nirvana-explainer.mp4`(約 18 MB)
 
 - デモの自動シナリオ(`/api/demo/start`)は 4 台のラボを組むのにだけ使い、組めたら止めます。デモの障害は ping の合間にしか進まず起きる時刻がぶれ、字幕とずれたためです。通信・障害・復旧・フラップはスクリプトが CLI で入れます。
 - ROUTER LINKS の更新は 10 秒ごとにしています(既定の 1 分だとループの流量が出るまで遅い)。
@@ -44,5 +50,7 @@
 
 ## 気をつけること
 
-- 音は入っていません(画面の BGM・効果音・読み上げはブラウザの Web Audio / 音声合成で、録画には入らない)。
+- 画面の BGM・効果音・読み上げ(声ボタン)はブラウザの Web Audio / 音声合成で、録画には入りません。動画の音は後から重ねた BGM とナレーションです。
+- ナレーションは VOICEVOX の No.7(アナウンス)。VOICEVOX の音声を使うときはクレジット(「VOICEVOX:No.7」)が要るので、動画の右下とこの文書に入れています。配布や公開の前に、VOICEVOX と No.7 の利用規約をご確認ください。
+- 台本は、読み間違えやすい語をカタカナで書いています(オーエスピーエフ、エルツーループ、マックフラップなど)。VOICEVOX が付けた読み仮名で、「情」が「じょう」と読まれることなども確かめました。
 - WORLD(地球儀)は外しました。この環境では外部のデータが取れず、見本データも画面に出なかったためです。
