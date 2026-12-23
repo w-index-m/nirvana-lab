@@ -150,6 +150,7 @@ sources:
   # edge:
   #   interval: 60
   #   slow_ms: 1000
+  #   path_interval: 300      # 途中の経路(traceroute)を測る間隔(秒)。0 で測らない
   #   targets:
   #     - {name: 会社サイト, url: "https://www.example.com/", origin: 203.0.113.10}
   # 複数拠点の横断分析(ネクサス)。url を書くと中央へ送る。url 無しで token だけなら、この画面が中央になる

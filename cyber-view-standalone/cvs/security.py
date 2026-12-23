@@ -24,6 +24,7 @@ from collections import deque
 
 from . import sensor_syslog
 from .attack_map import AttackTracker
+from .path_trace import PathWatch
 from .scan_rules import ScanDetector
 from .darknet import Darknet
 from .edge_watch import EdgeWatch, parse_targets
@@ -148,6 +149,9 @@ class SiteSecurity:
             self.edge.set_targets(ed.get('targets') or parse_targets(os.environ.get('NIRVANA_EDGE_URLS', '')))
         except ValueError as e:
             collector.errors['edge'] = str(e)
+        every = float(ed.get('path_interval', 300))          # 途中の経路(traceroute)。0 で測らない
+        if every > 0:
+            self.edge.path = PathWatch(self.edge.trace_targets, self.edge.resolve, fire=self.edge.fire, interval=every)
         # 遅延の履歴(1週間。設定ファイルと同じ場所の latency_history.db)。測る宛先があるときだけ作る
         self.history = None
         if self.edge.targets or self.probes:

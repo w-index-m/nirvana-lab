@@ -36,6 +36,7 @@ RULES = {
     'edge_down': {'name': 'エッジの応答なし', 'severity': 'medium', 'cooldown': 0, 'source': 'NET'},
     'edge_origin': {'name': 'オリジンの応答なし', 'severity': 'warning', 'cooldown': 300, 'source': 'NET'},
     'edge_slow': {'name': 'エッジの応答の遅れ', 'severity': 'warning', 'cooldown': 300, 'source': 'NET'},
+    'path_slow': {'name': '途中の経路の遅れ', 'severity': 'warning', 'cooldown': 300, 'source': 'NET'},
     'edge_cert': {'name': 'エッジの証明書の期限', 'severity': 'warning', 'cooldown': 3600, 'source': 'NET'},
     'edge_cache': {'name': 'エッジのキャッシュ外れ', 'severity': 'warning', 'cooldown': 300, 'source': 'NET'},
     'nexus_finding': {'name': 'ネクサス(複数拠点)の所見', 'severity': 'high', 'cooldown': 0, 'source': 'NEXUS'},
