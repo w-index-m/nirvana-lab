@@ -2963,7 +2963,7 @@
       if (!r) return `<div class="box"><h4><span>${esc(x.name)}</span><b class="dim">測定中</b></h4></div>`;
       const c = EDGE_CACHE[r.cache], tot = r.total_ms || r.ttfb_ms;
       return `<div class="box"><h4><span style="color:${EDGE_COL[r.cdn] || '#fff'}">${esc(x.name)}</span><b class="${st}">${r.status ? 'HTTP ' + r.status : '応答なし'}${r.ttfb_ms == null ? '' : ' ・ ' + Math.round(r.ttfb_ms) + 'ms'}</b></h4>
-        <div class="row dim">${esc(x.url)}</div>
+        <div class="row dim">${esc(x.url)}${x.usual_ms == null ? '' : ` ・ 普段 ${Math.round(x.usual_ms)}ms`}</div>
         <div class="row">${esc(r.cdn || 'CDN は不明')}${r.pop ? ' ・ 拠点 ' + esc(r.pop) + (r.city ? '(' + esc(r.city) + ')' : '') : ''}${r.ip ? ' ・ ' + esc(r.ip) : ''}${r.via_proxy ? ' ・ プロキシ経由' : ''}</div>
         ${tot ? `<div class="bar">${EDGE_PART.map(p => r[p[0]] ? `<i title="${p[1]} ${r[p[0]]}ms" style="width:${r[p[0]] / tot * 100}%;background:${p[2]}"></i>` : '').join('')}</div>` : ''}
         <div class="row">キャッシュ <b class="${c ? c[1] : 'dim'}" title="${esc(r.cache_raw)}">${c ? c[0] : '不明'}</b>${x.hit_rate == null ? '' : ` ・ 当たる割合 ${Math.round(x.hit_rate * 100)}%`}${r.age == null ? '' : ` ・ 保存から ${r.age}秒`}${r.cert_days == null ? '' : ` ・ 証明書 残り ${Math.floor(r.cert_days)}日`}</div>

@@ -97,7 +97,8 @@ RULES = {
     'edge_origin': {'name': 'オリジンの応答なし', 'severity': 'warning', 'window': 0, 'threshold': 2, 'cooldown': 300,
                     'desc': 'エッジは答えているが、直接つないだオリジンが2回続けて失敗'},
     'edge_slow': {'name': 'エッジの応答の遅れ', 'severity': 'warning', 'window': 0, 'threshold': 1000, 'cooldown': 300,
-                  'desc': '最初の応答までの時間が3回続けてしきい値以上(NETLAB_EDGE_SLOW_MS、既定 1000ms)'},
+                  'desc': '最初の応答までの時間が3回続けて、普段(1週間の中央値)の3倍かつ 100ms 以上遅い、'
+                          'またはしきい値以上(NETLAB_EDGE_SLOW_MS、既定 1000ms)'},
     'edge_cert': {'name': 'エッジの証明書の期限', 'severity': 'warning', 'window': 0, 'threshold': 14, 'cooldown': 3600,
                   'desc': '証明書の残りがしきい値より少ない(NETLAB_EDGE_CERT_DAYS、既定 14 日)'},
     'edge_cache': {'name': 'エッジのキャッシュ外れ', 'severity': 'warning', 'window': 0, 'threshold': 5, 'cooldown': 300,

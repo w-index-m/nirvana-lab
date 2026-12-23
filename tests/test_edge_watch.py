@@ -280,3 +280,28 @@ def test_standalone_keeps_wan_probe_history(monkeypatch, tmp_path):
     c.sec.probe_tick()
     r = view(c.sec.history, c.sec.history_targets(), 1)['rows'][0]
     assert (r['name'], r['kind'], r['avg_ms']) == ('本社', 'wan', 12.5) and (tmp_path / 'latency_history.db').exists()
+
+
+def test_slower_than_usual_warns_even_below_the_fixed_line(tmp_path):
+    from engine.latency_history import LatencyHistory
+    now = 1_800_000_000
+    h = LatencyHistory(tmp_path / 'h.db')
+    w, t, fired, _n = _watch()
+    w.history, sid = h, w.history_targets()[0]['id']
+    for m in range(1, 50):
+        h.add(sid, 30.0, now=now - m * 60)
+    h.flush(now)
+    for i in range(3):
+        w.add(t, _res(ttfb=300.0), now=now + i)
+    assert not fired and h.usual(sid, now) is None                 # まだ 60 分ぶん無いので、普段は決めない
+    for m in range(50, 3000):
+        h.add(sid, 900.0 if m % 20 == 0 else 30.0, now=now - m * 60)
+    h.flush(now)
+    now += 700                                                      # 計算し直す間隔を過ぎた
+    w.add(t, _res(ttfb=95.0), now=now)                              # 3倍だが 100ms 未満の差
+    assert w.snapshot()['targets'][0]['usual_ms'] == 30.0 and w.snapshot()['targets'][0]['state'] == 'ok'
+    for i in range(4):
+        w.add(t, _res(ttfb=300.0), now=now + i)
+    assert [f[0] for f in fired] == ['edge_slow'] and '普段は 30ms' in fired[0][1]
+    w.add(t, _res(ttfb=31.0), now=now + 9)
+    assert w.snapshot()['targets'][0]['state'] == 'ok'

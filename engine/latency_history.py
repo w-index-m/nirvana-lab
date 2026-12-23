@@ -11,6 +11,7 @@ URL そのものは保存しない(問い合わせ部にトークンが入って
 import hashlib
 import os
 import sqlite3
+import statistics
 import threading
 import time
 
@@ -34,6 +35,7 @@ class LatencyHistory:
         self._last_flush = time.time()
         self._last_prune = 0.0
         self._ready = False
+        self._usual = {}
 
     def _open(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -88,6 +90,27 @@ class LatencyHistory:
                     if len(self._buf) < 5000:
                         for k, v in rows.items():
                             self._buf.setdefault(k, v)
+
+    def usual(self, sid, now=None, days=7, min_minutes=60):
+        """普段の遅延(直近1週間の、1分ごとの平均の中央値)。60 分ぶんたまるまでは None。10 分ごとに計算し直す"""
+        now = time.time() if now is None else now
+        c = self._usual.get(sid)
+        if c and 0 <= now - c[0] < 600:
+            return c[1]
+        with self._db_lock:
+            try:
+                db = self._open()
+                try:
+                    v = [r[0] for r in db.execute('SELECT ms_sum / (n - fail) FROM latency WHERE id = ? AND t >= ? AND t <= ? '
+                                                  'AND n > fail', (sid, now - days * 86400, now))]
+                finally:
+                    db.close()
+            except (sqlite3.Error, OSError) as e:
+                self.error = f'履歴を読めません: {e}'
+                return None
+        m = round(statistics.median(v), 1) if len(v) >= min_minutes else None
+        self._usual[sid] = (now, m)
+        return m
 
     def query(self, ids, hours, now=None):
         """{id: {'points': [[時刻, 平均ms, 最大ms, 接続の平均ms, 回数, 失敗], …], まとめ}}。hours は 1〜192"""

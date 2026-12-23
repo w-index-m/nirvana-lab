@@ -37,6 +37,7 @@ CLOUD_TARGETS = [{'name': f'AWS {n}', 'url': f'https://dynamodb.{r}.amazonaws.co
     ('東京', 'ap-northeast-1'), ('大阪', 'ap-northeast-3'), ('シンガポール', 'ap-southeast-1'), ('バージニア', 'us-east-1'))]
 HOLD_DOWN = 2       # 続けて失敗したら「警」(1回だけの取りこぼしでは鳴らさない)
 HOLD_SLOW = 3
+USUAL_TIMES, USUAL_PLUS_MS = 3, 100      # 普段の3倍以上、かつ 100ms 以上遅ければ「普段より遅い」
 CACHE_LOST = 5      # 当たっていたキャッシュが、続けてこの回数外れたら「注」
 MAX_TARGETS = 12
 MAX_BODY = 65536    # 本文はここまで読んで切る(大きなファイルを毎回落とさない)
@@ -376,6 +377,8 @@ class EdgeWatch:
         """1回分の結果を積み、変化を「警」「注」「情」にする"""
         now = time.time() if now is None else now
         side, why = verdict(r, o)
+        usual = self.history.usual(series_id('edge', t['url']), now) if self.history else None
+        late = self._late(r, usual)
         out = []
         with self._lock:
             if t not in self.targets:              # 測っている間に外された
@@ -383,6 +386,7 @@ class EdgeWatch:
             s = self.state.setdefault(t['key'], {'series': deque(maxlen=self.maxlen), 'caches': deque(maxlen=20), 'bad': 0,
                                                  'slow': 0, 'origin_bad': 0, 'warned': set(), 'hits': 0, 'misses': 0})
             s['last'], s['origin'], s['t'], s['side'], s['why'] = r, o, now, side, why
+            s['usual'], s['late'] = usual, late
             s['series'].append((now, r['ttfb_ms'] if r['ok'] else None, r['status'], r['cache']))
             w = s['warned']
 
@@ -396,10 +400,9 @@ class EdgeWatch:
             if r['ok'] and 'edge_down' in w:
                 out.append(('note', None, f"応答が戻った(HTTP {r['status']}、{r['ttfb_ms']:.0f}ms)"))
             edge('edge_down', s['bad'] >= HOLD_DOWN, r['ok'], f"{r['error']}。{why}")
-            slow = r['ok'] and r['ttfb_ms'] >= self.slow_ms
-            s['slow'] = s['slow'] + 1 if slow else 0
-            edge('edge_slow', s['slow'] >= HOLD_SLOW, r['ok'] and not slow,
-                 f"最初の応答まで {r['ttfb_ms'] or 0:.0f}ms({HOLD_SLOW}回続けて {self.slow_ms:.0f}ms 以上)")
+            s['slow'] = s['slow'] + 1 if late else 0
+            edge('edge_slow', s['slow'] >= HOLD_SLOW, r['ok'] and not late,
+                 f'{late}。{HOLD_SLOW}回続いた')
             ob = r['ok'] and o is not None and not o['ok']
             s['origin_bad'] = s['origin_bad'] + 1 if ob else 0
             edge('edge_origin', s['origin_bad'] >= HOLD_DOWN, bool(o and o['ok']), why)
@@ -467,13 +470,22 @@ class EdgeWatch:
         if self.history:
             self.history.flush()
 
+    def _late(self, r, usual):
+        """遅ければその理由の文、遅くなければ ''"""
+        if not r['ok']:
+            return ''
+        ms = r['ttfb_ms']
+        if usual and ms >= usual * USUAL_TIMES and ms >= usual + USUAL_PLUS_MS:
+            return f'最初の応答まで {ms:.0f}ms(普段は {usual:.0f}ms)'
+        return f'最初の応答まで {ms:.0f}ms(しきい値 {self.slow_ms:.0f}ms)' if ms >= self.slow_ms else ''
+
     def _level(self, s):
         r = s.get('last')
         if not r:
             return 'wait'
         if not r['ok']:
             return 'warn' if s['side'] == 'access' else 'bad'
-        return 'warn' if (r['ttfb_ms'] >= self.slow_ms or s['side'] or 'edge_cache' in s['warned']
+        return 'warn' if (s['late'] or s['side'] or 'edge_cache' in s['warned']
                           or (r['cert_days'] is not None and r['cert_days'] < CERT_DAYS)) else 'ok'
 
     def issues(self, s):
@@ -481,8 +493,8 @@ class EdgeWatch:
         if not r['ok']:
             return [f"{r['error']}。{s['why']}"]
         out = [s['why']] if s['why'] else []
-        if r['ttfb_ms'] >= self.slow_ms:
-            out.append(f"最初の応答まで {r['ttfb_ms']:.0f}ms")
+        if s['late']:
+            out.append(s['late'])
         if r['cert_days'] is not None and r['cert_days'] < CERT_DAYS:
             out.append(f"証明書の残り {r['cert_days']:.0f} 日")
         if 'edge_cache' in s['warned']:
@@ -503,7 +515,7 @@ class EdgeWatch:
                 s = self.state.get(t['key']) or {}
                 row = {'key': t['key'], 'name': t['name'], 'url': t['key'].split('|', 1)[1], 'has_origin': bool(t['origin']),
                        'state': self._level(s), 'last': s.get('last'), 't': s.get('t'), 'side': s.get('side'),
-                       'issues': self.issues(s) if s.get('last') else [], 'origin': None, 'hit_rate': None,
+                       'issues': self.issues(s) if s.get('last') else [], 'origin': None, 'hit_rate': None, 'usual_ms': s.get('usual'),
                        'series': [list(x) for x in s.get('series', ())]}
                 if s.get('origin'):
                     row['origin'] = {k: s['origin'][k] for k in ('ok', 'status', 'error', 'ttfb_ms')}
