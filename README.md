@@ -315,6 +315,8 @@ events, alerts and logs stay in memory; long-term history is left to Prometheus 
 
 **解説動画 / Explainer**(約 2 分 35 秒、動いている画面に字幕・ナレーション(VOICEVOX:No.7)・BGM / about 2.5 min, the live screen with Japanese captions, narration and music: link down, OSPF reroute, flap, L2 loop, MAC flap, storm-control): [docs/nirvana-explainer-video.md](docs/nirvana-explainer-video.md)
 
+**実装機能の紹介 / What is implemented**(約 5 分 30 秒、日本語。SNMP・gNMI・TRAP・syslog・OSPF・BGP・Zabbix・LibreNMS・Cloudflare Radar などを、簡単な説明と確かめた相手つきで / about 5.5 min, in Japanese): [docs/videos/nirvana-features.mp4](docs/videos/nirvana-features.mp4)、[説明 / notes](docs/nirvana-features-video.md)
+
 English version: [docs/videos/nirvana-explainer-en.mp4](docs/videos/nirvana-explainer-en.mp4) (2 min 40 s, English captions and narration)
 
 [![ニルヴァーナの解説動画 / Nirvana explainer](docs/images/nirvana-explainer-poster.jpg)](docs/videos/nirvana-explainer.mp4)
