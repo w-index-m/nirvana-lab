@@ -513,6 +513,21 @@ class LoopEngine:
             self.err.pop(k)
         self.lbd.pop((dev, norm(ifname)), None)
 
+    def forget_device(self, dev):
+        """装置を消したとき: その装置の err-disable・LBD・ストームの記録を消す。
+        残すと、同じ ID で作り直した装置のポートが実際には動いているのに「遮断済み」扱いになり、
+        storm-control を入れ直してもループが止まらない"""
+        for k in [k for k in self.err if k[0] == dev]:
+            self.err.pop(k)
+        for k in [k for k in self.lbd if k[0] == dev]:
+            self.lbd.pop(k)
+        self._storm_ports = {k for k in self._storm_ports if k[0] != dev}
+        for k in [k for k in self._last_log if len(k) > 1 and k[1] == dev]:
+            self._last_log.pop(k)
+        # その装置を含む「発生中」のループも外す(作り直した輪を新しいループとして数え直す)
+        for k in [k for k, v in self.active.items() if dev in v.get('devices', ())]:
+            self.active.pop(k)
+
     def reset(self):
         self.__init__()
 

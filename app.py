@@ -8668,6 +8668,11 @@ async def remove_device(dev_id: str):
             _eng.nodes.pop(dev_id, None)
         except Exception:
             pass
+    try:
+        from engine.l2_loop import loops as _l2loops
+        _l2loops.forget_device(dev_id)
+    except Exception:
+        pass
     return {"ok": True}
 
 @app.post("/api/config/validate")
