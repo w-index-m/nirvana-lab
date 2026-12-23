@@ -1,7 +1,7 @@
 """
 解説動画の BGM を作る(numpy だけで合成する、オリジナルの曲。既存の曲は使っていない)
 
-    python tools/video/make_bgm.py out.wav [長さ秒]
+    python tools/video/make_bgm.py out.wav [長さ秒] [marks.txt]
 
 100 BPM・A マイナー。場面(秒)に合わせて曲調を変える:
   0      イントロ(パッドが立ち上がる)
@@ -23,6 +23,19 @@ BPM = 100
 BEAT = 60 / BPM
 SECTIONS = {'intro': 0, 'calm': 9.5, 'down': 36.5, 'reroute': 52, 'up': 60, 'flap': 68,
             'build': 78, 'loop': 96, 'stop': 127, 'outro': 148}
+
+
+def sections_from_marks(path):
+    """録画の marks.txt(字幕の時刻)に場面を合わせる"""
+    rows = []
+    for line in open(path, encoding='utf-8'):
+        t, _, name = line.strip().partition('s ')
+        rows.append((float(t), name))
+
+    def at(key):
+        return next(t for t, n in rows if n.startswith(key))
+    SECTIONS.update(calm=at('CAP 01'), down=at('CAP 03'), reroute=at('CAP 04'), up=at('CAP 05'), flap=at('CAP 06'),
+                    build=at('FLAP DONE'), loop=at('LOOP CLOSED'), stop=at('STORM-CONTROL'), outro=at('END') - 7)
 
 
 def sec(t):
@@ -201,6 +214,8 @@ def build(length):
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else 'bgm.wav'
     length = float(sys.argv[2]) if len(sys.argv) > 2 else 155.5
+    if len(sys.argv) > 3:
+        sections_from_marks(sys.argv[3])
     buf = build(length)
     pcm = (np.clip(buf, -1, 1) * 32767).astype('<i2')
     with wave.open(out, 'wb') as w:

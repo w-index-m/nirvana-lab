@@ -1,11 +1,14 @@
 """
-解説動画のナレーション(VOICEVOX)を作り、BGM と重ねて 1 本の音声にする
+解説動画のナレーションを作り、BGM と重ねて 1 本の音声にする(日本語は VOICEVOX、英語は Kokoro)
 
     python tools/video/make_narration.py <bgm.wav> <out.wav> [--engine http://127.0.0.1:50021] [--speaker 30]
 
 - VOICEVOX ENGINE(docker: voicevox/voicevox_engine:cpu-latest、ポート 50021)に台本を 1 行ずつ読ませる
 - 話者の既定は No.7(アナウンス、style id 30)。クレジットは「VOICEVOX:No.7」
 - 台本の時刻(秒)は tools/video/nirvana_explainer.js の録画の字幕に合わせてある
+- 英語版: --lang en --kokoro-dir <kokoro-v1.0.onnx と voices-v1.0.bin のフォルダ>(pip install kokoro-onnx。
+  モデルは github.com/thewh1teagle/kokoro-onnx の Releases、Apache 2.0)。声の既定は af_heart(アメリカ英語)
+- --marks <marks.txt>: 録画の字幕の時刻に合わせて読み始める(英語版の台本はこれが要る)
 - 読み上げの間は BGM を下げる(ダッキング)。次の行と重なりそうなら少し速く読ませる
 """
 import argparse
@@ -41,6 +44,53 @@ SCRIPT = [
     (148.3, '気づく。場所が分かる。戻ったことまで分かる。それが、ニルヴァーナです。', 7.0),
 ]
 
+# 英語版。製品紹介でよく使う型: 困りごと → 製品の一言 → 実演 → 試し方の案内
+# (字幕の時刻の印 = marks.txt の行に含まれる文字, そこからの秒, 文)。使える秒は次の行までで決まる
+SCRIPT_EN = [
+    ('START', 2.6, 'When the network breaks, the first question is always, where? '
+                   'Meet Nirvana. It shows you, live, in three D.'),
+    ('CAP 01', 0.6, 'Panels map out your I P address space. Devices stand as pillars, and traffic flows between them as particles.'),
+    ('CAP 02', 0.6, 'This lab has four routers running O S P F. The width of each link, and the speed of its particles, '
+                    'follow the real traffic.'),
+    ('CAP 03', 0.6, 'Now we shut down the link between router three and router four. Within seconds, Nirvana raises an alert, '
+                    'and shows which sources confirmed it.'),
+    ('CAP 04', 0.4, 'On the O S P F screen, you can watch the new shortest path avoid the failed link.'),
+    ('CAP 05', 0.6, 'When the link comes back, Nirvana tells you that, too.'),
+    ('CAP 06', 0.6, 'If an interface keeps bouncing up and down, Nirvana recognizes the pattern, and flags it as flapping.'),
+    ('CAP 07  L2 LOOP Three', 0.5, 'Next, here are three switches, with no spanning tree.'),
+    ('CAP 07  L2 LOOP The', 0.4, 'The moment we close the ring, Nirvana detects a layer two loop. The ring pulses red, and traffic spikes.'),
+    ('CAP 08', 0.4, 'The same MAC address starts hopping between ports. Those MAC flap logs show up as notices, '
+                    'and C P U load climbs.'),
+    ('CAP 09', 0.4, 'Storm control then shuts down one port. The ring breaks, the loop clears, '
+                    'and Nirvana records exactly what stopped it.'),
+    ('CLOSE', 1.0, 'Notice it. Find it. Know when it is fixed. Try Nirvana with your own Zabbix, Libre N M S, or Prometheus.'),
+]
+
+
+def script_from_marks(path, end):
+    marks = []
+    for line in open(path, encoding='utf-8'):
+        t, _, name = line.strip().partition('s ')
+        marks.append((float(t), name))
+    fin = next((t for t, n in marks if n.startswith('END')), end)
+    at = {'START': 0.0, 'CLOSE': fin - 8.0}
+    starts = []
+    for key, off, text in SCRIPT_EN:
+        t = at[key] if key in at else next(t for t, n in marks if n.startswith(key))
+        starts.append((t + off, text))
+    return [(t, text, (starts[i + 1][0] if i + 1 < len(starts) else end) - t) for i, (t, text) in enumerate(starts)]
+
+
+class Kokoro:
+    def __init__(self, folder, voice):
+        from kokoro_onnx import Kokoro as K
+        self.k, self.voice = K(f'{folder}/kokoro-v1.0.onnx', f'{folder}/voices-v1.0.bin'), voice
+
+    def __call__(self, text, speed):
+        x, sr = self.k.create(text, voice=self.voice, speed=speed, lang='en-us')
+        t_new = np.arange(int(len(x) * SR / sr)) / SR
+        return np.interp(t_new, np.arange(len(x)) / sr, x).astype(np.float32)
+
 
 def _post(url, data=None, ctype='application/json'):
     req = urllib.request.Request(url, data=data, method='POST', headers={'Content-Type': ctype})
@@ -75,20 +125,30 @@ def main():
     ap.add_argument('out')
     ap.add_argument('--engine', default='http://127.0.0.1:50021')
     ap.add_argument('--speaker', type=int, default=30)
+    ap.add_argument('--lang', choices=['ja', 'en'], default='ja')
+    ap.add_argument('--marks')
+    ap.add_argument('--kokoro-dir', default='.')
+    ap.add_argument('--voice', default='af_heart')
     a = ap.parse_args()
+    if a.lang == 'en' and not a.marks:
+        ap.error('英語版は --marks <marks.txt> が要ります')
 
     bgm = read_wav(a.bgm)
     if bgm.shape[1] == 1:
         bgm = np.repeat(bgm, 2, 1)
     n = len(bgm)
+    if a.lang == 'en':
+        script, say = script_from_marks(a.marks, n / SR), Kokoro(a.kokoro_dir, a.voice)
+    else:
+        script, say = SCRIPT, lambda text, speed: synth(a.engine, a.speaker, text, speed)
     voice = np.zeros(n, dtype=np.float32)
     duck = np.zeros(n, dtype=np.float32)
-    for at, text, room in SCRIPT:
+    for at, text, room in script:
         speed = 1.0
-        clip = synth(a.engine, a.speaker, text, speed)
+        clip = say(text, speed)
         while len(clip) / SR > room - 0.3 and speed < 1.3:      # 次の場面にかかるなら少し速く
             speed = round(speed + 0.05, 2)
-            clip = synth(a.engine, a.speaker, text, speed)
+            clip = say(text, speed)
         i = int(at * SR)
         clip = clip[:max(0, n - i)]
         voice[i:i + len(clip)] += clip

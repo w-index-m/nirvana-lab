@@ -6,6 +6,8 @@
 
 ナレーション: VOICEVOX:No.7(アナウンス)
 
+**English version** (2 min 40 s, English captions and narration): [videos/nirvana-explainer-en.mp4](videos/nirvana-explainer-en.mp4)
+
 エミュレータで本当に動かしている `/cyber-view` を録画し、その上に字幕を重ねました。映っている障害・ループ・遮断は、
 録画中に本物の CLI(`shutdown`・`storm-control` など)を装置に入れて起こしたものです。作り物のアニメーションではありません。
 
@@ -40,6 +42,24 @@
 - デモの自動シナリオ(`/api/demo/start`)は 4 台のラボを組むのにだけ使い、組めたら止めます。デモの障害は ping の合間にしか進まず起きる時刻がぶれ、字幕とずれたためです。通信・障害・復旧・フラップはスクリプトが CLI で入れます。
 - ROUTER LINKS の更新は 10 秒ごとにしています(既定の 1 分だとループの流量が出るまで遅い)。
 - ループの場面の前にデモのルータを消して画面を開き直します(消しても画面の装置一覧の更新が遅く、輪が隠れるため)。
+
+## 英語版の作り方
+
+同じ撮影スクリプトを `en` で流し、字幕の時刻(`marks.txt`)に BGM とナレーションを合わせます。
+
+1. `node tools/video/nirvana_explainer.js <出力フォルダ> en`
+2. `python tools/video/make_bgm.py bgm-en.wav <動画の秒数> <marks.txt>`
+3. `pip install kokoro-onnx` と、[kokoro-onnx の Releases](https://github.com/thewh1teagle/kokoro-onnx/releases) の `kokoro-v1.0.onnx`・`voices-v1.0.bin`(Apache 2.0)を用意し、
+   `python tools/video/make_narration.py bgm-en.wav mix-en.wav --lang en --marks <marks.txt> --kokoro-dir <フォルダ>`(声は `af_heart`、アメリカ英語)
+4. ffmpeg で動画とまとめる(上の 5 と同じ。表記は「AI voice: Kokoro」)。最後に `loudnorm=I=-16:TP=-1.5` で音量をそろえる
+
+台本は製品紹介でよく使う型(困りごと → 製品の一言 → 実演 → 試し方の案内)です。画面そのものの日本語(状態ボードなど)は残ります。
+
+## 聞き取りやすさの確かめ方
+
+人の耳の代わりに、BGM を重ねた後の音声を Whisper small(sherpa-onnx、モデルは GitHub Releases)で文字に起こし、台本と比べました。
+英語・日本語とも 12 文が台本どおりに読み取れました。違いは、英語の Zabbix の綴り(Xabix)、日本語の一文字だけの「情」(「上」)と「3 と」(「さんと」)、「赤く」(「革」)など、同じ音か近い音の語だけです。
+抑揚の自然さや好みは、この方法では分かりません。
 
 ## 撮影中に見つけて直したこと
 
