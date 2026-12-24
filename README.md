@@ -321,6 +321,10 @@ events, alerts and logs stay in memory; long-term history is left to Prometheus 
 
 English version: [docs/videos/nirvana-features-en.mp4](docs/videos/nirvana-features-en.mp4) (about 4 min 40 s, English captions and narration)
 
+**インターネットの遅延を測る / Measuring internet latency**(日本語 約 1 分 45 秒): [docs/videos/internet-latency.mp4](docs/videos/internet-latency.mp4) ・ 説明 [docs/internet-latency.md](docs/internet-latency.md)
+
+English version: [docs/videos/internet-latency-en.mp4](docs/videos/internet-latency-en.mp4) (about 1 min 30 s) ・ [docs/internet-latency.en.md](docs/internet-latency.en.md)
+
 English version: [docs/videos/nirvana-explainer-en.mp4](docs/videos/nirvana-explainer-en.mp4) (2 min 40 s, English captions and narration)
 
 [![ニルヴァーナの解説動画 / Nirvana explainer](docs/images/nirvana-explainer-poster.jpg)](docs/videos/nirvana-explainer.mp4)

@@ -2,7 +2,7 @@
 実装機能の紹介動画を作る(台本 script_ja.json / script_en.json → 声・時刻表・BGM → 画面の録画 → mp4)
 
     python tools/video/features/build.py <作業フォルダ> <出力.mp4> [--engine http://127.0.0.1:50021] [--speaker 30] [--audio-only]
-                                             [--lang en --kokoro-dir <モデルのフォルダ>]
+                                             [--script latency] [--lang en --kokoro-dir <モデルのフォルダ>]
 
 - 台本の s は字幕、r は VOICEVOX に渡す読み(読み間違えやすい語はカタカナ)
 - 英語版の声は Kokoro(make_narration.py の説明を参照)
@@ -48,12 +48,13 @@ def main():
     ap.add_argument('--speaker', type=int, default=30)
     ap.add_argument('--audio-only', action='store_true')
     ap.add_argument('--lang', choices=['ja', 'en'], default='ja')
+    ap.add_argument('--script', default='script', help='台本の名前(script → script_ja.json、latency → latency_ja.json)')
     ap.add_argument('--kokoro-dir', default='.')
     ap.add_argument('--voice', default='af_heart')
     a = ap.parse_args()
     w = pathlib.Path(a.work)
     w.mkdir(parents=True, exist_ok=True)
-    d = json.loads((HERE / f'script_{a.lang}.json').read_text(encoding='utf-8'))
+    d = json.loads((HERE / f'{a.script}_{a.lang}.json').read_text(encoding='utf-8'))
 
     t, clips = 0.0, []
     for s in d['scenes']:
@@ -80,7 +81,8 @@ def main():
     make_bgm.SECTIONS.update(intro=0, calm=d['scenes'][1]['at'], outro=d['scenes'][-1]['at'])
     bgm = make_bgm.build(t)[:n]
     k = int(0.3 * SR)
-    duck = np.convolve(duck, np.ones(k) / k, mode='same')
+    c = np.concatenate([[0.0], np.cumsum(np.pad(duck, (k // 2, k - 1 - k // 2)))])      # k 個の移動平均(畳み込みより速い)
+    duck = (c[k:] - c[:-k]) / k
     mix = bgm * (1 - 0.6 * np.clip(duck, 0, 1))[:, None] * 0.5 + (voice / np.abs(voice).max() * 0.85)[:, None]
     with wave.open(str(w / 'mix.wav'), 'wb') as f:
         f.setnchannels(2)

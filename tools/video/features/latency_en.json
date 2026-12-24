@@ -1,0 +1,271 @@
+{
+ "lang": "en",
+ "credit": "AI voice: Kokoro / Screens shown in Japanese",
+ "scenes": [
+  {
+   "id": "title",
+   "kind": "title",
+   "title": "NIRVANA",
+   "sub": "Now it can measure internet latency",
+   "lines": [
+    {
+     "s": "Nirvana can now measure internet latency.",
+     "r": "Nirvana can now measure internet latency."
+    }
+   ]
+  },
+  {
+   "id": "why",
+   "kind": "ways",
+   "no": "01",
+   "title": "\"The site is slow.\" Three questions",
+   "cards": [
+    {
+     "m": "http",
+     "t": "Is it slow now?",
+     "p": "Timing breakdown",
+     "d": "Which step took the time"
+    },
+    {
+     "m": "hist",
+     "t": "When was it slow?",
+     "p": "One week of history",
+     "d": "Slower than usual, or not"
+    },
+    {
+     "m": "hops",
+     "t": "Where is it slow?",
+     "p": "The path in between",
+     "d": "Which section adds the delay"
+    }
+   ],
+   "lines": [
+    {
+     "s": "When someone says a site is slow, there are three things to find out.",
+     "r": "When someone says a site is slow, there are three things to find out."
+    },
+    {
+     "s": "Is it really slow right now?",
+     "r": "Is it really slow right now?"
+    },
+    {
+     "s": "When did it start?",
+     "r": "When did it start?"
+    },
+    {
+     "s": "And where is the delay coming from?",
+     "r": "And where is the delay coming from?"
+    }
+   ]
+  },
+  {
+   "id": "edge",
+   "kind": "proto",
+   "no": "02",
+   "title": "Is it slow now?",
+   "badge": "cdn",
+   "mode": "http",
+   "what": "Real web requests, timed step by step",
+   "img": "docs/images/cyber-view-edge.jpg",
+   "zoom": [
+    1.2,
+    46,
+    45
+   ],
+   "points": [
+    "DNS, connect, TLS, wait, receive",
+    "Which CDN location answered, and cache hits",
+    "An alert when the site goes down"
+   ],
+   "note": "The red site is a test server",
+   "lines": [
+    {
+     "s": "Nirvana connects to a site the same way a browser does.",
+     "r": "Nirvana connects to a site the same way a browser does."
+    },
+    {
+     "s": "It looks up the name, connects, and waits for the reply, and it times every step.",
+     "r": "It looks up the name, connects, and waits for the reply, and it times every step."
+    },
+    {
+     "s": "For a CDN such as Cloudflare, it also shows which location answered.",
+     "r": "For a content delivery network such as Cloudflare, it also shows which location answered."
+    }
+   ]
+  },
+  {
+   "id": "hist",
+   "kind": "proto",
+   "no": "03",
+   "title": "When was it slow?",
+   "badge": "cdn",
+   "mode": "hist",
+   "what": "Results are saved, so you can look back a week",
+   "img": "docs/images/cyber-view-edge-history.jpg",
+   "zoom": [
+    1.45,
+    0,
+    8
+   ],
+   "points": [
+    "Switch between 1 hour, 6 hours, 1 day, 1 week",
+    "Add AWS Tokyo, Osaka and more with one button",
+    "A notice when it is 3 times slower than usual"
+   ],
+   "note": "The week in this graph is made-up sample data",
+   "lines": [
+    {
+     "s": "Every result is saved, so you can look back over a full week.",
+     "r": "Every result is saved, so you can look back over a full week."
+    },
+    {
+     "s": "You can compare cloud regions side by side, such as Tokyo and Osaka.",
+     "r": "You can compare cloud regions side by side, such as Tokyo and Osaka."
+    },
+    {
+     "s": "If a site gets three times slower than usual, Nirvana tells you.",
+     "r": "If a site gets three times slower than usual, Nirvana tells you."
+    }
+   ]
+  },
+  {
+   "id": "hops",
+   "kind": "proto",
+   "no": "04",
+   "title": "Where is it slow?",
+   "badge": "net",
+   "mode": "hops",
+   "what": "Each device on the way is measured, hop by hop",
+   "img": "docs/images/cyber-view-edge-hops.jpg",
+   "zoom": [
+    1.75,
+    42,
+    56
+   ],
+   "points": [
+    "Dots are the devices on the way",
+    "The thick yellow line is the slow section",
+    "Uses the web port, so firewalls block it less"
+   ],
+   "note": "Test network with a 30 ms delay each way",
+   "lines": [
+    {
+     "s": "There are many devices between you and the site.",
+     "r": "There are many devices between you and the site."
+    },
+    {
+     "s": "Nirvana measures them one by one, and marks the slow section in yellow.",
+     "r": "Nirvana measures them one by one, and marks the slow section in yellow."
+    },
+    {
+     "s": "It uses the same port as the web, so firewalls are less likely to block it.",
+     "r": "It uses the same port as the web, so firewalls are less likely to block it."
+    }
+   ]
+  },
+  {
+   "id": "table",
+   "kind": "proto",
+   "no": "05",
+   "title": "Even when a device stays silent",
+   "badge": "net",
+   "mode": "hops",
+   "what": "A silent hop is fine: the slow part is shown as a range",
+   "img": "docs/images/cyber-view-edge-path.jpg",
+   "zoom": [
+    1.3,
+    0,
+    30
+   ],
+   "points": [
+    "No reply does not mean it is broken",
+    "\"Between hop 1 and hop 3: +60 ms\"",
+    "Devices that only reply late are not counted"
+   ],
+   "lines": [
+    {
+     "s": "Some devices never reply. That does not mean they are broken.",
+     "r": "Some devices never reply. That does not mean they are broken."
+    },
+    {
+     "s": "Nirvana compares the hops around them, and shows the slow part as a range.",
+     "r": "Nirvana compares the hops around them, and shows the slow part as a range."
+    },
+    {
+     "s": "Devices that are only slow to reply are not counted.",
+     "r": "Devices that are only slow to reply are not counted."
+    }
+   ]
+  },
+  {
+   "id": "can",
+   "kind": "table",
+   "no": "06",
+   "title": "What it can and cannot measure",
+   "rows": [
+    [
+     "Latency to sites and clouds",
+     "Yes",
+     "from where you are",
+     "real"
+    ],
+    [
+     "When it was slow",
+     "Yes",
+     "up to one week",
+     "real"
+    ],
+    [
+     "Which section is slow",
+     "Yes",
+     "where devices reply",
+     "real"
+    ],
+    [
+     "Line speed (Mbps)",
+     "No",
+     "needs a different test",
+     "lab"
+    ],
+    [
+     "Latency from other regions",
+     "No",
+     "needs probes there",
+     "lab"
+    ],
+    [
+     "Outbound or return delay",
+     "No",
+     "only the round trip",
+     "lab"
+    ]
+   ],
+   "lines": [
+    {
+     "s": "To sum up.",
+     "r": "To sum up."
+    },
+    {
+     "s": "It can measure latency from where you are, when it was slow, and which section is slow.",
+     "r": "It can measure latency from where you are, when it was slow, and which section is slow."
+    },
+    {
+     "s": "It cannot measure line speed, or how the site looks from other regions.",
+     "r": "It cannot measure line speed, or how the site looks from other regions."
+    }
+   ]
+  },
+  {
+   "id": "end",
+   "kind": "title",
+   "title": "NIRVANA",
+   "sub": "Just enter a URL",
+   "lines": [
+    {
+     "s": "To try it, just enter the address of the site you want to watch.",
+     "r": "To try it, just enter the address of the site you want to watch."
+    }
+   ]
+  }
+ ]
+}

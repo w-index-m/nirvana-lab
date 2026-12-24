@@ -349,6 +349,7 @@ class EdgeWatch:
         self.allow_private, self.prober = allow_private, prober
         self.slow_ms = float(slow_ms) if slow_ms else SLOW_MS
         self.maxlen = maxlen
+        self.path = None                           # PathWatch を入れると、宛先までの途中の経路も測る
         self.history = None                        # LatencyHistory を入れると、測るたびに1週間の履歴へも残す
         self.targets, self.state = [], {}
         self.last_run = 0.0
@@ -450,6 +451,8 @@ class EdgeWatch:
 
     def start(self):
         if self._thread and self._thread.is_alive() and not self._stop.is_set():
+            if self.path:                          # 宛先が変わったので、経路もすぐ測り直す
+                self.path.start()
             return
         self._stop = stop = threading.Event()      # 止めた直後に始めても、前のスレッドの合図と混ざらない
 
@@ -463,10 +466,14 @@ class EdgeWatch:
                 self._wake.wait(self.interval)
         self._thread = threading.Thread(target=loop, name='edge-watch', daemon=True)
         self._thread.start()
+        if self.path:
+            self.path.start()
 
     def stop(self):
         self._stop.set()
         self._wake.set()
+        if self.path:
+            self.path.stop()
         if self.history:
             self.history.flush()
 
@@ -505,6 +512,19 @@ class EdgeWatch:
         """今の宛先を入力欄の書き方に戻したもの"""
         return target_text(self.targets)
 
+    def trace_targets(self):
+        out = []
+        for t in self.targets:
+            u = urllib.parse.urlsplit(t['url'])
+            out.append({'key': t['key'], 'name': t['name'], 'host': u.hostname, 'port': u.port or (443 if u.scheme == 'https' else 80)})
+        return out
+
+    def resolve(self, host, port):
+        """途中の経路を測る相手のアドレス。測れる相手の決まりは HTTP と同じ"""
+        if not self.allow_private and port not in RESTRICTED_PORTS:
+            raise ProbeError('blocked', f'ポート {port} は測れません')
+        return _resolve(host, port, self.allow_private)
+
     def history_targets(self):
         return [{'id': series_id('edge', t['url']), 'name': t['name'], 'kind': 'edge'} for t in self.targets]
 
@@ -517,13 +537,15 @@ class EdgeWatch:
                        'state': self._level(s), 'last': s.get('last'), 't': s.get('t'), 'side': s.get('side'),
                        'issues': self.issues(s) if s.get('last') else [], 'origin': None, 'hit_rate': None, 'usual_ms': s.get('usual'),
                        'series': [list(x) for x in s.get('series', ())]}
+                if self.path:
+                    row['path'] = self.path.get(t['key'])
                 if s.get('origin'):
                     row['origin'] = {k: s['origin'][k] for k in ('ok', 'status', 'error', 'ttfb_ms')}
                 if s.get('caches'):
                     row['hit_rate'] = round(sum(1 for c in s['caches'] if c == 'hit') / len(s['caches']), 2)
                 rows.append(row)
         return {'targets': rows, 'interval': self.interval, 'thresholds': {'slow_ms': self.slow_ms, 'cert_days': CERT_DAYS},
-                'running': self._run.locked(), 'last_run': self.last_run, 'max': MAX_TARGETS}
+                'running': self._run.locked(), 'path_on': bool(self.path), 'path_busy': bool(self.path and self.path.busy), 'last_run': self.last_run, 'max': MAX_TARGETS}
 
     def health(self):
         """SYSTEM STATUS の観点。宛先が無ければ None(観点ごと出さない)"""

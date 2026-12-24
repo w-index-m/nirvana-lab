@@ -12312,6 +12312,10 @@ def _edge_init():
     watch.note = lambda name, text, now: _rw.note(name, name, 'edge_ok', text, code='EDGE', now=now)
     from engine.latency_history import LatencyHistory
     watch.history = LatencyHistory(os.environ.get('NETLAB_LATENCY_DB') or Path(__file__).parent / 'latency_history.db')
+    every = float(os.environ.get('NETLAB_PATH_INTERVAL') or 300)      # 途中の経路(traceroute)。0 で測らない
+    if every > 0:
+        from engine.path_trace import PathWatch
+        watch.path = PathWatch(watch.trace_targets, watch.resolve, fire=watch.fire, interval=every)
     try:
         watch.set_targets(parse_targets(os.environ.get('NETLAB_EDGE_URLS', '')))
     except ValueError as e:
@@ -12355,6 +12359,13 @@ async def latency_history(hours: float = 168):
 async def edge_run():
     from engine.edge_watch import watch
     return {'ok': bool(watch.targets) and watch.request_run()}
+
+
+@app.post("/api/edge/path")
+async def edge_path():
+    """途中の経路を今すぐ測る"""
+    from engine.edge_watch import watch
+    return {'ok': bool(watch.targets and watch.path) and watch.path.request_run()}
 
 
 # ── ネクサス(複数拠点の横断分析) ──

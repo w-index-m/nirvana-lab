@@ -99,6 +99,8 @@ RULES = {
     'edge_slow': {'name': 'エッジの応答の遅れ', 'severity': 'warning', 'window': 0, 'threshold': 1000, 'cooldown': 300,
                   'desc': '最初の応答までの時間が3回続けて、普段(1週間の中央値)の3倍かつ 100ms 以上遅い、'
                           'またはしきい値以上(NETLAB_EDGE_SLOW_MS、既定 1000ms)'},
+    'path_slow': {'name': '途中の経路の遅れ', 'severity': 'warning', 'window': 0, 'threshold': 50, 'cooldown': 300,
+                  'desc': 'エッジ監視の宛先までの途中の区間が、2回続けて普段の3倍かつ 50ms 以上遅い(traceroute)'},
     'edge_cert': {'name': 'エッジの証明書の期限', 'severity': 'warning', 'window': 0, 'threshold': 14, 'cooldown': 3600,
                   'desc': '証明書の残りがしきい値より少ない(NETLAB_EDGE_CERT_DAYS、既定 14 日)'},
     'edge_cache': {'name': 'エッジのキャッシュ外れ', 'severity': 'warning', 'window': 0, 'threshold': 5, 'cooldown': 300,
@@ -127,7 +129,7 @@ for _r in _FLAP_RULES + [_ROUTE_FLAP]:
 FLAP_RULE_IDS = {_r['id'] for _r in _FLAP_RULES + [_ROUTE_FLAP]}
 # 検知元(センサー)。/cyber-view の六角形の花びらはこの単位でまとめる
 RULE_SOURCE = {**{_k: 'SYSLOG' for _k in FLAP_RULE_IDS}, 'route_flap': 'NET', 'conn_scan': 'IDS', 'scan': 'IDS', 'unreach_burst': 'IDS', 'flood': 'IDS', 'large_icmp': 'IDS',
-               'fw_shun': 'FW', 'syslog_error': 'SYSLOG', 'link_down': 'NET', 'snmp_lost': 'NET', 'valhalla': 'VALHALLA', 'nirvana_rule': 'RULE', 'cpu_high': 'NET', 'wan_slow': 'NET', 'wan_loss': 'NET', 'edge_down': 'NET', 'edge_origin': 'NET', 'edge_slow': 'NET', 'edge_cert': 'NET', 'edge_cache': 'NET', 'login_brute': 'IDS', 'nexus_finding': 'NEXUS', 'ext_sensor': 'SENSOR', 'login_after_fail': 'IDS', 'exfil': 'IDS',
+               'fw_shun': 'FW', 'syslog_error': 'SYSLOG', 'link_down': 'NET', 'snmp_lost': 'NET', 'valhalla': 'VALHALLA', 'nirvana_rule': 'RULE', 'cpu_high': 'NET', 'wan_slow': 'NET', 'wan_loss': 'NET', 'edge_down': 'NET', 'edge_origin': 'NET', 'edge_slow': 'NET', 'path_slow': 'NET', 'edge_cert': 'NET', 'edge_cache': 'NET', 'login_brute': 'IDS', 'nexus_finding': 'NEXUS', 'ext_sensor': 'SENSOR', 'login_after_fail': 'IDS', 'exfil': 'IDS',
                'l2_loop': 'LOOP', 'ihr_outage': 'WORLD', 'ihr_delay': 'WORLD', 'radar_anomaly': 'WORLD', 'ai_finding': 'AI', 'darknet_scan': 'DARKNET', 'darknet_backscatter': 'DARKNET', 'darknet_misconfig': 'DARKNET', 'darknet_reflection': 'DARKNET'}
 SECURITY_SOURCES = {'IDS', 'FW', 'DARKNET', 'SENSOR', 'NEXUS'}
 _TS_PREFIX = re.compile(r'^\*?[A-Z][a-z]{2} +\d+ [\d:.]+: ')

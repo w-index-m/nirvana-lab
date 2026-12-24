@@ -200,6 +200,12 @@ def create_app(cfg, start_collector=True):
         from cvs.latency_history import view
         return view(col.sec.history, col.sec.history_targets(), hours)
 
+    @app.post('/api/edge/path')
+    def edge_path(x_session_token: str = Header(None)):
+        check(x_session_token)
+        e = col.sec.edge
+        return {'ok': bool(e.targets and e.path) and e.path.request_run()}
+
     @app.post('/api/edge/run')
     def edge_run(x_session_token: str = Header(None)):
         check(x_session_token)
