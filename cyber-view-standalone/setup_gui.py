@@ -36,7 +36,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 QUICKSTART = HERE / 'gnmi-quickstart.sh'
 STATE_DIR = Path(os.environ.get('NIRVANA_SETUP_DIR', Path.home() / '.nirvana-gnmi'))
-GUI_VERSION = '28'
+GUI_VERSION = '29'
 NETFLOW_PORT = 2055
 SFLOW_PORT = 6343
 SYSLOG_PORT = int(os.environ.get('NIRVANA_SYSLOG_PORT', '514'))
@@ -497,24 +497,28 @@ def edge_check():
         return False, '「つなぎ先」タブの「エッジ監視(CDN)」にサイトの URL を入れて保存してください'
     if len(ts) > E.MAX_TARGETS:
         return False, f'宛先は {E.MAX_TARGETS} 件までです(今 {len(ts)} 件)'
+    from concurrent.futures import ThreadPoolExecutor
     lines, ok = [], True
-    for t in ts:
-        r = E.probe(t['url'], timeout=8)
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        rs = list(ex.map(lambda t: E.probe(t['url'], timeout=8), ts))
+    for t, r in zip(ts, rs):
         ok = ok and bool(r['status'])
-        lines.append(E.summary_line(t['name'], r))
+        lines.append(E.summary_line(t['name'], r, t['url']))
         if t['origin']:
             o = E.probe(t['url'], origin=t['origin'], timeout=8)
             lines.append(f"   オリジン {t['origin']}: " + (f"HTTP {o['status']}、{o['ttfb_ms']:.0f}ms" if o['status'] else o['error']))
     return ok, '\n'.join(lines + ['', 'ニルヴァーナを起動し直すと、画面の EDGE に出ます'])
 
 
-def edge_add_cloud():
-    """AWS のリージョンまでの遅延を見る宛先を、今の一覧に足す(入っているものは足さない)"""
+def edge_add_cloud(cloud='AWS'):
+    """クラウド(AWS / Azure / Google Cloud)のリージョンまでの遅延を見る宛先を、今の一覧に足す(入っているものは足さない)"""
     from cvs import edge_watch as E
     ts = E.parse_targets(load_secrets().get('NIRVANA_EDGE_URLS', ''))
-    new = [c for c in E.CLOUD_TARGETS if c['url'] not in {t['url'] for t in ts}]
+    if cloud not in E.CLOUD_TARGETS:
+        return False, '知らないクラウドです'
+    new = [c for c in E.CLOUD_TARGETS[cloud] if c['url'] not in {t['url'] for t in ts}]
     if not new:
-        return True, 'クラウドの宛先は、もう入っています'
+        return True, f'{cloud} の宛先は、もう入っています'
     if len(ts) + len(new) > E.MAX_TARGETS:
         return False, f'宛先は {E.MAX_TARGETS} 件までなので足せませんでした(今 {len(ts)} 件)'
     save_secrets({'NIRVANA_EDGE_URLS': E.target_text(ts + new).replace('\n', ',')})
@@ -1887,7 +1891,7 @@ async function refresh(){
       <input id="sk_${k.key}" type="${TEXT_KEYS.includes(k.key)?'text':'password'}" autocomplete="off" placeholder="変えないなら空のまま"><button class="small" data-rm="${k.key}" title="この値を消す">消す</button>`};
     const grp=g=>{const ks=g.keys.map(x=>byKey[x]).filter(Boolean);if(!ks.length)return'';
       return `<div class="grp" data-g="${g.id}"><h3>${g.title}</h3><p class="hint">${g.hint}</p><div class="sk">${ks.map(field).join('')}</div>
-      <div class="row" style="margin-top:8px"><button data-act="save">保存</button>${g.check?`<button data-act="${g.check}">${g.checkLabel}</button>`:''}${g.cloud?'<button data-act="ecloud" title="AWS の東京・大阪・シンガポール・バージニアまでの遅延を見る宛先を、今の一覧に足します">クラウド(AWS)の宛先を足す</button>':''}${g.ai?'<button data-act="aiprep" title="Ollama が動いているか確かめ、モデルが無ければ取ってきて、試しに 1 回聞きます">AI(ローカル)の準備</button><button data-act="aieval" title="よくある失敗 6 件で、AI が合うボタンを出すか試します">AI の答えを試す</button>':''}</div>${g.lab?labHtml(g.lab):''}</div>`};
+      <div class="row" style="margin-top:8px"><button data-act="save">保存</button>${g.check?`<button data-act="${g.check}">${g.checkLabel}</button>`:''}${g.cloud?'</div><p class="hint" style="margin:10px 0 0">クラウドまでの遅延を足す(東京・大阪・シンガポール・バージニア)</p><div class="row">'+['AWS','Azure','Google Cloud'].map(c=>`<button data-act="ecloud" data-cloud="${c}">${c}</button>`).join(''):''}${g.ai?'<button data-act="aiprep" title="Ollama が動いているか確かめ、モデルが無ければ取ってきて、試しに 1 回聞きます">AI(ローカル)の準備</button><button data-act="aieval" title="よくある失敗 6 件で、AI が合うボタンを出すか試します">AI の答えを試す</button>':''}</div>${g.lab?labHtml(g.lab):''}</div>`};
     let h=KEY_GROUPS.map(grp).join('');const rest=s.secrets.known.filter(k=>!done.has(k.key));
     if(rest.length)h+=grp({id:'etc2',title:'そのほか',hint:'',keys:rest.map(k=>k.key)});
     if(s.secrets.others.length)h+=`<p class="hint">ほかに入っているもの: ${s.secrets.others.map(esc).join(', ')}</p>`;
@@ -1937,7 +1941,7 @@ $('sk').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
   if(act==='save'){await saveKeys(b.closest('.grp'));return}
   if(act==='labup'||act==='labdel'){await labRun(act==='labup'?'up':'destroy',b,b.dataset.lab);return}
   if(act==='aiprep'||act==='aieval'){await aiJob(act==='aiprep'?'prepare':'eval',b);return}
-  const c=CHECKS[act];if(c){say(c[0]);b.disabled=true;const r=await post(c[1]);b.disabled=false;say((r.ok?'':'うまくいきませんでした'+NL)+r.log)}};
+  const c=CHECKS[act];if(c){say(c[0]);b.disabled=true;const r=await post(c[1],b.dataset.cloud?{cloud:b.dataset.cloud}:undefined);b.disabled=false;say((r.ok?'':'うまくいきませんでした'+NL)+r.log)}};
 let lastStatus=null;
 const LAB_BTN={install_docker:['docker を入れる','docker を入れます(数分。インターネットが要ります)。よろしいですか?'],
   prune:['使っていない docker のデータを片付ける','使っていない docker のイメージ(名前の無いもの)と作業用のキャッシュを消します。LibreNMS・Zabbix などのデータ(ボリューム)と使っているイメージは消しません。よろしいですか?']};
@@ -2192,7 +2196,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/librenms_lab':
             return self._send(200, json.dumps(start_librenms_lab(body), ensure_ascii=False))
         if self.path == '/api/edge_cloud':
-            ok, log = edge_add_cloud()
+            ok, log = edge_add_cloud(str(body.get('cloud') or 'AWS'))
             return self._send(200, json.dumps({'ok': ok, 'log': log}, ensure_ascii=False))
         if self.path == '/api/edge_check':
             ok, log = edge_check()

@@ -12327,14 +12327,14 @@ def _edge_init():
 @app.get("/api/edge")
 async def edge_state():
     """エッジ監視: 宛先ごとの応答時間の内訳・CDN と拠点・キャッシュ・証明書"""
-    from engine.edge_watch import watch, target_text, CLOUD_TARGETS
-    return {**watch.snapshot(), 'can_config': True, 'text': watch.text(), 'cloud': target_text(CLOUD_TARGETS)}
+    from engine.edge_watch import watch, cloud_texts
+    return {**watch.snapshot(), 'can_config': True, 'text': watch.text(), 'cloud': cloud_texts()}
 
 
 @app.post("/api/edge/config")
 async def edge_config(request: Request):
     """{"text": "名前|URL|オリジン, …"} — 測る宛先を決める(空なら止める)。社内のアドレスは既定で断る"""
-    from engine.edge_watch import watch, parse_targets, target_text, CLOUD_TARGETS
+    from engine.edge_watch import watch, parse_targets, cloud_texts
     body = await request.json()
     try:
         watch.set_targets(parse_targets(str(body.get('text') or '')[:4000]))
@@ -12344,7 +12344,7 @@ async def edge_config(request: Request):
         watch.start()
     else:
         watch.stop()
-    return {**watch.snapshot(), 'can_config': True, 'text': watch.text(), 'cloud': target_text(CLOUD_TARGETS)}
+    return {**watch.snapshot(), 'can_config': True, 'text': watch.text(), 'cloud': cloud_texts()}
 
 
 @app.get("/api/latency/history")

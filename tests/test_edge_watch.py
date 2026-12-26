@@ -264,8 +264,11 @@ def test_cloud_button_adds_once_and_keeps_existing(monkeypatch, tmp_path):
     G.save_secrets({'NIRVANA_EDGE_URLS': '会社|https://a.example/|203.0.113.9'})
     assert G.edge_add_cloud()[0]
     v = G.load_secrets()['NIRVANA_EDGE_URLS']
-    assert v.startswith('会社|https://a.example/|203.0.113.9,AWS 東京|') and len(E.parse_targets(v)) == 1 + len(E.CLOUD_TARGETS)
+    assert v.startswith('会社|https://a.example/|203.0.113.9,AWS 東京|') and len(E.parse_targets(v)) == 5
     assert 'もう入っています' in G.edge_add_cloud()[1] and G.load_secrets()['NIRVANA_EDGE_URLS'] == v
+    assert G.edge_add_cloud('Azure')[0] and G.edge_add_cloud('Google Cloud')[0] and not G.edge_add_cloud('X')[0]
+    ts = [E.check_target(t) for t in E.parse_targets(G.load_secrets()['NIRVANA_EDGE_URLS'])]
+    assert len(ts) == 13 and [t['name'] for t in ts if '東京' in t['name']] == ['AWS 東京', 'Azure 東京', 'GCP 東京']
 
 
 def test_standalone_keeps_wan_probe_history(monkeypatch, tmp_path):
@@ -305,3 +308,30 @@ def test_slower_than_usual_warns_even_below_the_fixed_line(tmp_path):
     assert [f[0] for f in fired] == ['edge_slow'] and '普段は 30ms' in fired[0][1]
     w.add(t, _res(ttfb=31.0), now=now + 9)
     assert w.snapshot()['targets'][0]['state'] == 'ok'
+
+
+def test_cloud_endpoint_answering_4xx_counts_as_reached(site, monkeypatch):
+    s = site(404)
+    assert not E.probe(s.url)['ok']                       # ふつうのサイトの 404 は失敗のまま
+    monkeypatch.setitem(E.CLOUD_OF, s.url, 'Azure')
+    r = E.probe(s.url)
+    assert r['ok'] and r['status'] == 404 and '届いた' in E.summary_line('Azure 東京', r, s.url)
+    w, t, fired, _n = _watch()
+    w.set_targets([{'name': 'Azure 東京', 'url': s.url}])
+    w.add(w.targets[0], r)
+    x = w.snapshot()['targets'][0]
+    assert x['cloud'] == 'Azure' and x['state'] == 'ok' and not x['issues']
+    s.status = 503                                        # クラウド側の障害は失敗
+    assert not E.probe(s.url)['ok']
+
+
+def test_far_cloud_region_is_judged_by_its_usual_not_the_one_second_line():
+    w, _t, fired, _n = _watch()
+    w.set_targets(E.CLOUD_TARGETS['Azure'])
+    t = w.targets[3]
+    for _i in range(4):
+        w.add(t, _res(ttfb=1200.0))
+    assert not fired
+    for _i in range(3):
+        w.add(t, _res(ttfb=3200.0))
+    assert [f[0] for f in fired] == ['edge_slow']
