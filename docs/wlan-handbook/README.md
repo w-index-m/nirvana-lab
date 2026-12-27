@@ -33,6 +33,7 @@ Cisco(Catalyst 9800 / Meraki)、Juniper Mist、HPE Aruba の企業向け無線LA
 - [5. 電波の管理](05-rf.md)
 - [6. 認証](06-auth.md)
 - [7. クラウド管理と RADIUS](07-cauth.md)
+- [7の2. AD 連携の設計と実装](07a-ad.md)
 - [8. ローミング](08-roam.md)
 - [9. 各社のローミング](09-roamv.md)
 
