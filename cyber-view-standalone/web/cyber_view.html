@@ -2938,7 +2938,7 @@
 
   // ── EDGE(エッジ監視): この場所 → CDN のエッジ → オリジン。本物の HTTP(S) で測った結果だけを出す ──
   let edgeData = null, edgeEditing = false;
-  const EDGE_COL = { Cloudflare: '#ff9a3d', Akamai: '#33a6ff', CloudFront: '#b69bff', Fastly: '#ff6b8a', Google: '#5dffa8', 'Azure Front Door': '#33d6ff' };
+  const EDGE_COL = { Cloudflare: '#ff9a3d', Akamai: '#33a6ff', CloudFront: '#b69bff', Fastly: '#ff6b8a', Google: '#5dffa8', 'Azure Front Door': '#33d6ff', AWS: '#ffb347', Azure: '#4aa8ff', 'Google Cloud': '#5dffa8' };
   const EDGE_ST = { ok: '#5dffa8', warn: '#ffab2e', bad: '#ff3b4e', wait: '#7f8ba0' };
   const EDGE_PART = [['dns_ms', '名前解決', '#7fd4ff'], ['connect_ms', '接続', '#5dffa8'], ['tls_ms', 'TLS', '#b69bff'], ['wait_ms', '応答待ち', '#ffab2e'], ['recv_ms', '受信', '#ff8ac2']];
   const EDGE_CACHE = { hit: ['HIT', 'ok'], miss: ['MISS', 'warn'], none: ['対象外', 'dim'] };
@@ -2974,11 +2974,11 @@
       const r = x.last, st = { ok: 'ok', warn: 'warn', bad: 'bad', wait: 'dim' }[x.state];
       if (!r) return `<div class="box"><h4><span>${esc(x.name)}</span><b class="dim">測定中</b></h4></div>`;
       const c = EDGE_CACHE[r.cache], tot = r.total_ms || r.ttfb_ms;
-      return `<div class="box"><h4><span style="color:${EDGE_COL[r.cdn] || '#fff'}">${esc(x.name)}</span><b class="${st}">${r.status ? 'HTTP ' + r.status : '応答なし'}${r.ttfb_ms == null ? '' : ' ・ ' + Math.round(r.ttfb_ms) + 'ms'}</b></h4>
+      return `<div class="box"><h4><span style="color:${EDGE_COL[x.cloud || r.cdn] || '#fff'}">${esc(x.name)}</span><b class="${st}">${x.cloud && r.ok ? '届いた' : r.status ? 'HTTP ' + r.status : '応答なし'}${r.ttfb_ms == null ? '' : ' ・ ' + Math.round(r.ttfb_ms) + 'ms'}</b></h4>
         <div class="row dim">${esc(x.url)}${x.usual_ms == null ? '' : ` ・ 普段 ${Math.round(x.usual_ms)}ms`}</div>
-        <div class="row">${esc(r.cdn || 'CDN は不明')}${r.pop ? ' ・ 拠点 ' + esc(r.pop) + (r.city ? '(' + esc(r.city) + ')' : '') : ''}${r.ip ? ' ・ ' + esc(r.ip) : ''}${r.via_proxy ? ' ・ プロキシ経由' : ''}</div>
+        <div class="row">${esc(x.cloud ? x.cloud + ' のリージョン' + (r.connect_ms == null ? '' : ' ・ 接続 ' + Math.round(r.connect_ms) + 'ms') : r.cdn || 'CDN は不明')}${r.pop ? ' ・ 拠点 ' + esc(r.pop) + (r.city ? '(' + esc(r.city) + ')' : '') : ''}${r.ip ? ' ・ ' + esc(r.ip) : ''}${r.via_proxy ? ' ・ プロキシ経由' : ''}</div>
         ${tot ? `<div class="bar">${EDGE_PART.map(p => r[p[0]] ? `<i title="${p[1]} ${r[p[0]]}ms" style="width:${r[p[0]] / tot * 100}%;background:${p[2]}"></i>` : '').join('')}</div>` : ''}
-        <div class="row">キャッシュ <b class="${c ? c[1] : 'dim'}" title="${esc(r.cache_raw)}">${c ? c[0] : '不明'}</b>${x.hit_rate == null ? '' : ` ・ 当たる割合 ${Math.round(x.hit_rate * 100)}%`}${r.age == null ? '' : ` ・ 保存から ${r.age}秒`}${r.cert_days == null ? '' : ` ・ 証明書 残り ${Math.floor(r.cert_days)}日`}</div>
+        ${x.cloud ? '' : `<div class="row">キャッシュ <b class="${c ? c[1] : 'dim'}" title="${esc(r.cache_raw)}">${c ? c[0] : '不明'}</b>${x.hit_rate == null ? '' : ` ・ 当たる割合 ${Math.round(x.hit_rate * 100)}%`}${r.age == null ? '' : ` ・ 保存から ${r.age}秒`}${r.cert_days == null ? '' : ` ・ 証明書 残り ${Math.floor(r.cert_days)}日`}</div>`}
         ${x.origin ? `<div class="row">オリジン <b class="${x.origin.ok ? 'ok' : 'bad'}">${x.origin.ok ? 'HTTP ' + x.origin.status + ' ・ ' + Math.round(x.origin.ttfb_ms) + 'ms' : esc(x.origin.error)}</b></div>` : ''}
         ${edgePathRow(x, esc)}
         ${x.issues.map(s => `<div class="row ${st}">${esc(s)}</div>`).join('')}<canvas data-edge="${i}"></canvas></div>`;
@@ -2987,7 +2987,7 @@
     box.querySelectorAll('canvas[data-edge]').forEach(cv2 => {
       const x = list[+cv2.dataset.edge], c2 = cv2.getContext('2d'), w = cv2.width = cv2.clientWidth * 2, hh = cv2.height = 68;
       const v = x.series.map(s => s[1]), mx = Math.max(50, ...v.filter(k => k != null)) * 1.15, X = k => v.length < 2 ? w / 2 : k / (v.length - 1) * (w - 8) + 4;
-      c2.strokeStyle = EDGE_COL[(x.last || {}).cdn] || '#fff'; c2.lineWidth = 2; c2.beginPath(); let on = false;
+      c2.strokeStyle = EDGE_COL[x.cloud || (x.last || {}).cdn] || '#fff'; c2.lineWidth = 2; c2.beginPath(); let on = false;
       v.forEach((k, j) => { if (k == null) { on = false; return; } const y = hh - k / mx * (hh - 6); on ? c2.lineTo(X(j), y) : c2.moveTo(X(j), y); on = true; }); c2.stroke();
       x.series.forEach((s, j) => { if (s[1] == null) { c2.fillStyle = '#ff3b4e'; c2.fillRect(X(j) - 2, 0, 4, hh); } else if (s[3] === 'miss') { c2.fillStyle = '#ffab2e'; c2.fillRect(X(j) - 1, 0, 3, 8); } });
     });
@@ -2998,12 +2998,12 @@
     if (b.dataset.e === 'run') { b.disabled = true; b.textContent = '測っています…'; try { await edgePost('/api/edge/run'); } catch (e) { /* 次の周期 */ } setTimeout(pollEdge, 2500); return; }
     if (b.dataset.e === 'edit') {
       edgeEditing = true;
-      box.innerHTML = '<div class="box"><h4><span>見るサイト</span></h4><div class="row">1 行に 1 つ。「名前|URL」か URL だけ。CDN を通さない本体(オリジン)の IP が分かれば「名前|URL|IP」</div><textarea spellcheck="false" placeholder="会社サイト|https://www.example.com/"></textarea><div class="row bad" id="edgeErr"></div><button data-e="cloud">クラウド(AWS)の宛先を足す</button><br><button data-e="save">保存して測る</button><button data-e="cancel">やめる</button></div>';
+      box.innerHTML = '<div class="box"><h4><span>見るサイト</span></h4><div class="row">1 行に 1 つ。「名前|URL」か URL だけ。CDN を通さない本体(オリジン)の IP が分かれば「名前|URL|IP」</div><textarea spellcheck="false" placeholder="会社サイト|https://www.example.com/"></textarea><div class="row bad" id="edgeErr"></div><div class="row" style="margin-top:6px">クラウドまでの遅延を足す(東京・大阪・シンガポール・バージニア)</div>' + Object.keys((edgeData || {}).cloud || {}).map(c => `<button data-e="cloud" data-cloud="${c}">${c}</button>`).join('') + '<br><button data-e="save">保存して測る</button><button data-e="cancel">やめる</button></div>';
       box.querySelector('textarea').value = (edgeData || {}).text || '';
       return;
     }
     if (b.dataset.e === 'cloud') {
-      const ta = box.querySelector('textarea'), have = ta.value, add = ((edgeData || {}).cloud || '').split('\n').filter(l => l && !have.includes(l.split('|')[1]));
+      const ta = box.querySelector('textarea'), have = ta.value, add = (((edgeData || {}).cloud || {})[b.dataset.cloud] || '').split('\n').filter(l => l && !have.includes(l.split('|')[1]));
       ta.value = [have.trim(), ...add].filter(Boolean).join('\n'); return;
     }
     if (b.dataset.e === 'cancel') { edgeEditing = false; pollEdge(); return; }
@@ -3033,8 +3033,15 @@
         if (q) { ctx.fillStyle = '#fff'; ctx.fillRect(q.x - 2, q.y - 2, 4, 4); }
       }
     };
+    // 6 か所までは 1 列。多いときは、クラウドごと(ふつうのサイトは先頭の列)に並べて、名前と時間を柱に直接書く
+    const many = n > 6, grp = [...new Set(d.targets.map(x => x.cloud || ''))].sort();
+    const place = (x, i) => {
+      if (!many) return [(i - (n - 1) / 2) * gap - 4, -(i % 2) * 2];
+      const g = grp.indexOf(x.cloud || ''), m = d.targets.filter(k => (k.cloud || '') === grp[g]), k = m.indexOf(x);
+      return [(k - (m.length - 1) / 2) * Math.min(6.5, 22 / m.length) - 4 + (g - (grp.length - 1) / 2) * 1.6, 3 - g * (14.5 / grp.length)];
+    };
     d.targets.forEach((x, i) => {
-      const r = x.last || {}, cx = (i - (n - 1) / 2) * gap - 4, cz = -(i % 2) * 2, col = x.state === 'bad' ? EDGE_ST.bad : EDGE_COL[r.cdn] || '#cfd8ea';
+      const r = x.last || {}, [cx, cz] = place(x, i), col = x.state === 'bad' ? EDGE_ST.bad : EDGE_COL[x.cloud || r.cdn] || '#cfd8ea';
       pipe([home[0], 1.2, home[2]], [cx, 1.4, cz], col, x.state === 'bad', r.ttfb_ms, 4);
       if (x.path && x.path.hops.length) {          // 途中の段を管の上の粒で、いちばん遅くなる区間を太い線で
         const hs = x.path.hops, N = hs.length + (x.path.reached ? 0 : 1), at = (k) => proj(home[0] + (cx - home[0]) * k / N, 1.2 + 0.2 * k / N, home[2] + (cz - home[2]) * k / N), sl = hopSlow(x.path);
@@ -3050,11 +3057,18 @@
         pillar(cx, cz - 4, oc, 1.6, '', '');
         const q = proj(cx, 2.1, cz - 4); if (q) { ctx.fillStyle = oc; ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(x.origin.ok ? 'オリジン' : 'オリジン 応答なし', q.x, q.y); }
       }
-      pillar(cx, cz, col, 2.6, `${r.cdn || (x.last ? 'EDGE' : '…')}${r.pop ? ' ' + r.pop : ''}`, r.city || '');
+      pillar(cx, cz, col, 2.6, many ? '' : x.cloud || `${r.cdn || (x.last ? 'EDGE' : '…')}${r.pop ? ' ' + r.pop : ''}`, many ? '' : r.city || '');
     });
     d.targets.forEach((x, i) => {
-      const r = x.last || {}, cx = (i - (n - 1) / 2) * gap - 4, cz = -(i % 2) * 2, c = EDGE_CACHE[r.cache];
-      plate3d(cx, 5.4 + (i % 2) * 1.8, cz, x.state === 'ok' ? EDGE_COL[r.cdn] || '#cfd8ea' : EDGE_ST[x.state], x.name.length > 18 ? x.name.slice(0, 17) + '…' : x.name,
+      const r = x.last || {}, [cx, cz] = place(x, i), c = EDGE_CACHE[r.cache];
+      if (many && (x.state === 'ok' || x.state === 'wait')) {        // 問題のあるものだけ札を出す
+        const q = proj(cx, 3, cz), tx = x.name.length > 14 ? x.name.slice(0, 13) + '…' : x.name, v = !x.last ? '測定中' : `${Math.round(r.ttfb_ms)}ms`; if (!q) return;
+        ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(4,10,24,.85)';
+        ctx.font = '700 12px sans-serif'; ctx.strokeText(tx, q.x, q.y - 20); ctx.fillStyle = EDGE_COL[x.cloud || r.cdn] || '#cfd8ea'; ctx.fillText(tx, q.x, q.y - 20);
+        ctx.font = '700 15px monospace'; ctx.strokeText(v, q.x, q.y - 4); ctx.fillStyle = '#fff'; ctx.fillText(v, q.x, q.y - 4);
+        return;
+      }
+      plate3d(cx, 5.4 + (many ? 0 : (i % 2) * 1.8), cz, x.state === 'ok' ? EDGE_COL[x.cloud || r.cdn] || '#cfd8ea' : EDGE_ST[x.state], x.name.length > 18 ? x.name.slice(0, 17) + '…' : x.name,
         !x.last ? '測定中' : r.ttfb_ms == null ? '応答なし' : r.ok ? `${Math.round(r.ttfb_ms)}ms` : `HTTP ${r.status}`, x.state === 'bad', t, c ? 'キャッシュ ' + c[0] : '');
     });
     pillar(home[0], home[2], '#5dffa8', 1.8, 'この場所', '');

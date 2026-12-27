@@ -34,7 +34,7 @@
 ## 始め方
 
 1. 操作パネルの「つなぎ先」タブ →「エッジ監視(CDN)」に `会社サイト|https://www.example.com/` のように入れて「保存」
-2. 「クラウド(AWS)の宛先を足す」を押すと、東京・大阪・シンガポール・バージニアが加わる
+2. **AWS / Azure / Google Cloud** のボタンを押すと、それぞれの東京・大阪・シンガポール・バージニアが加わる
 3. 「サイトにつながるか試す」で確かめ、「稼働状況」タブでニルヴァーナを起動し直す
 
 ## 原因の見分け方
@@ -58,7 +58,7 @@
 
 ## 確かめたこと・まだのこと(2026-12-24)
 
-- **確かめた**: 本物の Cloudflare・Fastly・CloudFront・Azure Front Door・Google・AWS 4 リージョンへの測定。
+- **確かめた**: 本物の Cloudflare・Fastly・CloudFront・Azure Front Door・Google と、AWS・Azure・Google Cloud の各 4 リージョンへの測定。
   1 台の Linux の中に作った、本物のルーター 4 段での経路の測定
 - **まだ**: Windows での経路の測定、本物の Akamai、1 週間の連続運転、インターネット上の経路(検証環境の通信制限で見えない)
 

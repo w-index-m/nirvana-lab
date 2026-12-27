@@ -34,7 +34,7 @@ A test network with a 30 ms delay each way. Dots are the devices on the way. The
 ## Getting started
 
 1. In the control panel, open the つなぎ先 (Connections) tab. Under エッジ監視(CDN), enter `Main site|https://www.example.com/` and press 保存 (Save).
-2. Press クラウド(AWS)の宛先を足す to add AWS Tokyo, Osaka, Singapore and Virginia.
+2. Press **AWS**, **Azure** or **Google Cloud** to add that cloud's Tokyo, Osaka, Singapore and Virginia regions.
 3. Press サイトにつながるか試す to test the connection, then restart Nirvana from the 稼働状況 (Status) tab.
 
 ## Finding the cause
@@ -58,7 +58,7 @@ A test network with a 30 ms delay each way. Dots are the devices on the way. The
 
 ## Tested, and not yet tested (2026-12-24)
 
-- **Tested**: real Cloudflare, Fastly, CloudFront, Azure Front Door, Google and four AWS regions; path measurement across four real router hops built inside one Linux machine
+- **Tested**: real Cloudflare, Fastly, CloudFront, Azure Front Door, Google, and four regions each of AWS, Azure and Google Cloud; path measurement across four real router hops built inside one Linux machine
 - **Not yet**: path measurement on Windows, a real Akamai site, a full week of continuous running, and paths across the public internet (hidden by the test environment's network limits)
 
 Video voice: Kokoro (Apache 2.0). Script: `tools/video/features/latency_en.json`.
