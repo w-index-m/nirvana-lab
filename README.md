@@ -505,7 +505,7 @@ python tools/eveng_deploy.py export --api http://127.0.0.1:8099 --out ./out --pl
 ここでは代表的なものをカテゴリ別に挙げます。
 
 **無線LAN**
-- [docs/wlan-handbook/](./docs/wlan-handbook/README.md) — 無線LAN導入ハンドブック(Cisco Catalyst 9800 / Meraki、Juniper Mist、HPE Aruba。要件からサーベイ、ポート、認証、発注、切り替え、受け入れ試験まで、図つき)
+- [docs/wlan-handbook/](./docs/wlan-handbook/README.md) — 無線LAN導入ハンドブック(Cisco Catalyst 9800 / Meraki、Juniper Mist、HPE Aruba。要件からサーベイ、ポート、認証と AD 連携、発注、切り替え、受け入れ試験まで、図つき)
 
 **全体像・進捗**
 - [README.md](./README.md)

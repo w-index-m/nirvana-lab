@@ -14,4 +14,4 @@
 
 ---
 
-[← 前の章](07-cauth.md) | [目次](README.md) | [次の章 →](09-roamv.md)
+[← 前の章](07a-ad.md) | [目次](README.md) | [次の章 →](09-roamv.md)
