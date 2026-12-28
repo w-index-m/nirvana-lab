@@ -32,14 +32,24 @@ from .latency_history import series_id
 
 SLOW_MS = float(os.environ.get('NETLAB_EDGE_SLOW_MS', '1000'))      # 最初の応答まで
 CERT_DAYS = float(os.environ.get('NETLAB_EDGE_CERT_DAYS', '14'))   # Let's Encrypt 等は残り 30 日で自動更新するので、それより短く
-# クラウドのリージョンまでの遅延を見る宛先(ボタンで足せる)。AWS が公開している、応答だけを返す窓口
-CLOUD_TARGETS = [{'name': f'AWS {n}', 'url': f'https://dynamodb.{r}.amazonaws.com/ping', 'origin': ''} for n, r in (
-    ('東京', 'ap-northeast-1'), ('大阪', 'ap-northeast-3'), ('シンガポール', 'ap-southeast-1'), ('バージニア', 'us-east-1'))]
+# クラウドのリージョンまでの遅延を見る宛先(ボタンで足せる)。どれも各社が公開しているリージョンごとの窓口
+#   AWS: dynamodb.<リージョン>.amazonaws.com/ping(200 を返す)
+#   Azure: <リージョン>.api.cognitive.microsoft.com / Google Cloud: storage.<リージョン>.rep.googleapis.com
+#   後の2つは鍵なしでは 4xx を返すが、リージョンまで届いて返事が来たということなので「届いた」と数える(probe)
+_CLOUD_REGIONS = {
+    'AWS': ('https://dynamodb.{}.amazonaws.com/ping', ('ap-northeast-1', 'ap-northeast-3', 'ap-southeast-1', 'us-east-1')),
+    'Azure': ('https://{}.api.cognitive.microsoft.com/', ('japaneast', 'japanwest', 'southeastasia', 'eastus')),
+    'Google Cloud': ('https://storage.{}.rep.googleapis.com/', ('asia-northeast1', 'asia-northeast2', 'asia-southeast1', 'us-east4')),
+}
+CLOUD_TARGETS = {c: [{'name': f"{'GCP' if c == 'Google Cloud' else c} {city}", 'url': u.format(r), 'origin': ''}
+                     for city, r in zip(('東京', '大阪', 'シンガポール', 'バージニア'), rs)] for c, (u, rs) in _CLOUD_REGIONS.items()}
+CLOUD_OF = {t['url']: c for c, ts in CLOUD_TARGETS.items() for t in ts}
 HOLD_DOWN = 2       # 続けて失敗したら「警」(1回だけの取りこぼしでは鳴らさない)
 HOLD_SLOW = 3
+CLOUD_SLOW_TIMES = 3     # 遠いリージョンは正常でも 1 秒近くかかるので、クラウドの固定の線はこの倍(主に「普段」と比べる)
 USUAL_TIMES, USUAL_PLUS_MS = 3, 100      # 普段の3倍以上、かつ 100ms 以上遅ければ「普段より遅い」
 CACHE_LOST = 5      # 当たっていたキャッシュが、続けてこの回数外れたら「注」
-MAX_TARGETS = 12
+MAX_TARGETS = 24
 MAX_BODY = 65536    # 本文はここまで読んで切る(大きなファイルを毎回落とさない)
 RESTRICTED_PORTS = {80, 443, 8080, 8443}
 
@@ -139,6 +149,11 @@ def parse_targets(text):
 
 def target_text(targets):
     return '\n'.join('|'.join(x for x in (t['name'], t['url'], t['origin']) if x) for t in targets)
+
+
+def cloud_texts():
+    """画面のボタン用: {クラウド名: 入力欄の書き方}"""
+    return {c: target_text(ts) for c, ts in CLOUD_TARGETS.items()}
 
 
 def check_target(t):
@@ -296,7 +311,7 @@ def probe(url, origin='', timeout=10.0, allow_private=True):
         t5 = time.perf_counter()
         r['recv_ms'], r['total_ms'] = ms(t4, t5), ms(t0, t5)
         resp.close()
-        r['ok'] = resp.status < 400
+        r['ok'] = resp.status < 400 or (resp.status < 500 and url in CLOUD_OF)
         if not r['ok']:
             r['error_kind'], r['error'] = 'http', f'HTTP {resp.status}'
     except ProbeError as e:
@@ -379,7 +394,7 @@ class EdgeWatch:
         now = time.time() if now is None else now
         side, why = verdict(r, o)
         usual = self.history.usual(series_id('edge', t['url']), now) if self.history else None
-        late = self._late(r, usual)
+        late = self._late(r, usual, self.slow_ms * (CLOUD_SLOW_TIMES if t['url'] in CLOUD_OF else 1))
         out = []
         with self._lock:
             if t not in self.targets:              # 測っている間に外された
@@ -477,14 +492,14 @@ class EdgeWatch:
         if self.history:
             self.history.flush()
 
-    def _late(self, r, usual):
+    def _late(self, r, usual, line):
         """遅ければその理由の文、遅くなければ ''"""
         if not r['ok']:
             return ''
         ms = r['ttfb_ms']
         if usual and ms >= usual * USUAL_TIMES and ms >= usual + USUAL_PLUS_MS:
             return f'最初の応答まで {ms:.0f}ms(普段は {usual:.0f}ms)'
-        return f'最初の応答まで {ms:.0f}ms(しきい値 {self.slow_ms:.0f}ms)' if ms >= self.slow_ms else ''
+        return f'最初の応答まで {ms:.0f}ms(しきい値 {line:.0f}ms)' if ms >= line else ''
 
     def _level(self, s):
         r = s.get('last')
@@ -533,7 +548,7 @@ class EdgeWatch:
         with self._lock:
             for t in self.targets:
                 s = self.state.get(t['key']) or {}
-                row = {'key': t['key'], 'name': t['name'], 'url': t['key'].split('|', 1)[1], 'has_origin': bool(t['origin']),
+                row = {'key': t['key'], 'name': t['name'], 'url': t['key'].split('|', 1)[1], 'has_origin': bool(t['origin']), 'cloud': CLOUD_OF.get(t['url']),
                        'state': self._level(s), 'last': s.get('last'), 't': s.get('t'), 'side': s.get('side'),
                        'issues': self.issues(s) if s.get('last') else [], 'origin': None, 'hit_rate': None, 'usual_ms': s.get('usual'),
                        'series': [list(x) for x in s.get('series', ())]}
@@ -560,8 +575,10 @@ class EdgeWatch:
                 'details': [f"{x['name']}: {i}" for x in bad + warn for i in x['issues'][:1]][:5]}
 
 
-def summary_line(name, r):
+def summary_line(name, r, url=''):
     """1行のまとめ(操作パネルの「試す」用)"""
+    if r['ok'] and url in CLOUD_OF:
+        return f"○ {name}: 届いた、{r['ttfb_ms']:.0f}ms(接続 {r['connect_ms']:.0f}ms)"
     if not r['ok'] and not r['status']:
         return f"× {name}: {r['error']}。{verdict(r)[1]}"
     pop = f" {r['pop']}{'(' + r['city'] + ')' if r.get('city') else ''}" if r['pop'] else ''
