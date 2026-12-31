@@ -1,6 +1,6 @@
 # AI コマンド実行ラボ(containerlab + Cisco IOL / VyOS / SR Linux)のひな形
 
-Windows の WSL2 の中に containerlab で Cisco IOL(IOS on Linux)・FRR・VyOS・Nokia SR Linux を並べ、AI(Claude Code)に MCP サーバ経由で show を打たせるためのひな形です。考え方は設計メモ [docs/ai-driven-command-lab.md](../../docs/ai-driven-command-lab.md) にあります。自分の PC の LLM(Ollama + Qwen)から使う手順は [docs/ollama-local-llm-command-lab.md](../../docs/ollama-local-llm-command-lab.md) です。
+Windows の WSL2 の中に containerlab で Cisco IOL(IOS on Linux)・FRR・VyOS・Nokia SR Linux を並べ、AI(Claude Code)に MCP サーバ経由で show を打たせるためのひな形です。考え方は設計メモ [docs/ai-driven-command-lab.md](../../docs/ai-driven-command-lab.md) にあります。自分の PC の LLM(Ollama + Qwen)から使う手順は [docs/ollama-local-llm-command-lab.md](../../docs/ollama-local-llm-command-lab.md) です。Windows に WSL2 を入れるところから IOL + FRR の 2 台ラボ(`iol-frr.clab.yml`)までを、記録欄つきで順に進める手順書は [docs/wsl2-containerlab-iol-frr-guide.md](../../docs/wsl2-containerlab-iol-frr-guide.md) です。
 
 > **このリポジトリの作業環境では、containerlab も機器も動かしていません。** IOL のイメージは Cisco の契約が要るためここには無く、VyOS のイメージも ISO から作る必要があり、containerlab も入っていません。確かめたのは「トポロジの書き方」と「機器の一覧を作る部分」だけです(最後の「確かめたこと・まだのこと」)。初めて `make up` するときは、うまく立たない所が出るかもしれません。
 
@@ -28,6 +28,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | `frr-triangle.clab.yml` | FRR 3 台の三角形、OSPF | f1 ─ f2 ─ f3 ─ f1 | なし(公開イメージ) |
 | `iol-pair.clab.yml` | IOL ルータ 2 台、OSPF | r1 ─ r2 | IOL |
+| `iol-frr.clab.yml` | IOL ルータ 1 台 + FRR 1 台、OSPF(手順書の最後に立てる形) | r1 ─ f1 | IOL |
 | `iol-switch.clab.yml` | IOL ルータ 2 台 + IOL-L2 スイッチ 1 台、VLAN 10 | r1 ─ sw1 ─ r2 | IOL と IOL-L2 |
 | `ailab.clab.yml` | IOL 2 台 + FRR 1 台、OSPF(設計メモの本番の形) | r1 ─ r2 ─ r3 | IOL |
 | `vyos-mix.clab.yml` | IOL・VyOS・FRR を混ぜる。r1⇔v1 は OSPF、v1⇔f1 は eBGP。v1 は SNMP も有効 | r1 ─OSPF─ v1 ─BGP─ f1 | IOL と VyOS |
@@ -45,6 +46,7 @@ flowchart LR
 | `frr-triangle` | 172.30.31.0/24 | f1 .11 / f2 .12 / f3 .13 |
 | `iol-pair` | 172.30.32.0/24 | r1 .11 / r2 .12 |
 | `iol-switch` | 172.30.33.0/24 | r1 .11 / r2 .12 / sw1 .13 |
+| `iol-frr` | 172.30.37.0/24 | r1 .11 / f1(FRR).12 |
 | `vyos-mix` | 172.30.34.0/24 | r1 .11 / v1(VyOS).21 / f1(FRR).31 |
 | `srl-gnmi` | 172.30.35.0/24 | s1(SR Linux).11 / f1(FRR).31 |
 | `monitor` | 172.30.40.0/24 | s1 .11 / f1 .31 / gnmic .101 / prometheus .102 / snmp .103 / loki .104 / alloy .105 / grafana .106 |
@@ -131,9 +133,12 @@ git clone https://github.com/srl-labs/vrnetlab.git
 cd vrnetlab/cisco/iol
 cp /mnt/c/Users/<自分>/Downloads/iol-xe-17-18-02.tar.gz .      # 例: CML 2.10 以降
 cp /mnt/c/Users/<自分>/Downloads/ioll2-xe-17-18-02.tar.gz .
-make
+make IMAGE=iol-xe-17-18-02.tar.gz docker-build
+make IMAGE=ioll2-xe-17-18-02.tar.gz docker-build
 docker images | grep cisco_iol
 ```
+
+2026-12-31 時点の vrnetlab の説明では、ファイルごとに `make IMAGE=<ファイル名> docker-build` で作ります(以前は `make` だけでした)。CML 2.9 以前の L2 版の元のファイル名は `x86_64_crb_linux_l2-adventerprisek9-ms` です。
 
 `docker images` に次のように出れば成功です。
 
