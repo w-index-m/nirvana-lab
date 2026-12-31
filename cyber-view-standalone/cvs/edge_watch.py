@@ -270,6 +270,8 @@ def probe(url, origin='', timeout=10.0, allow_private=True):
             t2 = time.perf_counter()
             r['connect_ms'] = ms(t1, t2)
         sock.settimeout(timeout)
+        # これが無いと、TLS の最後の小さな送信の確認が返るまでリクエストが手元に留まり(Nagle)、もう1往復ぶんが応答待ちに乗る
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         if tls:
             ctx = ssl.create_default_context()
             if origin:                    # オリジンは CDN 専用の証明書が普通。応答の有無だけを見るので検証しない
