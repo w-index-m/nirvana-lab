@@ -1,0 +1,27 @@
+# 手順書 docs/wsl2-containerlab-iol-frr-guide.md の最後に立てる、IOL 1 台と FRR 1 台のいちばん小さいラボ
+#   r1(IOL) ── f1(FRR)   OSPF area 0
+# 使い方: make up TOPO=iol-frr.clab.yml IOL_IMAGE=vrnetlab/cisco_iol:<自分で作ったタグ>
+name: iol-frr
+
+mgmt:
+  network: iolfrr-mgmt
+  ipv4-subnet: 172.30.37.0/24
+
+topology:
+  nodes:
+    r1:
+      kind: cisco_iol
+      image: ${IOL_IMAGE:=vrnetlab/cisco_iol:17.16.01a}
+      mgmt-ipv4: 172.30.37.11
+      startup-config: iol-frr/r1.partial.cfg
+    f1:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+      mgmt-ipv4: 172.30.37.12
+      startup-config: iol-frr/f1.frr.conf
+  links:
+    # containerlab のリンクの MTU は既定で 9500、IOL は 1500 なので、
+    # そろえないと OSPF が ExStart のまま止まります(実機の配備では未確認)
+    - endpoints: ["r1:Ethernet0/1", "f1:eth1"]
+      mtu: 1500
