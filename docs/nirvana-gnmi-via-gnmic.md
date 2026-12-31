@@ -1,5 +1,7 @@
 # ニルヴァーナで gNMI の値を見る(gnmic → Prometheus 経由)
 
+スライド版(15 枚): [slides/nirvana-gnmi-via-gnmic.pptx](slides/nirvana-gnmi-via-gnmic.pptx)
+
 ```
 Catalyst ──gNMI(50052)──▶ gnmic ──:9804/metrics──▶ Prometheus(ヴァルハラ)──▶ ニルヴァーナ
 ```
