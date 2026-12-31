@@ -140,10 +140,12 @@ def test_wait_is_not_padded_with_an_extra_round_trip(tmp_path):
                 if 'LISTEN' in lab.sh('sv', 'ss -ltn "sport = :443"').stdout:
                     break
                 time.sleep(0.1)
-            r = lab.run_in('pc', probe, 'https://shop.example.test/', f'{SV}:443')      # オリジン指定 = 証明書は見ない
+            # 混んだ CI では1回だけ大きく遅れることがあるので、5回の最小で比べる。Nagle の余分な1往復は毎回付くので最小でも残る
+            rs = [lab.run_in('pc', probe, 'https://shop.example.test/', f'{SV}:443') for _ in range(5)]     # オリジン指定 = 証明書は見ない
         finally:
             srv.kill()
             srv.wait()
-    assert r['ok'], r
-    assert 95 <= r['connect_ms'] < 140, r
-    assert r['wait_ms'] < 1.5 * r['connect_ms'], r
+    assert all(r['ok'] for r in rs), rs
+    connect, wait = min(r['connect_ms'] for r in rs), min(r['wait_ms'] for r in rs)
+    assert connect >= 95, rs
+    assert wait < 1.5 * connect, (connect, wait)
