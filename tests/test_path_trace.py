@@ -9,6 +9,7 @@ import pytest
 
 sys.path[:0] = [os.path.join(os.path.dirname(__file__), '..'), os.path.dirname(__file__)]
 from engine import path_trace as P  # noqa: E402
+from path_lab import own_process  # noqa: E402
 
 
 def _hops(*ms):
@@ -92,6 +93,7 @@ def _lab_ok():
 
 
 @pytest.mark.skipif(not _lab_ok(), reason='root と network namespace が要る')
+@own_process
 def test_real_routers_with_a_slow_link_and_a_silent_router():
     """途中のルーターは 443 を開けていない。それでも TTL 切れの返事で段が見える"""
     from path_lab import PathLab, SV
@@ -124,6 +126,7 @@ srv.serve_forever()
 
 @pytest.mark.skipif(not _lab_ok(), reason='root と network namespace が要る')
 @pytest.mark.skipif(not shutil.which('openssl'), reason='openssl が要る')
+@own_process
 def test_wait_is_not_padded_with_an_extra_round_trip(tmp_path):
     """何もしていない https サーバーの「応答待ち」は往復1回ぶん。TLS の最後の小さな送信の確認を待って、リクエストが
     手元に留まる(Nagle)と、もう1往復ぶんがサーバーの時間に見えていた"""

@@ -4,16 +4,32 @@
 """
 import ctypes
 import fcntl
+import functools
 import heapq
 import os
 import select
 import struct
 import subprocess
+import sys
 import threading
 import time
 
 NET = ['pc', 'r1', 'r2', 'r3', 'r4', 'sv']
 SV = '10.77.5.2'
+
+
+def own_process(test):
+    """この試験だけを新しい pytest で動かす。全体テストのプロセスでは、前の試験が残した多数のスレッドに順番(GIL)を待たされ、
+    遅らせる回線も計測も数十 ms ずれて「遅い区間」を取り違える(2026-12-31 に CI で2件落ちた)"""
+    @functools.wraps(test)
+    def outer(*a, **k):
+        if os.environ.get('PATHLAB_CHILD'):
+            return test(*a, **k)
+        r = subprocess.run([sys.executable, '-m', 'pytest', '--noconftest', '-q', '-p', 'no:cacheprovider',
+                            f'{sys.modules[test.__module__].__file__}::{test.__name__}'],
+                           env={**os.environ, 'PATHLAB_CHILD': '1'}, capture_output=True, text=True, timeout=150)
+        assert r.returncode == 0 and '1 passed' in r.stdout, r.stdout[-4000:] + r.stderr[-1000:]
+    return outer
 
 
 def _setns(fd):
