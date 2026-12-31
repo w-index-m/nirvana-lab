@@ -1,6 +1,9 @@
 """途中の経路の遅延(engine/path_trace.py)"""
 import os
+import shutil
+import subprocess
 import sys
+import time
 
 import pytest
 
@@ -103,3 +106,44 @@ def test_real_routers_with_a_slow_link_and_a_silent_router():
         assert t['reached'] and t['hops'][1]['ips'] == [] and t['slow_ttl'] == 3 and t['hops'][2]['from_ttl'] == 1
         u = lab.run_in('pc', lambda: P.trace(SV, 443, rounds=2, method=('udp', P._round_udp)))
         assert not u['reached'] and len(u['hops']) == 4 and u['slow_ttl'] == 3
+
+
+_TLS_SERVER = '''
+import http.server, ssl, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header('Content-Length', '2'); self.end_headers(); self.wfile.write(b'ok')
+    def log_message(self, *a): pass
+srv = http.server.HTTPServer(('0.0.0.0', 443), H)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(sys.argv[1], sys.argv[2])
+srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+srv.serve_forever()
+'''
+
+
+@pytest.mark.skipif(not _lab_ok(), reason='root と network namespace が要る')
+@pytest.mark.skipif(not shutil.which('openssl'), reason='openssl が要る')
+def test_wait_is_not_padded_with_an_extra_round_trip(tmp_path):
+    """何もしていない https サーバーの「応答待ち」は往復1回ぶん。TLS の最後の小さな送信の確認を待って、リクエストが
+    手元に留まる(Nagle)と、もう1往復ぶんがサーバーの時間に見えていた"""
+    from path_lab import PathLab, SV
+
+    from engine.edge_watch import probe
+    key, crt = str(tmp_path / 'k.pem'), str(tmp_path / 'c.pem')
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=shop.example.test',
+                    '-keyout', key, '-out', crt], check=True, capture_output=True)
+    with PathLab(delay=0.05) as lab:
+        srv = subprocess.Popen(['ip', 'netns', 'exec', lab.ns('sv'), sys.executable, '-c', _TLS_SERVER, crt, key])
+        try:
+            for _ in range(50):
+                if 'LISTEN' in lab.sh('sv', 'ss -ltn "sport = :443"').stdout:
+                    break
+                time.sleep(0.1)
+            r = lab.run_in('pc', probe, 'https://shop.example.test/', f'{SV}:443')      # オリジン指定 = 証明書は見ない
+        finally:
+            srv.kill()
+            srv.wait()
+    assert r['ok'], r
+    assert 95 <= r['connect_ms'] < 140, r
+    assert r['wait_ms'] < 1.5 * r['connect_ms'], r
